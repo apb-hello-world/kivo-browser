@@ -1,0 +1,26 @@
+<?xml version="1.0"?>
+<window xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
+        xmlns:h="http://www.w3.org/1999/xhtml" windowtype="CardBrowser:Diagnostics"
+        title="Kivo · Performance" width="530" height="560" persist="screenX screenY width height">
+  <linkset><h:link rel="stylesheet" href="chrome://browser/content/card-diagnostics.css"/></linkset>
+  <h:main>
+    <h:header><h:h1>Canvas performance</h:h1><h:span id="state">Live</h:span></h:header>
+    <h:div id="mode">Waiting for frames…</h:div>
+    <h:section>
+      <h:div>Presented FPS<h:strong id="fps">—</h:strong></h:div>
+      <h:div>UI callbacks/s<h:strong id="raf">—</h:strong></h:div>
+      <h:div>Pan updates/s<h:strong id="pan">—</h:strong></h:div>
+    </h:section>
+    <h:div class="line"><h:b>UI frame gaps</h:b><h:span id="budget"/></h:div>
+    <h:canvas id="plot" width="900" height="170" aria-label="Last 10 seconds of peak callback intervals"/>
+    <h:div class="line"><h:span>Last 10 seconds</h:span><h:span id="worst"/></h:div>
+    <h:p id="counts"/>
+    <h:footer>
+      <h:button id="record">Record</h:button>
+      <h:button id="mark" disabled="disabled">Mark hitch</h:button>
+      <h:button id="folder">Open folder</h:button>
+    </h:footer>
+    <h:p id="notice" role="status">Local timing data only. Use Ctrl+Shift+F8 to mark a hitch while recording.</h:p>
+    <h:small>FPS can fall on still pages. Compare the three rates while moving. Recording stops automatically after 10 minutes.</h:small>
+  </h:main>
+</window>

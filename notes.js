@@ -1,0 +1,752 @@
+// Never load note text as privileged HTML.
+(() => {
+  const m=window.CardFlows,{el,action}=m, deck=gBrowser.tabpanels, surface=deck.parentElement;
+  const {SessionStore:store}=ChromeUtils.importESModule("moz-src:///browser/components/sessionstore/SessionStore.sys.mjs");
+  const {PrivateBrowsingUtils}=ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
+  const persistent=!PrivateBrowsingUtils.isWindowPrivate(window),key="kivo-markdown-notes-v1";
+  const title=m.noteTitle=n=>n.title.trim()||"Untitled note";
+  let records,active,notesTab=false,selected=null,incomingIndex;
+  function all(){
+    if (!m.ready) return [];
+    if (!records) records=persistent?JSON.parse(store.getCustomWindowValue(window,key)||"[]"):[];
+    return records;
+  }
+  function space(n) {
+    // A deleted workspace must never strand its notes.
+    return m.spaces.find(w=>w.id===n.space)||m.spaces[0];
+  }
+  function local(){return all().filter(n=>space(n)===m.activeSpace());}
+  m.noteBoxes=()=>local().filter(n=>!n.archived);
+  function itemFlow(n){
+    const flows=space(n).flows;
+    return flows.find(f=>f.id===n.flow)||flows.find(f=>f.unassigned)||null;
+  }
+  function styleItem(node,n){
+    const f=itemFlow(n);
+    if(f) m.styleFlow(node,f);
+    else m.styleWorkspace(node,space(n));
+  }
+  function assign(n,f){
+    if(!all().includes(n)||n.archived||space(n)!==m.activeSpace()||f&&!m.flows.includes(f)) return;
+    if(f===itemFlow(n)) return;
+    n.flow=f?.unassigned?null:f?.id??null;
+    change();
+    m.refreshOverview();
+  }
+  function chooseFlow(n){
+    const dialog=el(document.documentElement,"dialog");
+    dialog.id="item-destination";
+    styleItem(dialog,n);
+    el(dialog,"h2","Move to flow");
+    el(dialog,"p",title(n));
+    for(const f of m.flows){
+      const b=action(dialog,f?.name??"Unassigned",()=>{dialog.close();assign(n,f);});
+      b.disabled=f===itemFlow(n);
+      if(f) m.styleFlow(b,f); else m.styleWorkspace(b,space(n));
+    }
+    action(dialog,"Cancel",()=>dialog.close());
+    dialog.onclose=()=>dialog.remove();
+    dialog.showModal();
+  }
+  function groupHeading(parent,f,count){
+    const group=el(parent,"div",null,"item-group");
+    if(f) m.styleFlow(group,f); else m.styleWorkspace(group,m.activeSpace());
+    const header=el(group,"strong",(f?.name??"Unassigned")+" · "+count);
+    header.className="item-group-heading";
+    return group;
+  }
+  function cards(){
+    return m.spaces.flatMap(w=>w.flows.flatMap(f=>f.tabs.filter(t=>!t.closing && t.isConnected)));
+  }
+  const label=t=>t.label||"New card";
+  function persist(){
+    incomingIndex=null;
+    if (persistent) store.setCustomWindowValue(window,key,JSON.stringify(all()));
+    m.storageChanged?.();
+  }
+  m.receiveNotes=list=>{
+    incomingIndex=null;
+    const previous=new Map(all().map(n=>[n.id,n]));
+    records=list.map(n=>{
+      const old=previous.get(n.id);
+      if (!old) return n;
+      if (old===active && (old.title!==n.title || old.body!==n.body || n.archived)) {
+        // Retain an in-progress local draft when the same note is edited elsewhere.
+        active.id=crypto.randomUUID();
+        return n;
+      }
+      if(!n.archived){delete old.archived;delete old.removedAt;}
+      if(!n.flow) delete old.flow;
+      index.delete(old);
+      return Object.assign(old,n);
+    });
+    if(active && !records.includes(active)) records.push(active);
+    dirty=true;
+    edgeGraph=null;
+  };
+  function change(){
+    persist();
+    edgeGraph=null;
+    dirty=true;
+    m.refreshSidebar();
+    m.redrawBoard();
+  }
+  m.canvasItems={all,local,cards,change,links,pointing,reference,trash,glyph,itemFlow,styleItem,assign,chooseFlow,groupHeading,
+    save(){for(const n of all()) if(n.asset) index.delete(n);change();}};
+  const linkPattern=/\x60([^\x60]+)\x60|\[([^\]\n]*)\]\(kivo:(note|card):([\w-]+)\)|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|~~([^~\n]+)~~/g;
+  // Both the preview and backlink index use the same tokenizer, including code exclusions.
+  function markdown(n,root=null,names=null){
+    const refs=new Set();
+    let code=false,pre,list;
+    if (root) root.replaceChildren();
+    for(const [row,line] of n.body.split("\n").entries()){
+      if (/^\x60{3}/.test(line)) {
+        code=!code;
+        if (root && code) pre=el(root,"pre");
+        list=null;continue;
+      }
+      if (code) {if(root) pre.append(line+"\n");continue;}
+      const match=line.match(/^(#{1,3} |> |[-*] (?:\[[ xX]\] )?|\d+\. )/);
+      const prefix=match?.[0]||"",text=line.slice(prefix.length);
+      let block;
+      if (root) {
+        if (!line.trim()){list=null;continue;}
+        if (/^[-*\d]/.test(prefix)){
+          const tag=/^\d/.test(prefix)?"ol":"ul";
+          if (list?.localName!==tag) list=el(root,tag);
+          block=el(list,"li");
+          if (prefix.includes("[")) {
+            block.className="task";
+            const check=el(block,"input");
+            check.type="checkbox";
+            check.checked=/[xX]/.test(prefix);
+            check.setAttribute("aria-label",text||"Task");
+            check.onchange=()=>{
+              const editing=root===preview;
+              const rows=(editing?source.value:n.body).split("\n");
+              rows[row]=rows[row].replace(/^([-*] \[)[ xX]\]/,(_,open)=>open+(check.checked?"x":" ")+"]");
+              if(editing){
+                const {selectionStart,selectionEnd,selectionDirection,scrollTop}=source;
+                source.value=rows.join("\n");
+                source.setSelectionRange(selectionStart,selectionEnd,selectionDirection);
+                source.scrollTop=scrollTop;
+                update(false);
+              } else {
+                n.body=rows.join("\n");
+                persist();
+              }
+            };
+          }
+        } else {
+          list=null;
+          block=el(root,prefix.startsWith("#")?"h"+(prefix.length-1):prefix==="> "?"blockquote":"p");
+        }
+      }
+      let last=0;
+      for(const token of text.matchAll(linkPattern)){
+        const [raw,mono,caption,type,id,bold,italic,strike]=token;
+        if(type){
+          refs.add(type+":"+id);
+          names?.set(type+":"+id,caption);
+        }
+        if(!root) continue;
+        const embed=type==="note" && text[token.index-1]==="!";
+        block.append(text.slice(last,token.index-(embed?1:0)));
+        if(type){
+          const target=type==="note"?all().find(x=>x.id===id&&!x.archived):cards().find(t=>m.identity(t)===id);
+          const link=action(block,target?(type==="note"?title(target):label(target)):caption,()=>{
+            if(dialog.open) dialog.close();
+            if(type==="note") m.jumpNote(target);
+            else m.jumpCard(target);
+          },"note-link");
+          link.disabled=!target;
+          if(target?.asset && embed) m.files.embed(link,target);
+          link.title=target?(type==="note"?"Go to note":"Go to card"):"Unavailable · archived or closed";
+        } else el(block,mono?"code":bold?"strong":italic?"em":"s",mono||bold||italic||strike);
+        last=token.index+raw.length;
+      }
+      if(root) block.append(text.slice(last));
+    }
+    return refs;
+  }
+  const index=new WeakMap(),captions=new WeakMap();
+  function links(n){
+    if (!index.has(n)){
+      const names=new Map();
+      index.set(n,markdown(n,null,names));
+      captions.set(n,names);
+    }
+    return index.get(n);
+  }
+  // Keep Markdown references out of the browser's parent/child tree.
+  let edgeGraph,edges;
+  m.noteEdges=graph=>{
+    if(edgeGraph===graph) return edges;
+    const notes=m.noteBoxes(), byId=new Map(notes.map(n=>[n.id,n]));
+    edges=[];
+    const seen=new Set();
+    for(const from of notes) {
+      const targets=new Set();
+      for(const key of links(from)){
+        const [type,id]=key.split(":");
+        const to=type==="note"?byId.get(id):graph.lookup.get(id);
+        if(!to || to===from || targets.has(to)) continue;
+        if(type==="note" && seen.has(to) && links(to).has("note:"+from.id)) continue;
+        targets.add(to);
+        edges.push({from,to,note:true});
+      }
+      seen.add(from);
+    }
+    edgeGraph=graph;
+    return edges;
+  };
+  function pointing(id){
+    if(!m.ready) return [];
+    if(!incomingIndex){
+      incomingIndex=new Map();
+      for(const n of all()) if(!n.archived) for(const key of links(n)){
+        if(!incomingIndex.has(key)) incomingIndex.set(key,[]);
+        incomingIndex.get(key).push(n);
+      }
+    }
+    return incomingIndex.get(id)||[];
+  }
+  m.notesFor=t=>pointing("card:"+m.identity(t));
+  m.noteResults=()=>all().filter(n=>!n.archived).map(n=>({title:title(n),detail:space(n).name,
+    kind:n.asset?"File":"Note",run:()=>m.jumpNote(n),aliases:(n.asset?"file attachment ":"notes markdown ")+n.body.toLowerCase()}));
+  function backlinks(parent,n){
+    parent.replaceChildren();
+    const incoming=pointing("note:"+n.id).filter(item=>item!==n);
+    el(parent,"strong","Backlinks · "+incoming.length);
+    for (const item of incoming) action(parent,title(item),()=>{
+      if(dialog.open) dialog.close();
+      m.jumpNote(item);
+    },"note-link").title=space(item).name;
+  }
+  m.jumpNote=n=>{
+    m.closeOverview();
+    m.switchSpace(space(n));
+    if(!m.find(gBrowser.selectedTab) && m.current()?.tabs.length) gBrowser.selectedTab=m.current().tabs[0];
+    selected=n;
+    const zoom=Math.max(m.minimumZoom,Math.min(1,(deck.clientWidth-40)/n.w,(deck.clientHeight-40)/n.h));
+    m.restoreCamera({zoom,x:n.x+(n.w-deck.clientWidth/zoom)/2,y:n.y+(n.h-deck.clientHeight/zoom)/2});
+    m.refreshSidebar();
+  };
+  m.newNote=(point=null,tab=null,flow=null)=>{
+    m.closeOverview();
+    const view=m.camera(),boxes=m.board().filter(b=>!m.find(b.t).collapsed).concat(m.noteBoxes());
+    const anchor=boxes.find(b=>b.t===m.representative(tab||gBrowser.selectedTab));
+    const n={id:crypto.randomUUID(),space:m.activeSpace().id,flow:flow?.unassigned?null:flow?.id??null,title:"",
+      body:tab?reference("card",m.identity(tab),label(tab))+"\n\n":"",
+      x:Math.round(point?.x??(anchor?anchor.x+anchor.w+32:view.x+48)),
+      y:Math.round(point?.y??anchor?.y??view.y+48),w:416,h:328};
+    if(!point) {
+      let hit;
+      while((hit=boxes.find(b=>b.x<n.x+n.w && b.x+b.w>n.x && b.y<n.y+n.h && b.y+b.h>n.y))) n.y=hit.y+hit.h+32;
+    }
+    all().push(n);
+    change();
+    m.jumpNote(n);
+    m.editNote(n);
+  };
+
+  // Use short Markdown reference labels in the editor. The saved Markdown
+  // always carries the stable destination, independent of this editing session.
+  let destinations=[];
+  function shortLink(type,id,name){
+    const uri="kivo:"+type+":"+id;
+    if (!destinations.includes(uri)) destinations.push(uri);
+    return "["+name.replace(/[\[\]\n]/g," ")+"][ref"+(destinations.indexOf(uri)+1)+"]";
+  }
+  function reference(type,id,name){
+    return "["+name.replace(/[\[\]\n]/g," ")+"](kivo:"+type+":"+id+")";
+  }
+  const dialog=el(document.documentElement,"dialog");
+  dialog.id="note-editor";
+  dialog.setAttribute("aria-label","Edit Markdown note");
+  const head=el(dialog,"header"),name=el(head,"input");
+  name.placeholder="Untitled note";name.maxLength=160;name.setAttribute("aria-label","Note title");
+  const archive=action(head,"Move to Trash",()=>{trash(active);dialog.close();});
+  archive.title="Restore later from Trash";
+  action(head,"Done",()=>dialog.close(),"note-done");
+  const tools=el(dialog,"div",null,"note-toolbar");
+  const body=el(dialog,"div",null,"note-columns");
+  const source=el(body,"textarea");
+  source.setAttribute("aria-label","Markdown");
+  source.placeholder="Write in Markdown. Type / for blocks or @ to link a note or card.";
+  const preview=el(body,"div",null,"note-markdown");
+  const suggestions=el(dialog,"div",null,"note-suggestions");
+  suggestions.hidden=true;
+  const footer=el(dialog,"footer",null,"note-backlinks");
+  let options=[],cursor=0,start=0,end=0;
+  function update(render=true){
+    active.title=name.value;
+    active.body=source.value.replace(/\[([^\]\n]*)\]\[ref(\d+)\]/g,(raw,name,i)=>
+      destinations[i-1]?"["+name+"]("+destinations[i-1]+")":raw);
+    index.delete(active);
+    persist();
+    if(render) markdown(active,preview);
+  }
+  function insert(text,offset=0){
+    source.focus();
+    source.setRangeText(text,start,end,"end");
+    if(offset) source.selectionStart=source.selectionEnd=source.selectionEnd-offset;
+    suggestions.hidden=true;
+    update();
+  }
+  const blocks=[["Heading","# "],["Subheading","## "],["Bullet list","- "],["Numbered list","1. "],["Task","- [ ] "],["Quote","> "],["Code block","\x60\x60\x60\n\n\x60\x60\x60",4]];
+  function suggest(kind,query){
+    options=[];
+    const add=(text,detail,run)=>{
+      if((text+" "+detail).toLowerCase().includes(query.toLowerCase())) options.push({text,detail,run});
+    };
+    if(kind==="/"){
+      add("Link a note or card","@",()=>suggest("@",""));
+      if(m.files) for(const embed of [false,true])
+        add(embed?"Embed image or file":"Link a file","Attachments",()=>suggest(embed?"embed":"file",""));
+      for(const [text,syntax,offset] of blocks) add(text,"Markdown",()=>{
+        const newline=start && source.value[start-1]!=="\n"?"\n":"";
+        insert(newline+syntax,offset);
+      });
+    } else if(kind==="file" || kind==="embed"){
+      for(const n of all()) if(n.asset && !n.archived)
+        add(title(n),space(n).name,()=>insert((kind==="embed"?"!":"")+shortLink("note",n.id,title(n))));
+    } else {
+      for(const n of all()) if(n!==active&&!n.archived)
+        add(title(n),(n.asset?"File":"Note")+" · "+space(n).name,()=>insert(shortLink("note",n.id,title(n))));
+      for(const t of cards()) add(label(t),"Card · "+m.owner(m.find(t)).name+" / "+m.find(t).name,
+        ()=>insert(shortLink("card",m.identity(t),label(t))));
+    }
+    suggestions.replaceChildren();
+    cursor=0;
+    for(const opt of options){
+      const b=action(suggestions,"",opt.run);
+      el(b,"span",opt.text);
+      el(b,"small",opt.detail);
+    }
+    if(!options.length) el(suggestions,"small","No matches");
+    suggestions.hidden=false;
+    mark();
+  }
+  function mark(){
+    for(const [i,b] of [...suggestions.children].entries()) b.toggleAttribute("data-current",i===cursor);
+    suggestions.children[cursor]?.scrollIntoView({block:"nearest"});
+  }
+  source.oninput=e=>{
+    update();
+    const before=source.value.slice(0,source.selectionStart);
+    const match=before.match(/(?:^|\s)([@/])([^@/\n]{0,60})$/);
+    if(!match || e.isComposing || e.inputType==="insertFromPaste"){suggestions.hidden=true;return;}
+    end=source.selectionStart;start=end-match[2].length-1;
+    suggest(match[1],match[2]);
+  };
+  name.oninput=update;
+  for(const [text,token] of [["Bold","**"],["Italic","*"],["Code","\x60"]]){
+    action(tools,text,()=>{
+      start=source.selectionStart;end=source.selectionEnd;
+      insert(token+source.value.slice(start,end)+token,start===end?token.length:0);
+    });
+  }
+  for(const [text,kind] of [["/ Insert","/"],["@ Link","@"]]) action(tools,text,()=>{
+    start=source.selectionStart;end=source.selectionEnd;source.focus();suggest(kind,"");
+  });
+  el(tools,"small",persistent?"Autosaved in this profile":"Private window · temporary");
+  dialog.addEventListener("pointerdown",e=>{if(!suggestions.contains(e.target)) suggestions.hidden=true;});
+  window.addEventListener("keydown",e=>{
+    if(!dialog.open) return;
+    e.stopImmediatePropagation();
+    if(e.isComposing) return;
+    if(!suggestions.hidden){
+      if(e.key==="Escape"){e.preventDefault();suggestions.hidden=true;return;}
+      if(options.length && ["ArrowDown","ArrowUp","Enter"].includes(e.key)){
+        e.preventDefault();
+        if(e.key==="Enter") options[cursor].run();
+        else {cursor=(cursor+options.length+(e.key==="ArrowDown"?1:-1))%options.length;mark();}
+        return;
+      }
+      if(["Tab","ArrowLeft","ArrowRight","Home","End"].includes(e.key)) suggestions.hidden=true;
+    }
+    if(e.key==="Enter" && e.target===source && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey &&
+       source.selectionStart===source.selectionEnd){
+      const pos=source.selectionStart,before=source.value.slice(0,pos);
+      const line=before.slice(before.lastIndexOf("\n")+1);
+      const task=line.match(/^([*-] )\[[ xX]\] /);
+      if(task && (before.match(/^\x60{3}/gm)||[]).length%2===0){
+        e.preventDefault();
+        const empty=!line.slice(task[0].length).trim() && /^(?:\n|$)/.test(source.value.slice(pos));
+        if(empty) source.selectionStart=pos-line.length;
+        const text=empty?"":"\n"+task[1]+"[ ] ";
+        if(!document.execCommand(empty?"delete":"insertText",false,text)){
+          source.setRangeText(text,source.selectionStart,pos,"end");
+          update();
+        }
+        return;
+      }
+    }
+    if(e.ctrlKey && ["s","w","Enter"].includes(e.key)){e.preventDefault();dialog.close();}
+  },true);
+  dialog.onclose=()=>{
+    suggestions.hidden=true;
+    if(active.archived) selected=null;
+    active=null;
+    change();
+  };
+  m.editNote=n=>{
+    if(n.asset) return m.files.open(n);
+    if(dialog.open || n.archived) return;
+    styleItem(dialog,n);
+    active=n;
+    name.value=n.title;
+    destinations=[];
+    source.value=n.body.replace(/\[([^\]\n]*)\]\(kivo:(note|card):([\w-]+)\)/g,(_,caption,type,id)=>{
+      const other=type==="note"?all().find(item=>item.id===id):cards().find(t=>m.identity(t)===id);
+      return shortLink(type,id,other?(type==="note"?title(other):label(other)):caption);
+    });
+    markdown(n,preview);
+    backlinks(footer,n);
+    dialog.showModal();
+    (n.title?source:name).focus();
+  };
+
+
+  const expanded=new WeakSet();
+  const icons={
+    plus:"M12 5v14M5 12h14",
+    arrow:"m9 6 6 6-6 6",
+    edit:"M15 5l4 4M4 20l4-1L21 6l-4-4L4 15z",
+    back:"M10 6l-6 6 6 6M4 12h10q6 0 6 7",
+    page:"M3 4h18v16H3zM3 9h18",
+    note:"M5 3h10l4 4v14H5zM9 11h6M9 15h4"
+  };
+  function glyph(parent,key){
+    const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.setAttribute("viewBox","0 0 24 24");
+    svg.setAttribute("aria-hidden","true");
+    svg.classList.add("note-icon");
+    const path=document.createElementNS(svg.namespaceURI,"path");
+    path.setAttribute("d",icons[key]);
+    svg.append(path);
+    parent.append(svg);
+  }
+  const day=86400000,retentionKey="cardbrowser.trashDays";
+  const retention=()=>Services.prefs.getIntPref(retentionKey,30);
+  function trash(n){
+    n.archived=true;
+    n.removedAt=Date.now();
+    if(selected===n) selected=null;
+    if(active!==n) change();
+  }
+  // Preserve the full chain of references reachable from a live item.
+  function protectedItems(){
+    const byKey=new Map(all().map(n=>["note:"+n.id,n]));
+    const keep=new Set(all().filter(n=>!n.archived));
+    for(const n of keep) for(const key of links(n)){
+      const target=byKey.get(key);
+      if(target) keep.add(target);
+    }
+    return keep;
+  }
+  function purge(candidates){
+    const keep=protectedItems();
+    const remove=new Set(candidates.filter(n=>n.archived && n!==active && !keep.has(n)));
+    if(!remove.size) return;
+    records=all().filter(n=>!remove.has(n));
+    change();
+  }
+  m.collectTrash=()=>{
+    if(!persistent || !m.storageReady || m.storageError || m.database.error || m.applyingStorage) return;
+    const now=Date.now(),days=retention(),expired=[];
+    let migrated=false;
+    for(const n of all()) if(n.archived){
+      if(!Number.isSafeInteger(n.removedAt) || n.removedAt<=0){
+        n.removedAt=now;migrated=true;
+      }
+      if(days>0 && now-n.removedAt>=days*day) expired.push(n);
+    }
+    if(migrated) change();
+    if(expired.length) purge(expired);
+    if(notesTab==="trash") m.refreshSidebar();
+  };
+  if(persistent){
+    const timer=setInterval(m.collectTrash,3600000);
+    const refresh=()=>queueMicrotask(m.collectTrash);
+    Services.prefs.addObserver(retentionKey,refresh);
+    window.addEventListener("unload",()=>{
+      clearInterval(timer);Services.prefs.removeObserver(retentionKey,refresh);
+    },{once:true});
+  }
+  function showTrash(sidebar){
+    const list=local().filter(n=>n.archived).sort((a,b)=>b.removedAt-a.removedAt);
+    const keep=protectedItems(),days=retention();
+    const panel=el(sidebar,"div",null,"trash-list");
+    const head=el(panel,"div",null,"trash-head");
+    el(head,"strong","Trash · "+list.length);
+    const discard=entries=>{
+      const eligible=entries.filter(n=>!keep.has(n));
+      const what=entries===list?eligible.length+" unprotected item"+(eligible.length===1?"":"s"):'"'+title(entries[0])+'"';
+      if(eligible.length && Services.prompt.confirm(window,"Delete permanently?",
+        "Permanently delete "+what+" from this workspace? This cannot be undone. Existing backups are kept."))
+        purge(eligible);
+    };
+    action(head,"Empty Trash",()=>discard(list)).disabled=!list.some(n=>!keep.has(n));
+    el(panel,"p",days?"Unlinked items are deleted after "+days+" days.":"Automatic deletion is off.","note-empty");
+    if(!list.length) el(panel,"p","No notes or files in Trash.","note-empty");
+    for(const n of list){
+      const row=el(panel,"div",null,"trash-row");
+      const info=el(row,"div",null,"trash-info");
+      glyph(info,n.asset?"page":"note");
+      const name=el(info,"strong",title(n));name.title=title(n);
+      const left=Math.ceil((n.removedAt-Date.now())/day+days);
+      const status=keep.has(n)?"Protected by a link":!days?"Kept indefinitely":
+        left>0?left+" day"+(left===1?"":"s")+" left":"Pending cleanup";
+      el(row,"small",(n.asset?"File":"Note")+" · "+status).title=new Date(n.removedAt).toLocaleString();
+      const actions=el(row,"div",null,"trash-actions");
+      action(actions,"Restore",()=>{
+        delete n.archived;delete n.removedAt;
+        change();m.jumpNote(n);
+      },"trash-restore").setAttribute("aria-label","Restore "+title(n));
+      if(n.asset) action(actions,"Preview",()=>m.files.open(n));
+      const del=action(actions,"Delete",()=>discard([n]),"trash-delete");
+      del.disabled=keep.has(n);
+      del.title=del.disabled?"Remove links to this item before deleting it":"Delete permanently";
+    }
+  }
+  m.noteSidebar=sidebar=>{
+    const nav=el(sidebar,"div",null,"note-tabs");
+    for(const [text,value] of [["Cards",false],["Notes",true],...(m.files?[["Files","files"]]:[]),["Trash","trash"]]){
+      const b=action(nav,text,()=>{
+        notesTab=value;
+        sidebar.scrollTop=0;
+        m.refreshSidebar();
+      });
+      b.setAttribute("aria-pressed",String(notesTab===value));
+    }
+    if(!notesTab) return true;
+    if(notesTab==="files"){m.files.sidebar(sidebar);return false;}
+    if(notesTab==="trash"){showTrash(sidebar);return false;}
+    const visible=local().filter(n=>!n.asset && !n.archived);
+    const create=action(sidebar,"",()=>m.newNote(),"new-note");
+    glyph(create,"plus");
+    el(create,"span","New note");
+    if(!visible.length) el(sidebar,"p","Create a note and type @ to link a note or card.","note-empty");
+
+    const targets=new Map(),incoming=new Map();
+    for(const n of all()){
+      targets.set("note:"+n.id,n);
+      if(n.archived) continue;
+      for(const key of links(n)){
+        if(!key.startsWith("note:") || key==="note:"+n.id) continue;
+        if(!incoming.has(key)) incoming.set(key,[]);
+        incoming.get(key).push(n);
+      }
+    }
+    for(const t of cards()) targets.set("card:"+m.identity(t),t);
+    const count=(n,word)=>n+" "+word+(n===1?"":"s");
+    for(const flow of m.flows){
+      const members=visible.filter(n=>itemFlow(n)===flow);
+      if(!members.length) continue;
+      const group=groupHeading(sidebar,flow,members.length);
+      for(const n of members){
+      // Keep archived references in the Markdown so restoring a note revives its links.
+      const refs=[...links(n)].filter(key=>!targets.get(key)?.archived);
+      const back=incoming.get("note:"+n.id)||[];
+      const branch=el(group,"div",null,"note-branch");
+      const row=el(branch,"div",null,"note-row");
+      const jump=action(row,"",()=>m.jumpNote(n),"note-jump");
+      jump.title=title(n);
+      jump.setAttribute("aria-current",String(selected===n));
+      el(jump,"strong",title(n));
+      el(jump,"small",[refs.length && count(refs.length,"link"),back.length && count(back.length,"backlink")].filter(Boolean).join(" · ")||"No links");
+      const edit=action(row,"",()=>{m.jumpNote(n);m.editNote(n);},"note-edit");
+      glyph(edit,"edit");
+      edit.setAttribute("aria-label",edit.title="Edit "+title(n));
+      if(!refs.length && !back.length) continue;
+      const children=el(branch,"div",null,"note-children");
+      const toggle=action(row,"",()=>show(!expanded.has(n)),"note-toggle");
+      row.prepend(toggle);
+      glyph(toggle,"arrow");
+      function destination(key,other,reverse){
+        const page=key.startsWith("card:");
+        const unavailable=!other;
+        const caption=other?(page?label(other):title(other)):captions.get(n)?.get(key)||"Closed card";
+        const b=action(children,"",()=>page?m.jumpCard(other):m.jumpNote(other),"note-destination");
+        b.disabled=unavailable;
+        const kind=reverse?"Backlink":page?"Card":"Note";
+        const context=unavailable?"Unavailable":page?m.owner(m.find(other)).name+" / "+m.find(other).name:space(other).name;
+        b.title=kind+" · "+caption+" · "+context;
+        b.setAttribute("aria-label",b.title);
+        if(page && other?.getAttribute("image")) el(b,"img").src=other.getAttribute("image");
+        else glyph(b,reverse?"back":page?"page":"note");
+        el(b,"span",caption);
+        if(unavailable) el(b,"small",context);
+      }
+      function show(open){
+        if(open) expanded.add(n); else expanded.delete(n);
+        toggle.setAttribute("aria-expanded",String(open));
+        toggle.setAttribute("aria-label",toggle.title=(open?"Collapse":"Expand")+" links for "+title(n));
+        children.hidden=!open;
+        if(!open || children.childElementCount) return;
+        // One hop keeps mutual links finite. Every note has its own branch.
+        if(refs.length) el(children,"strong","Links");
+        for(const key of refs) destination(key,targets.get(key),false);
+        if(back.length) el(children,"strong","Backlinks");
+        for(const source of back) destination("note:"+source.id,source,true);
+      }
+      show(expanded.has(n));
+      }
+    }
+    return false;
+  };
+  const layer=el(surface,"div");
+  layer.id="canvas-notes";
+  const plane=el(layer,"div");
+  let dirty=true,lastSpace;
+  window.addEventListener("CardFlowsChanged",()=>{dirty=true;});
+  m.panNotes=offset=>{if(!layer.hidden) plane.style.translate=offset;};
+  let moved=false;
+  function gesture(handle,n,resize){
+    handle.onpointerdown=e=>{
+      if(e.button || !e.isPrimary || e.altKey || e.target.closest("button,audio,video") || m.dragging()) return;
+      e.preventDefault();e.stopPropagation();
+      moved=false;
+      const view=m.camera(),original={x:n.x,y:n.y,w:n.w,h:n.h};
+      const targets=m.board().filter(b=>!m.find(b.t).collapsed).concat(m.noteBoxes().filter(b=>b!==n));
+      handle.setPointerCapture(e.pointerId);
+      selected=n;
+      m.movingNote=true;
+      const move=p=>{
+        if(p.pointerId!==e.pointerId) return;
+        if(!moved && Math.hypot(p.clientX-e.clientX,p.clientY-e.clientY)<4) return;
+        moved=true;
+        function axis(key,size,delta,min){
+          const v=original[resize?size:key]+delta/view.zoom;
+          const bound=value=>Math.max(resize?min:-Infinity,Math.round(value));
+          if(p.shiftKey || !Services.prefs.getBoolPref("cardbrowser.gridSnap",true)) return [bound(v),null];
+          let best=7/view.zoom,result=Math.round(v/32)*32,guide=null;
+          for(const other of targets){
+            for(const edge of [other[key],other[key]+other[size]]){
+              for(const offset of resize?[original[key]]:[0,original[size]]){
+                const distance=Math.abs(edge-offset-v);
+                if(distance<best && (!resize || edge-offset>=min)){
+                  best=distance;result=edge-offset;guide=edge;
+                }
+              }
+            }
+          }
+          return [bound(result),guide];
+        }
+        const [x,gx]=axis("x","w",p.clientX-e.clientX,260);
+        const [y,gy]=axis("y","h",p.clientY-e.clientY,180);
+        if(resize && n.asset?.ratio){
+          const ratio=n.asset.ratio,bar=n.frameless?0:44;
+          n.w=Math.round(Math.abs(p.clientY-e.clientY)>Math.abs(p.clientX-e.clientX)?
+            Math.max(160,(y-bar)*ratio):x);
+          n.h=Math.round(n.w/ratio)+bar;
+        } else if(resize){n.w=x;n.h=y;} else {n.x=x;n.y=y;}
+        m.resizeGuides(view,gx,gy);
+        m.redrawBoard();
+      };
+      function finish(event){
+        if(event.type==="keydown" && event.key!=="Escape") return;
+        if(event.type==="keydown"){event.preventDefault();event.stopImmediatePropagation();}
+        handle.onpointermove=handle.onpointerup=handle.onlostpointercapture=null;
+        window.removeEventListener("keydown",finish,true);
+        if(handle.hasPointerCapture(e.pointerId)) handle.releasePointerCapture(e.pointerId);
+        if(event.type!=="pointerup") Object.assign(n,original);
+        m.movingNote=false;
+        m.resizeGuides(null);
+        change();
+      }
+      handle.onpointermove=move;
+      handle.onpointerup=handle.onlostpointercapture=finish;
+      window.addEventListener("keydown",finish,true);
+    };
+  }
+  m.noteCommands=n=>n.asset?m.files.commands(n):[
+    ["Edit note",()=>m.editNote(n)],
+    ["Focus on canvas",()=>m.jumpNote(n)],
+    ["Move to flow…",()=>chooseFlow(n)],
+    ["Duplicate note",()=>{
+      const copy={...n,id:crypto.randomUUID(),title:title(n)+" (copy)",x:n.x+n.w+32};
+      all().push(copy);
+      change();
+      m.jumpNote(copy);
+    }],
+    ["Move to Trash",()=>trash(n)]
+  ];
+  function tile(n){
+    const node=el(plane,"article",null,"canvas-note");
+    node.note=n;
+    node.title=title(n);
+    if(n.asset) {
+      m.files.tile(node,n);
+      gesture(node,n,false);
+      const grip=el(node,"div",null,"note-grip");
+      grip.title="Resize file";
+      gesture(grip,n,true);
+      node.onclick=e=>{if(!moved && !e.target.closest("button,.note-grip,audio,video") && plane.hasAttribute("data-overview")) m.jumpNote(n);};
+      return;
+    }
+    const bar=el(node,"header");
+    el(bar,"strong",title(n));
+    action(bar,"Edit",()=>m.editNote(n));
+    gesture(bar,n,false);
+    const content=el(node,"div",null,"note-markdown");
+    markdown(n,content);
+    node.onclick=e=>{
+      if(!moved && !e.target.closest("button,.note-grip") && plane.hasAttribute("data-overview")) m.jumpNote(n);
+    };
+    node.ondblclick=e=>{if(!e.target.closest("button,input"))m.editNote(n);};
+    backlinks(el(node,"footer",null,"note-backlinks"),n);
+    const grip=el(node,"div",null,"note-grip");
+    grip.title="Resize note";
+    gesture(grip,n,true);
+  }
+  m.drawNotes=view=>{
+    if(!view && !layer.hidden) m.files?.pauseCanvas();
+    layer.hidden=!view;
+    if(!view) return;
+    m.styleWorkspace(plane,m.activeSpace());
+    plane.toggleAttribute("data-overview",view.zoom<.48);
+    plane.style.setProperty("--note-border",Math.ceil(1/view.zoom)+"px");
+    plane.style.setProperty("--media-scale",1/view.zoom);
+    plane.style.setProperty("--note-focus",Math.ceil(2/view.zoom)+"px");
+    plane.style.setProperty("--note-title-size",Math.min(64,13/view.zoom)+"px");
+    if(!m.movingNote && (dirty || lastSpace!==m.activeSpace())){
+      lastSpace=m.activeSpace();dirty=false;
+      // Detaching a media element interrupts playback even on unrelated edits.
+      const pending=new Set(m.noteBoxes());
+      for(const old of [...plane.children]){
+        if(old.hasAttribute("data-playing") && old.hasAttribute("data-plain")===!!old.note.frameless &&
+           pending.delete(old.note)) continue;
+        old.remove();
+      }
+      pending.forEach(tile);
+    }
+    plane.style.removeProperty("translate");
+    plane.style.transform="translate("+(-view.x*view.zoom)+"px,"+(-view.y*view.zoom)+"px) scale("+view.zoom+")";
+    for(const node of plane.children){
+      const n=node.note;
+      if(node.hasAttribute("data-playing")){
+        const w=n.w*view.zoom,h=n.h*view.zoom;
+        const x=(n.x-view.x)*view.zoom,y=(n.y-view.y)*view.zoom;
+        const gif=node.hasAttribute("data-gif");
+        const compact=!gif && w<378;
+        const width=Math.min(deck.clientWidth,gif?152:compact?244:Math.min(560,w-16));
+        // CSS already centers the scaled bar. Shift only at the viewport edges.
+        const center=x+w/2;
+        const shift=Math.max(width/2,Math.min(deck.clientWidth-width/2,center))-center;
+        const outside=w<width+16 || h-(n.frameless?0:44*view.zoom)<(compact?112:86);
+        node.toggleAttribute("data-compact-player",compact);
+        node.dataset.controls=!outside?"inside":y+h+(compact?78:46)<=deck.clientHeight?"below":"above";
+        node.style.setProperty("--bar-width",width+"px");
+        node.style.setProperty("--bar-shift",shift/view.zoom+"px");
+        node.style.setProperty("--bar-bottom",8/view.zoom+"px");
+      }
+      styleItem(node,n);
+      node.toggleAttribute("data-current",selected===n);
+      Object.assign(node.style,{left:n.x+"px",top:n.y+"px",width:n.w+"px",height:n.h+"px"});
+    }
+  };
+})();
+

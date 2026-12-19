@@ -1,0 +1,172 @@
+// A Peek owns a normal Gecko tab so promotion retains the live document.
+// Keep it outside the workspace model and closed-card history until promoted.
+(() => {
+  const m=window.CardFlows,deck=gBrowser.tabpanels,events=gBrowser.tabContainer;
+  const pref="cardbrowser.peek.",modes=new WeakMap();
+  const enabled=id=>Services.prefs.getBoolPref(pref+id,true);
+  m.syncPeek=(browser,force=false)=>{
+    const t=gBrowser.getTabForBrowser(browser);
+    if (!t || t.closing || t.kivoTemporary || !t.linkedPanel || t.hasAttribute("pending")) return;
+    const global=browser.browsingContext?.currentWindowGlobal;
+    if (!global || !/^https?:/.test(global.documentURI?.spec)) return;
+    const external=enabled("external") && m.isPinned(t),shift=enabled("shift");
+    const key=Number(external)+2*Number(shift);
+    if (force || modes.get(global)!==key) {
+      global.getActor("CardInput").sendAsyncMessage("peekMode",{external,shift});
+      modes.set(global,key);
+    }
+  };
+  m.refreshPeek=()=>{
+    for(const t of gBrowser.tabs) if(t.linkedPanel && !t.closing) m.syncPeek(t.linkedBrowser);
+  };
+  Services.prefs.addObserver(pref,m.refreshPeek);
+  window.addEventListener("unload",()=>Services.prefs.removeObserver(pref,m.refreshPeek),{once:true});
+
+  function clear(p) {
+    if (p!==m.peek) return;
+    m.peek=null;
+    p.bar.remove();
+    p.shade.remove();
+    p.panel.classList.remove("peek-panel");
+    deck.removeAttribute("peeking");
+    gBrowser.removeTabsProgressListener(p.progress);
+    m.redrawBoard();
+  }
+  function keep(mode) {
+    const p=m.peek;
+    if (!p) return;
+    const {tab,source}=p,flow=m.find(source)||m.current();
+    clear(p);
+    delete tab.kivoTemporary;
+    m.syncPeek(tab.linkedBrowser,true);
+    const after=flow.tabs[flow.tabs.indexOf(m.members(source).at(-1))+1];
+    m.insert(tab,flow,after,false);
+    if (m.activeSpace().free && mode!=="split") {
+      const anchor=m.board().find(b=>b.t===m.representative(source));
+      if (anchor) m.coordinates.set(tab,{space:m.activeSpace().id,x:anchor.x+anchor.w+48,y:anchor.y,place:true});
+    }
+    if (Services.prefs.getBoolPref("cardbrowser.windowWidth",true)) {
+      m.widths.set(tab,"window");
+      m.saveWidth(tab);
+    }
+    if (mode==="split" && m.find(source)) m.join(tab,source,m.group(source)?.name||"Split card");
+    else {
+      if (m.find(source) && Services.prefs.getBoolPref("cardbrowser.autoConnect",true))
+        m.links.set(tab,{parent:m.identity(m.representative(source))});
+      if (mode==="pin") m.togglePin(tab);
+    }
+    if (gBrowser.selectedTab===tab) m.applySelection();
+    m.save();
+    if (gBrowser.selectedTab===tab) m.focusCard(tab);
+  }
+  function dismiss() {
+    const p=m.peek;
+    if (!p || p.closing) return;
+    p.closing=true;
+    try {
+      gBrowser.removeTab(p.tab,{animate:false,skipSessionStore:true,closeWindowWithLastTab:false});
+    } finally {p.closing=false;}
+    if (p.tab.closing || !p.tab.isConnected) clear(p);
+  }
+  events.addEventListener("TabClose",e=>{
+    const p=m.peek;
+    if (!p) return;
+    if (p.tab===e.target) clear(p);
+    else if (p.source===e.target) keep("card");
+  });
+  events.addEventListener("TabSelect",e=>{
+    if (m.peek && e.target!==m.peek.tab && !m.peek.closing) {
+      dismiss();
+      if (m.peek) keep("card");
+    }
+  });
+  window.addEventListener("keydown",e=>{
+    if (!m.peek || e.isComposing || document.fullscreenElement || document.documentElement.hasAttribute("inDOMFullscreen")) return;
+    const cmd=m.shortcut(e);
+    if (e.key==="Escape" && (gURLBar.view.isOpen || m.peek.tab.linkedBrowser.hasAttribute("tabDialogShowing"))) return;
+    if (e.key==="Escape" || cmd==="close") {
+      e.preventDefault();e.stopImmediatePropagation();
+      if (!e.repeat) dismiss();
+    } else if (["fly","alternate","fit","create","pins","sidebar","recent","previous","undo","search","left","right","up","down"].includes(cmd) ||
+               e.ctrlKey && ["k","l","t"].includes(e.key.toLowerCase())) {
+      dismiss();
+      if (m.peek) {e.preventDefault();e.stopImmediatePropagation();}
+    }
+  },true);
+  window.addEventListener("pointerdown",e=>{
+    const p=m.peek;
+    if (!p || p.panel.contains(e.target) || p.shade.contains(e.target) || !document.documentElement.contains(e.target)) return;
+    if (e.target.closest?.("#flow-dock,#pins-sidebar,#pins-edge")) dismiss();
+  },true);
+
+  m.openPeek=(browser,href,params)=>{
+    const source=gBrowser.getTabForBrowser(browser);
+    if (!m.ready || m.peek || !source || !m.find(source) || source.closing ||
+        document.getElementById("fly") || m.dragging()) return false;
+    const tab=gBrowser.addTab(href,{...params,userContextId:m.context(source),ownerTab:source,
+      eventDetail:{kivoTemporary:true},skipAnimation:true,skipBackgroundNotify:true,inBackground:true});
+    if (!tab) return false;
+    return present(tab,source);
+  };
+  m.adoptPeek=e=>{
+    const request=e.detail?.kivoSiteTab,tab=e.target;
+    if (!request || m.peek || m.keepingView || !enabled("external") ||
+        // Gecko creates an initial blank document before loading the target.
+        (request.uri!=="about:blank" && !/^https?:/i.test(request.uri)) || document.getElementById("fly") || m.dragging()) return false;
+    const source=request.browser && gBrowser.getTabForBrowser(request.browser);
+    if (!source || source.closing || !m.find(source) || !m.isPinned(source) ||
+        m.context(tab)!==m.context(source) || !/^https?:/.test(request.browser.currentURI.spec)) return false;
+    tab.kivoTemporary=true;
+    tab.owner=source;
+    return present(tab,source,true);
+  };
+  function present(tab,source,opening=false) {
+    const page=tab.linkedBrowser,panel=document.getElementById(tab.linkedPanel);
+    const shade=m.el(panel,"div",null,"peek-shade");
+    shade.onclick=dismiss;
+    panel.classList.add("peek-panel");
+    deck.setAttribute("peeking","");
+    const bar=m.el(panel,"div",null,"peek-bar");
+    bar.setAttribute("role","toolbar");
+    bar.setAttribute("aria-label","Peek");
+    const tool=(id,label,path,fn)=>{
+      const b=m.action(bar,"",fn);
+      b.id="peek-"+id;b.title=label;b.setAttribute("aria-label",label);
+      const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+      svg.setAttribute("viewBox","0 0 20 20");
+      const line=document.createElementNS(svg.namespaceURI,"path");
+      line.setAttribute("d",path);
+      svg.append(line);b.append(svg);
+      return b;
+    };
+    m.el(bar,"strong","Peek");
+    const back=tool("back","Back","M9 4l-6 6 6 6M3 10h14",()=>page.goBack());
+    const forward=tool("forward","Forward","M11 4l6 6-6 6M3 10h14",()=>page.goForward());
+    const address=m.el(bar,"span");
+    const refresh=()=>{
+      back.disabled=!page.canGoBack;forward.disabled=!page.canGoForward;
+      const uri=page.currentURI;
+      address.textContent=/^https?:/.test(uri.spec)?uri.scheme+"://"+uri.hostPort:uri.scheme+":";
+      address.title=uri.displaySpec;
+      address.dir="ltr";
+    };
+    tool("split","Open alongside source","M3 3h14v14H3zM10 3v14",()=>keep("split"));
+    tool("pin","Keep and pin","M9 3h8v8l-2-1-4 4v3l-8-8h3l4-4zM7 13l-5 5",()=>keep("pin"));
+    const expand=tool("keep","Keep as connected card","M4 16 16 4M6 4h10v10",()=>keep("card"));
+    m.el(expand,"b","Keep");
+    tool("close","Dismiss Peek · Esc","M5 5l10 10M15 5 5 15",dismiss);
+    const progress={onLocationChange(b,web){if (b===page && web.isTopLevel) refresh();}};
+    m.peek={source,tab,panel,shade,bar,progress};
+    gBrowser.addTabsProgressListener(progress);
+    const activate=()=>{
+      if (m.peek?.tab!==tab || tab.closing) return;
+      gBrowser.selectedTab=tab;
+      page.focus();
+      refresh();
+    };
+    // TabOpen fires before Gecko has finished constructing the new tab.
+    if (opening) queueMicrotask(activate);
+    else activate();
+    return true;
+  };
+})();

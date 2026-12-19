@@ -1,0 +1,47 @@
+from pathlib import Path
+import subprocess, os
+
+ROOT = Path(__file__).resolve().parent
+EXE = ROOT / "firefox/obj-fly/dist/bin/firefox.exe"
+SITES = [
+    "https://www.mozilla.org/", "https://developer.mozilla.org/en-US/",
+    "https://www.wikipedia.org/", "https://www.w3.org/",
+    "https://www.sqlite.org/", "https://www.rust-lang.org/",
+    "https://www.python.org/", "https://nodejs.org/",
+    "https://www.nasa.gov/", "https://www.openstreetmap.org/",
+    "https://www.gnu.org/", "https://www.kernel.org/",
+]
+PREFS = """
+user_pref("cardbrowser.flyMode", true);
+user_pref("ui.key.menuAccessKeyFocuses", false);
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.aboutwelcome.enabled", false);
+user_pref("browser.startup.homepage_override.mstone", "ignore");
+user_pref("browser.startup.firstrunSkipsHomepage", true);
+user_pref("browser.startup.page", 3);
+
+user_pref("browser.tabs.warnOnClose", false);
+user_pref("browser.tabs.hoverPreview.showThumbnails", true);
+user_pref("browser.newtabpage.activity-stream.asrouter.userprefs.cfr.features", false);
+user_pref("browser.sessionstore.resume_from_crash", false);
+"""
+
+def launch(profile, testing=False, desktop=False):
+    profile.mkdir(exist_ok=True)
+    seed = not (profile / "prefs.js").exists()
+    prefs = PREFS + 'user_pref("cardbrowser.seedDemo", '+str(seed).lower()+');\n'
+    # Frontend-only builds can reuse the same Firefox build ID.
+    args = [str(EXE), "-purgecaches", "-no-remote", "-profile", str(profile)]
+    if testing:
+        prefs += 'user_pref("marionette.port", 0);\n'
+        if not desktop:
+            args.append("-headless")
+        args.append("-marionette")
+    (profile / "user.js").write_text(prefs, encoding="utf8")
+    for site in SITES if seed else []:
+        args += ["-url", site]
+    return subprocess.Popen(args, cwd=EXE.parent, env=dict(os.environ, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS="1") if testing else None)
+
+if __name__ == "__main__":
+    launch(ROOT / "flows-profile")
+

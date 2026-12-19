@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kivo · First flight</title>
+<link rel="icon" href="kivo.svg">
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#eff5ff;font:15px system-ui;background:#0b1121;overflow:hidden}
+main{height:100dvh;overflow:auto;background:radial-gradient(ellipse at 0 0,#303a60,transparent 68%),radial-gradient(ellipse at 95% 100%,#213451,transparent 54%)}
+header,footer,.row{display:flex;align-items:center;gap:12px}
+header{padding:0 2.5%;height:60px;font-size:17px}
+#target{width:18px;height:18px}
+header span,footer{font-size:13px;color:#c8d3ed}
+header span{margin-left:auto}
+button{background:#ffffff0d;border:1px solid #ffffff28;border-radius:8px;padding:8px 14px;color:inherit;font:inherit;cursor:pointer}
+button:hover{background:#ffffff1f}
+.row{margin:3.5vh 3vw;gap:1.5vw}
+.label{width:14%;font-weight:650;color:#83f6d5}
+.label small{display:block;font-weight:400;color:#bfccdf;margin-top:6px}
+article{flex:1;min-width:0;overflow:hidden;background:#1b263e;border-radius:13px;border:1px solid #ffffff22}
+.row:first-of-type article:first-of-type{outline:3px solid #7af2db;outline-offset:4px}
+article b{display:block;padding:11px 14px;font-weight:500;font-size:13px}
+figure{margin:0;height:clamp(100px,28vh,340px);display:grid;place-items:center;position:relative;overflow:hidden;container-type:inline-size}
+figure em{font:italic 18cqw Georgia;letter-spacing:-.07em;z-index:1}
+.sea{background:radial-gradient(circle at 68% 40%,#ffe5a5 0 13%,transparent 13.5%),linear-gradient(158deg,transparent 58%,#227783 58.3% 70%,transparent 70.3%),linear-gradient(190deg,#b6e8dc 54%,#174e64 54.2%,#102b42)}
+.sea em{position:absolute;left:7%;bottom:9%;font-size:13cqw}
+.type{background:#f9e6cc;color:#2d2725}
+.type em{font-size:39cqw}
+.wave{background:repeating-radial-gradient(ellipse at 90% 130%,#b3aeff 0 3%,#392b8d 3.4% 6%)}
+.ring{background:radial-gradient(circle,#161227 0 23%,#ffd08a 23.5%,#ff6046 32%,#301836 52%,#161227 70%)}
+.paper{background:linear-gradient(136deg,#e1f8c3 45%,#a9df96 45.2% 61%,#85b880 61.2%);color:#183935}
+.night{background:radial-gradient(circle at 53% 80%,#3178ac,transparent 60%),#10203d}
+.night em{font:600 15cqw system-ui;letter-spacing:-.06em}
+footer{justify-content:center;position:fixed;bottom:4vh;width:100%}
+#intro{position:fixed;inset:0;display:grid;place-items:center;background:#0b1121;pointer-events:none}
+#lockup{text-align:center;font-weight:650;font-size:clamp(34px,5vw,56px);letter-spacing:-.055em}
+#logo{display:block;width:clamp(110px,24vmin,238px);margin:0 auto 18px}
+#star{position:fixed;top:0;left:0;width:112px;height:112px;pointer-events:none;opacity:0;will-change:transform}
+@media(max-width:680px){.row{flex-wrap:wrap;gap:10px}.label{width:100%}.label small{display:none}article b{font-size:11px;padding:7px}header{padding-inline:4%}}
+</style>
+<main>
+  <header><img id="target" alt="" src="star.svg"><strong>Fly Mode</strong><span>Explore · 6 cards</span></header>
+  <section class="row">
+    <div class="label">Explore<small>3 cards</small></div>
+    <article><figure class="sea"><em>Coastlines</em></figure><b>Travel notes</b></article>
+    <article><figure class="type"><em>Aa</em></figure><b>Type library</b></article>
+    <article><figure class="wave"></figure><b>Pattern study</b></article>
+  </section>
+  <section class="row">
+    <div class="label">Research<small>3 cards</small></div>
+    <article><figure class="ring"></figure><b>Solar eclipse</b></article>
+    <article><figure class="paper"><em>Flora</em></figure><b>Field guide</b></article>
+    <article><figure class="night"><em>12:48</em></figure><b>World clock</b></article>
+  </section>
+  <footer><span>Kivo · Motion study</span><button id="again">Replay</button></footer>
+</main>
+<div id="intro"><div id="lockup"><img id="logo" src="kivo.svg" alt="">Kivo</div></div>
+<img id="star" src="star.svg" alt="">
+<script>
+const $=id=>document.getElementById(id);
+const main=document.querySelector('main');
+const cards=[...document.querySelectorAll('article')];
+const reduce=matchMedia('(prefers-reduced-motion: reduce)');
+const clamp=x=>Math.min(1,Math.max(0,x));
+const smooth=x=>x*x*(3-2*x);
+let frame;
+function play(){
+  cancelAnimationFrame(frame);
+  main.scrollTop=0;
+  let a,b,x,y,dx,dy;
+  function measure(){
+    a=$('logo').getBoundingClientRect();
+    b=$('target').getBoundingClientRect();
+    x=a.left+a.width*123/336;
+    y=a.top+a.height*164/336;
+    dx=b.left+b.width/2-x;
+    dy=b.top+b.height/2-y;
+  }
+  measure();
+  window.onresize=measure;
+  const start=performance.now();
+  function tick(now){
+    const t=reduce.matches?3000:now-start;
+    const phase=(delay,length)=>smooth(clamp((t-delay)/length));
+    const lift=phase(360,280),p=phase(900,1060),fade=phase(1900,60);
+    const arc=Math.sin(Math.PI*p);
+    const scale=a.width/336*(1-p)+b.width/112*p;
+    $('star').style.transform='translate('+(x+dx*p-56)+'px,'+(y+dy*(p+arc*.24)-56)+'px) rotate('+(p*90)+'deg) scale('+scale+')';
+    $('star').style.opacity=lift*(1-fade);
+    $('star').style.filter='brightness('+(1+.6*lift*(1-p))+') drop-shadow(0 0 '+(arc*20)+'px #7af2db99)';
+    $('target').style.opacity=fade;
+    $('lockup').style.opacity=1-phase(800,370);
+    $('intro').style.opacity=1-phase(1080,610);
+    cards.forEach((card,i)=>{
+      const enter=phase(1280+i*72,520);
+      card.style.opacity=enter;
+      card.style.transform='translateY('+(1-enter)*24+'px) scale('+(.95+.05*enter)+')';
+    });
+    if(t<2200) frame=requestAnimationFrame(tick);
+  }
+  tick(start);
+}
+$('again').onclick=play;
+addEventListener('load',play);
+reduce.onchange=play;
+</script>
+</html>

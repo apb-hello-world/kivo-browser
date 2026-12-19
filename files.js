@@ -1,0 +1,534 @@
+// File cards share the canvas item geometry and link index, never the file bytes.
+(() => {
+  const m=window.CardFlows,{el,action,canvasItems:items}=m;
+  const root=PathUtils.join(PathUtils.profileDir,"kivo-files");
+  const deck=gBrowser.tabpanels, limit=128*1024*1024;
+  const types=new Map(Object.entries({
+    jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",gif:"image/gif",webp:"image/webp",
+    avif:"image/avif",bmp:"image/bmp",pdf:"application/pdf",mp4:"video/mp4",webm:"video/webm",
+    ogv:"video/ogg",mp3:"audio/mpeg",ogg:"audio/ogg",wav:"audio/wav",m4a:"audio/mp4",flac:"audio/flac"
+  }));
+  const ext=a=>a.name.split(".").at(-1).toLowerCase();
+  const mime=a=>types.get(ext(a))||"application/octet-stream";
+  const kind=a=>mime(a)==="application/pdf"?"pdf":mime(a).split("/")[0];
+  function path(hash,preview=false){
+    if(typeof hash!=="string" || !/^[0-9a-f]{64}$/.test(hash)) throw Error("Invalid file identifier");
+    return PathUtils.join(root,hash+(preview?".thumb.png":".bin"));
+  }
+  const size=bytes=>bytes<1024?bytes+" B":bytes<1048576?Math.ceil(bytes/1024)+" KB":(bytes/1048576).toFixed(1)+" MB";
+  const unique=state=>[...new Map(state.notes.filter(n=>n.asset).map(n=>[n.asset.hash,n.asset])).values()];
+  const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+  async function store(bytes,expected){
+    if(bytes.length>limit) throw Error("Files can be up to 128 MB each.");
+    const hash=await digest(bytes);
+    if(expected && expected!==hash) throw Error("File verification failed");
+    await IOUtils.makeDirectory(root,{ignoreExisting:true});
+    // Keep real PDF bytes in one copy with the suffix Firefox's viewer needs.
+    const dest=path(hash)+(new TextDecoder().decode(bytes.subarray(0,5))==="%PDF-"?".pdf":"");
+    await m.database.storeAttachment(hash,async()=>{
+      if(!await IOUtils.exists(dest) || await IOUtils.computeHexDigest(dest,"sha256")!==hash){
+        await IOUtils.write(dest,bytes,{tmpPath:dest+"."+crypto.randomUUID(),flush:true});
+        thumbnails.delete(hash);
+      }
+    });
+    return hash;
+  }
+  async function read(a){
+    const p=path(a.hash);
+    const bytes=await IOUtils.read(await IOUtils.exists(p)?p:p+".pdf");
+    if(bytes.length!==a.size || await digest(bytes)!==a.hash) throw Error("File missing or damaged.");
+    return bytes;
+  }
+  async function usage(){
+    if(!await IOUtils.exists(root)) return "No files stored";
+    let count=0,total=0;
+    for(const p of await IOUtils.getChildren(root)){
+      if(p.endsWith(".bin") || p.endsWith(".bin.pdf")) count++;
+      total+=(await IOUtils.stat(p)).size;
+    }
+    return count+" unique file"+(count===1?"":"s")+" · "+size(total)+" including previews";
+  }
+  function report(error){
+    console.error("Kivo files",error);
+    Services.prompt.alert(window,"Kivo files",error.message||"Could not access this file.");
+  }
+  const safe=fn=>(...args)=>Promise.resolve().then(()=>fn(...args)).catch(report);
+  function localURI(p){
+    const f=Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
+    f.initWithPath(p);
+    return Services.io.newFileURI(f).spec;
+  }
+  // Object URLs only go into image/media elements and are released on removal.
+  const live=new Map();
+  const cleanup=new MutationObserver(()=>{
+    for(const [node,url] of live) if(!node.isConnected){
+      URL.revokeObjectURL(url);live.delete(node);
+      if(node.pause){node.pause();node.removeAttribute("src");node.load();}
+    }
+    if(!live.size) cleanup.disconnect();
+  });
+  async function media(node,a){
+    const file=await File.createFromFileName(path(a.hash));
+    if(!node.isConnected) return;
+    const url=URL.createObjectURL(file.slice(0,file.size,mime(a)));
+    if(!live.size) cleanup.observe(document.documentElement,{subtree:true,childList:true});
+    live.set(node,url);node.src=url;
+  }
+  const thumbnails=new Map();
+  async function thumbnail(a){
+    const dest=path(a.hash,true);
+    if(await IOUtils.exists(dest)) return localURI(dest);
+    const type=kind(a);
+    if(!["image","video","pdf"].includes(type)) return null;
+    let source,url,dispose;
+    try {
+      if(type==="pdf"){
+        const frame=await pdfFrame(a);
+        dispose=()=>frame.remove();
+        source=await frame.browsingContext.currentWindowGlobal.drawSnapshot(new DOMRect(0,40,640,800),1,"white");
+      } else {
+        source=document.createElement(type==="image"?"img":"video");
+        const file=await File.createFromFileName(path(a.hash));
+        url=URL.createObjectURL(file.slice(0,file.size,mime(a)));
+        await new Promise((resolve,reject)=>{
+          const timer=setTimeout(()=>reject(Error("Preview timeout")),8000);
+          source[type==="image"?"onload":"onloadeddata"]=()=>{clearTimeout(timer);resolve();};
+          source.onerror=()=>{clearTimeout(timer);reject(Error("Unsupported preview"));};
+          source.muted=true;source.src=url;
+        });
+      }
+      const w=source.naturalWidth||source.videoWidth||source.width,h=source.naturalHeight||source.videoHeight||source.height;
+      if(!w||!h) return null;
+      const scale=Math.min(1,768/Math.max(w,h)),canvas=el(document.createDocumentFragment(),"canvas");
+      canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
+      canvas.getContext("2d").drawImage(source,0,0,canvas.width,canvas.height);
+      const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
+      await IOUtils.write(dest,new Uint8Array(await blob.arrayBuffer()),{tmpPath:dest+"."+crypto.randomUUID()});
+      return localURI(dest);
+    } finally {
+      if(url) URL.revokeObjectURL(url);
+      source?.close?.();dispose?.();
+    }
+  }
+  let pdfQueue=Promise.resolve();
+  function preview(a){
+    if(!thumbnails.has(a.hash)){
+      const job=(kind(a)==="pdf"?pdfQueue.then(()=>thumbnail(a)):thumbnail(a)).catch(()=>null);
+      if(kind(a)==="pdf") pdfQueue=job;
+      thumbnails.set(a.hash,job);
+      job.then(v=>{if(!v) thumbnails.delete(a.hash);});
+    }
+    return thumbnails.get(a.hash);
+  }
+  // Keep PDF parsing in Firefox's content viewer, outside browser chrome.
+  async function pdfFrame(a,parent=null){
+    const pdf=path(a.hash)+".pdf";
+    if(!await IOUtils.exists(pdf)) throw Error("PDF preview unavailable. Save a copy to open the original.");
+    if(parent && !parent.isConnected) return;
+    const frame=document.createXULElement("browser");
+    frame.setAttribute("type","content");frame.setAttribute("remote","true");
+    frame.setAttribute("remoteType","file");frame.setAttribute("disablehistory","true");
+    frame.style.cssText=parent?"width:76vw;height:76vh":"position:fixed;left:-10000px;top:0;width:640px;height:840px;pointer-events:none";
+    (parent||document.documentElement).append(frame);
+    try{
+      const uri=Services.io.newURI(localURI(pdf)+"#page=1&zoom=page-fit");
+      frame.loadURI(uri,{triggeringPrincipal:Services.scriptSecurityManager.createContentPrincipal(uri,{})});
+      if(!parent) await new Promise(resolve=>setTimeout(resolve,1500));
+      return frame;
+    } catch(e){frame.remove();throw e;}
+  }
+  function vector(box,d){
+    const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.setAttribute("viewBox","0 0 24 24");
+    svg.setAttribute("aria-hidden","true");
+    const line=document.createElementNS(svg.namespaceURI,"path");
+    line.setAttribute("d",d);
+    svg.append(line);box.append(svg);
+  }
+  function icon(parent,a){
+    const box=el(parent,"span",null,"file-symbol");
+    vector(box,"M5 3h9l5 5v13H5z M14 3v6h5 M9 13h6 M9 17h4");
+    el(box,"small",ext(a).slice(0,6).toUpperCase());
+    return box;
+  }
+  function picture(parent,a){
+    const symbol=icon(parent,a);
+    if(kind(a)==="application" || kind(a)==="audio") return;
+    const img=el(parent,"img");img.alt=a.name;img.draggable=false;img.hidden=true;
+    img.onload=()=>{img.hidden=false;symbol.remove();};
+    preview(a).then(src=>{if(src && img.isConnected) img.src=src;});
+  }
+  function embed(button,n){
+    button.classList.add("file-embed");
+    picture(button,n.asset);
+  }
+  function link(n,target){
+    const page=!!target.localName;
+    const type=page?"card":"note",id=page?m.identity(target):target.id;
+    if(n===target || items.links(n).has(type+":"+id)) return;
+    n.body+=items.reference(type,id,page?target.label:m.noteTitle(target))+"\n";
+    items.save();
+  }
+  function attach(n){
+    const box=document.createElement("dialog");
+    box.className="file-dialog file-links";document.documentElement.append(box);
+    box.onclose=()=>box.remove();
+    const head=el(box,"header");
+    el(head,"strong","Connections");action(head,"Done",()=>box.close());
+    const list=el(box,"section");
+    for(const target of [...items.local().filter(x=>!x.archived && x!==n),...items.cards().filter(t=>m.owner(m.find(t))===m.activeSpace())]){
+      const page=!!target.localName,id=page?m.identity(target):target.id;
+      const key=(page?"card:":"note:")+id;
+      const row=el(list,"div"),name=page?target.label:m.noteTitle(target);
+      const label=action(row,name,()=>{box.close();page?m.jumpCard(target):m.jumpNote(target);});
+      label.title=name;
+      const toggle=action(row,"",()=>{
+        if(items.links(n).has(key)){
+          n.body=n.body.split("\n").filter(line=>!line.endsWith("(kivo:"+key+")")).join("\n");
+          items.save();
+        } else link(n,target);
+        render();
+      });
+      const render=()=>toggle.textContent=items.links(n).has(key)?"Unlink":"Link";
+      render();
+    }
+    box.showModal();
+  }
+
+  function picker(save,images){
+    const fp=Cc["@mozilla.org/filepicker;1"].createInstance(Ci.nsIFilePicker);
+    fp.init(window.browsingContext,save?"Save a copy":images?"Add images":"Add files",
+      save?Ci.nsIFilePicker.modeSave:Ci.nsIFilePicker.modeOpenMultiple);
+    if(save) fp.defaultString=save.name.replace(/[\\/:*?"<>|\x00-\x1f]/g,"_");
+    fp.appendFilters(images?Ci.nsIFilePicker.filterImages:Ci.nsIFilePicker.filterAll);
+    return fp;
+  }
+  const show=fp=>new Promise(resolve=>fp.open(code=>resolve(code!==Ci.nsIFilePicker.returnCancel)));
+  const saveCopy=safe(async n=>{
+    const fp=picker(n.asset);
+    if(await show(fp)) await IOUtils.write(fp.file.path,await read(n.asset),{tmpPath:fp.file.path+"."+crypto.randomUUID()});
+  });
+  const playable=a=>kind(a)==="video" || ext(a)==="gif";
+  function pauseCanvas(){
+    for(const node of document.querySelectorAll("#canvas-notes :is(audio,video,img.file-player)")){
+      node.oncanplay=null;
+      if(node.pause) node.pause();
+      else {
+        node.dataset.paused="";
+        node.pauseAnimation?.();
+      }
+    }
+  }
+  const clock=seconds=>Math.floor(seconds/60)+":"+String(Math.floor(seconds%60)).padStart(2,"0");
+  async function player(body,a,start){
+    const gif=ext(a)==="gif";
+    const node=el(body,gif?"img":"video",null,"file-player");
+    const bar=el(body,"div",null,"playback");
+    bar.setAttribute("role","group");
+    bar.setAttribute("aria-label",gif?"GIF playback":"Video playback");
+    for(const event of ["pointerdown","click","dblclick"]) bar.addEventListener(event,e=>e.stopPropagation());
+    const play=action(bar,"Play",()=>{});
+    const failed=()=>{
+      if(body.isConnected) bar.textContent="Playback unavailable. Try Save a copy.";
+    };
+    node.onerror=failed;
+    if(gif){
+      play.disabled=true;
+      node.onload=()=>{
+        const image=node.getRequest(Ci.nsIImageLoadingContent.CURRENT_REQUEST)?.image;
+        if(!image?.animated){bar.remove();return;}
+        const setPlaying=on=>{
+          image.animationMode=on?Ci.imgIContainer.kNormalAnimMode:Ci.imgIContainer.kDontAnimMode;
+          play.textContent=on?"Pause":"Play";
+        };
+        play.disabled=false;
+        play.onclick=()=>setPlaying(image.animationMode===Ci.imgIContainer.kDontAnimMode);
+        action(bar,"Restart",()=>{setPlaying(true);image.resetAnimation();});
+        node.pauseAnimation=()=>setPlaying(false);
+        setPlaying(!node.hasAttribute("data-paused"));
+      };
+    } else {
+      const toggle=()=>node.paused?node.play().catch(()=>{if(node.error)failed();}):node.pause();
+      play.onclick=toggle;
+      node.onclick=toggle;
+      node.onplay=()=>{play.textContent="Pause";};
+      node.onpause=node.onended=()=>{play.textContent="Play";};
+      const slider=(label,value,update)=>{
+        const s=el(bar,"input");
+        s.type="range";s.min=0;s.max=1;s.step=.01;s.value=value;
+        s.title=label;s.setAttribute("aria-label",label);
+        s.oninput=()=>update(s.valueAsNumber);
+        return s;
+      };
+      const seek=slider("Seek",0,v=>node.currentTime=v);
+      seek.disabled=true;
+      const time=el(bar,"output","0:00");
+      const refresh=()=>{
+        if(!Number.isFinite(node.duration)) return;
+        seek.disabled=false;seek.max=node.duration;seek.value=node.currentTime;
+        time.textContent=clock(node.currentTime)+" / "+clock(node.duration);
+        seek.setAttribute("aria-valuetext",time.textContent);
+      };
+      node.ontimeupdate=node.ondurationchange=refresh;
+      const sound=action(bar,"Mute",()=>{
+        if(!node.volume){node.volume=1;node.muted=false;}else node.muted=!node.muted;
+      });
+      const volume=slider("Volume",1,v=>{node.volume=v;node.muted=false;});
+      node.onvolumechange=()=>{
+        sound.textContent=node.muted || !node.volume?"Unmute":"Mute";
+        volume.value=node.muted?0:node.volume;
+      };
+      const loop=action(bar,"Loop",()=>{
+        node.loop=!node.loop;
+        loop.setAttribute("aria-pressed",String(node.loop));
+      });
+      loop.setAttribute("aria-pressed","false");
+      if(start) node.oncanplay=()=>{node.oncanplay=null;if(node.paused) toggle();};
+    }
+    await media(node,a);
+  }
+  const open=safe(async (n,start=false)=>{
+    const a=n.asset,type=kind(a);
+    for(const video of document.querySelectorAll(".canvas-file video")) video.pause();
+    const dialog=el(document.documentElement,"dialog",null,"file-dialog");
+    items.styleItem(dialog,n);
+    dialog.onclose=()=>dialog.remove();
+    const head=el(dialog,"header");
+    el(head,"strong",n.title);el(head,"small",size(a.size));
+    action(head,"Save a copy…",()=>saveCopy(n));
+    action(head,"Close",()=>dialog.close());
+    const body=el(dialog,"section");
+    const back=items.pointing("note:"+n.id);
+    if(back.length){
+      const footer=el(dialog,"footer");
+      el(footer,"strong","Backlinks");
+      for(const other of back) action(footer,m.noteTitle(other),()=>{dialog.close();m.jumpNote(other);});
+    }
+    dialog.showModal();
+    if(playable(a)) await player(body,a,start);
+    else if(type==="pdf") await pdfFrame(a,body);
+    else if(type==="application"){
+      icon(body,a);
+      el(body,"p","Save a copy to open this file in another app.");
+    } else {
+      const node=el(body,type==="image"?"img":type);
+      if(type!=="image") node.controls=true;
+      node.onerror=()=>{if(node.isConnected) el(body,"p","Preview unavailable. Save a copy to open it.");};
+      await media(node,a);
+    }
+  });
+  function commands(n){
+    const actions=[["Open preview",()=>open(n)],["Focus on canvas",()=>m.jumpNote(n)],
+      ["Save a copy…",()=>saveCopy(n)],["Connections…",()=>attach(n)],["Move to flow…",()=>items.chooseFlow(n)]];
+    if(["image","video"].includes(kind(n.asset))) actions.push([n.frameless?"Show frame":"Hide frame",()=>{
+      n.frameless=!n.frameless;
+      n.h=n.asset.ratio?Math.round(n.w/n.asset.ratio)+(n.frameless?0:44):n.h+(n.frameless?-44:44);
+      items.save();
+    }]);
+    actions.push(["Move to Trash",()=>items.trash(n)]);
+    return actions;
+  }
+  function menu(n,anchor){
+    const box=m.popup("kivo-file-menu",anchor);
+    items.styleItem(box,n);
+    box.setAttribute("aria-label","File actions");
+    el(box,"strong",n.title).title=n.title;
+    for(const [name,run] of commands(n)) action(box,name,()=>{box.hidePopover();run();});
+    const r=anchor.getBoundingClientRect();
+    box.style.left=Math.max(8,Math.min(r.right-box.offsetWidth,innerWidth-box.offsetWidth-8))+"px";
+    box.style.top=Math.max(8,r.bottom+box.offsetHeight+12<innerHeight?r.bottom+5:r.top-box.offsetHeight-5)+"px";
+  }
+  function tile(node,n){
+    node.classList.add("canvas-file");
+    const a=n.asset,type=kind(a);
+    node.dataset.kind=type;
+    node.toggleAttribute("data-plain",!!n.frameless);
+    const bar=el(node,"header");
+    el(bar,"strong",n.title);
+    const more=action(bar,"•••",()=>menu(n,more));more.title="File actions";
+    const body=el(node,"div",null,"file-content");
+    picture(body,a);
+    if(type==="video" || type==="image"){
+      // Older video cards have only the generic file dimensions. Use the
+      // decoded thumbnail once and retain the user's chosen width.
+      body.querySelector("img").addEventListener("load",({target})=>{
+        if(!node.isConnected || !target.naturalHeight || m.movingNote) return;
+        const ratio=a.ratio || target.naturalWidth/target.naturalHeight;
+        const height=Math.round(n.w/ratio)+(n.frameless?0:44);
+        if(!a.ratio || height!==n.h){
+          a.ratio=ratio;n.h=height;items.save();
+        }
+      },{once:true});
+    }
+    if(playable(a)){
+      const label=type==="video"?"Play video":"Play GIF";
+      const button=action(body,"",safe(async()=>{
+        body.replaceChildren();
+        node.dataset.playing="";
+        node.toggleAttribute("data-gif",ext(a)==="gif");
+        m.redrawBoard();
+        await player(body,a,true);
+      }),"file-play");
+      vector(button,"M7 4L21 12L7 20Z");
+      button.title=label;button.setAttribute("aria-label",label);
+    }
+    if(type==="audio"){
+      const audio=el(body,"audio");audio.controls=true;audio.preload="none";
+      media(audio,a).catch(console.error);
+    }
+    if(type==="application" || type==="audio") el(body,"small",size(a.size));
+    node.ondblclick=e=>{if(!e.target.closest("button,audio,.note-grip,.playback,.file-player")) open(n);};
+  }
+  const position=e=>{
+    const v=m.camera(),r=deck.getBoundingClientRect();
+    return {x:v.x+((e?.clientX??(r.x+r.width/2))-r.x)/v.zoom,y:v.y+((e?.clientY??(r.y+r.height/2))-r.y)/v.zoom};
+  };
+  async function add(files,point=null,source=null,destination=null){
+    if(!m.storageReady || m.storageError) throw Error("Workspace storage is unavailable.");
+    const space=m.activeSpace(),flow=m.current();
+    const added=[],errors=[];
+    for(const file of files){
+      try{
+        if(file.size>limit) throw Error("Maximum file size is 128 MB.");
+        const bytes=new Uint8Array(await file.arrayBuffer());
+        const asset={name:file.name,size:bytes.length,hash:await store(bytes)};
+        let w=384,h=264;
+        if(kind(asset)==="image"){
+          const img=new Image();
+          const url=URL.createObjectURL(new Blob([bytes],{type:mime(asset)}));
+          try{
+            img.src=url;await img.decode();
+            asset.ratio=img.naturalWidth/img.naturalHeight;
+            w=Math.max(160,Math.min(512,Math.round(448*asset.ratio)));
+            h=Math.round(w/asset.ratio)+44;
+          }catch{ /* Keep undecodable originals available for export. */ }
+          finally{URL.revokeObjectURL(url);}
+        }
+        const body=source?items.reference("card",m.identity(source),source.label)+"\n":"";
+        added.push({id:crypto.randomUUID(),title:asset.name,body,asset,space:space.id,flow:destination?.unassigned?null:destination?.id??null,w,h});
+      }catch(e){errors.push(file.name+" — "+e.message);}
+    }
+    if(!m.spaces.includes(space)) throw Error("The destination workspace was closed.");
+    if(destination && !space.flows.includes(destination)) throw Error("The destination flow was closed.");
+    if(added.length){
+      const origin=point||position(),width=Math.max(...added.map(n=>n.w))+32;
+      const cols=Math.ceil(Math.sqrt(added.length)),boxes=[...m.board(),...m.noteBoxes()];
+      let y=Math.round(origin.y-(point?0:added[0].h/2)),bottom=y;
+      for(const [i,n] of added.entries()){
+        if(i && i%cols===0) y=bottom+32;
+      n.x=Math.round(origin.x-(point?0:added[0].w/2)+(i%cols)*width);n.y=y;
+        let hit;
+        while((hit=boxes.find(b=>b.x<n.x+n.w && b.x+b.w>n.x && b.y<n.y+n.h && b.y+b.h>n.y))) n.y=hit.y+hit.h+32;
+        bottom=Math.max(bottom,n.y+n.h);
+        boxes.push(n);items.all().push(n);
+      }
+      items.save();
+      if(m.activeSpace()===space){
+        if(added.length>1){
+          if(!m.find(gBrowser.selectedTab) && flow.tabs.length) gBrowser.selectedTab=flow.tabs[0];
+          m.fitItems(added);
+        } else if(!point || m.camera().zoom===1 || nudge(added[0],origin)) m.jumpNote(added[0]);
+      }
+    }
+    if(errors.length) throw Error(errors.join("\n"));
+    return added;
+  }
+  function nudge(n,p){return (n.y-p.y)*m.camera().zoom>deck.clientHeight/2;}
+  const pick=safe(async(images=false,point=null,source=null,destination=null)=>{
+    const fp=picker(null,images);
+    if(!await show(fp)) return;
+    const files=[];
+    for(const f of fp.files) files.push(await File.createFromFileName(f.QueryInterface(Ci.nsIFile).path));
+    await add(files,point,source,destination);
+  });
+  let query="";
+  function sidebar(parent){
+    const top=el(parent,"div",null,"files-tools");
+    const filter=el(top,"input");filter.type="search";filter.placeholder="Search files";filter.value=query;
+    action(top,"+ Add",()=>pick());
+    const list=el(parent,"div",null,"file-list");
+    function render(){
+      list.replaceChildren();
+      const all=items.local().filter(n=>!n.archived && n.asset && n.title.toLowerCase().includes(query.toLowerCase()));
+      const flows=m.activeSpace().flows;
+      for(const f of flows){
+        const files=all.filter(n=>items.itemFlow(n)===f);
+        if(!files.length) continue;
+        const group=items.groupHeading(list,f,files.length);
+        for(const n of files){
+          const row=el(group,"div",null,"file-row");
+          const jump=action(row,"",()=>m.jumpNote(n));
+          const thumb=el(jump,"span",null,"file-thumb");picture(thumb,n.asset);
+          const text=el(jump,"span");el(text,"strong",n.title).title=n.title;
+          const count=items.links(n).size+items.pointing("note:"+n.id).length;
+          el(text,"small",size(n.asset.size)+(count?" · "+count+" linked":""));
+          const more=action(row,"•••",()=>menu(n,more));more.title="File actions";
+        }
+      }
+      if(!all.length) el(list,"p",query?"No matching files":"Drop files onto the canvas or use Add. Kivo keeps a copy in this profile.","note-empty");
+    }
+    filter.oninput=()=>{query=filter.value;render();};
+    render();
+  }
+
+  const importImage=safe(async(actor,targetIdentifier,tab,point=null)=>{
+    const bytes=await actor.sendQuery("Kivo:Image",{targetIdentifier});
+    if(!bytes) throw Error("This image could not be copied.");
+    await add([new File([bytes],"Web image "+Date.now()+".png")],point,tab);
+  });
+  let dragged=null;
+  function imageDrag(browser,manager,targetIdentifier){
+    dragged=targetIdentifier?{browser,manager,targetIdentifier}:null;
+  }
+  function drop(e){
+    if(!e.isTrusted || !e.dataTransfer ||
+       !deck.parentElement.contains(e.target) || e.target.closest("browser,input,textarea,#fly,dialog")) return;
+    const source=e.dataTransfer.sourceTopWindowContext?.browsingContext?.top?.embedderElement;
+    const image=dragged && source===dragged.browser ? dragged : null;
+    if(!image && !e.dataTransfer.types.includes("Files")) return;
+    e.preventDefault();e.stopImmediatePropagation();e.dataTransfer.dropEffect="copy";
+    if(e.type!=="drop") return;
+    dragged=null;
+    if(image){
+      const tab=gBrowser.getTabForBrowser(image.browser);
+      if(tab && image.manager.isCurrentGlobal)
+        importImage(image.manager.getActor("ContextMenu"),image.targetIdentifier,tab,position(e));
+    } else safe(add)(Array.from(e.dataTransfer.files),position(e));
+  }
+  for(const event of ["dragover","drop"]) window.addEventListener(event,drop,true);
+  window.addEventListener("keydown",e=>{
+    if(!e.isTrusted || !e.ctrlKey || e.altKey || e.shiftKey || e.code!=="KeyV" ||
+      document.querySelector("dialog[open],#fly,:popover-open,input:focus,textarea:focus") ||
+      !(m.camera().zoom<1) || !deck.matches(":hover") ||
+      document.querySelector(".live-card browser:hover")) return;
+    const trans=Cc["@mozilla.org/widget/transferable;1"].createInstance(Ci.nsITransferable);
+    trans.init(null);trans.addDataFlavor("image/png");
+    const result={};
+    try{
+      Services.clipboard.getData(trans,Ci.nsIClipboard.kGlobalClipboard,window.browsingContext.currentWindowContext);
+      trans.getTransferData("image/png",result);
+    }catch{return;}
+    if(!result.value) return;
+    e.preventDefault();e.stopImmediatePropagation();
+    safe(async()=>{
+      const stream=Cc["@mozilla.org/binaryinputstream;1"].createInstance(Ci.nsIBinaryInputStream);
+      stream.setInputStream(result.value.QueryInterface(Ci.nsIInputStream));
+      const length=stream.available();
+      if(length>limit) throw Error("Image exceeds 128 MB.");
+      const bytes=new ArrayBuffer(length);stream.readArrayBuffer(length,bytes);
+      await add([new File([bytes],"Clipboard "+new Date().toISOString().slice(0,19).replaceAll(":","-")+".png")]);
+    })();
+  },true);
+  const entry=document.createXULElement("menuitem");
+  entry.setAttribute("label","Save image to canvas");
+  window.addEventListener("popupshowing",e=>{
+    if(e.target.id!=="contentAreaContextMenu") return;
+    if(!entry.isConnected) document.getElementById("context-saveimage")?.after(entry);
+    const ctx=window.gContextMenu;
+    entry.hidden=!ctx?.onImage || !ctx.onCompletedImage;
+    if(entry.hidden){entry.oncommand=null;return;}
+    const tab=gBrowser.getTabForBrowser(ctx.browser),actor=ctx.actor,targetIdentifier=ctx.targetIdentifier;
+    entry.oncommand=()=>importImage(actor,targetIdentifier,tab);
+  });
+  m.files={picture,pauseCanvas,imageDrag,add,link,pick,open,commands,tile,sidebar,embed,read,store,usage,unique,preview,limit};
+})();

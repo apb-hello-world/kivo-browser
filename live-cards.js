@@ -1,0 +1,1689 @@
+// Live panels retain their original Firefox tab, browser and document.
+(() => {
+  const deck = gBrowser.tabpanels;
+  const model = window.CardFlows;
+  const panels = new Map(), widths = model.widths;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  const tabs = () => window.CardFlows.rows().find(r=>r.tabs.includes(gBrowser.selectedTab))?.tabs ?? [gBrowser.selectedTab];
+  const usable = t => t?.linkedPanel && !t.splitview && !t.pinned && !t.hasAttribute("pending");
+  const clamp = (x, hi) => Math.max(0, Math.min(x,hi));
+  const ease = "cubic-bezier(.2,.75,.2,1)";
+  let camera = 0, scheduled = false, motion = null, drag = null;
+  let timer, verticalColumn, prior = null, lastWidth = 0;
+  let priorFlow = null;
+  const minWidth = 280;
+  let hand=null, canvas=null, alignTab=null, remote=null, batch=null;
+  let wheelFocus=null,resumeOffset;
+  let easeNext=false,lastZoom=-Infinity;
+  function beginTransition() {
+    const now=performance.now();
+    // Fast wheel bursts follow the input directly. A single tick eases
+    // between the two layouts without intermediate webpage resizes.
+    easeNext=!reduced.matches && now-lastZoom>75;
+    lastZoom=now;
+  }
+  const panning=()=>hand?.moved || remote?.moved;
+  const maxWidth=8212;
+  // Stored dimensions use the original 10px gutter as their baseline.
+  // Keep explicit CSS viewport sizes stable when the surrounding gap changes.
+  const gapDelta=()=>model.gap-10;
+  // Freeform positions and automatic sizes must use the same coordinate
+  // system. Fitting a page to the window still uses the actual deck.
+  function canvasDimension(index,fallback) {
+    const space=model.activeSpace();
+    const value=space?.free && space.canvasBasis?.[index];
+    return Number.isSafeInteger(value) && value>0 && value<=32768 ? value : fallback;
+  }
+  function cardWidth(tab,width) {
+    width=canvasDimension(0,width);
+    const g=model.group(tab);
+    if (g) return Math.min(maxWidth+gapDelta(),Math.max(g.width==null?width:g.width+gapDelta(),220*g.pages.length));
+    const saved=widths.get(tab);
+    if (saved==="window") return width;
+    return saved==null?Math.min(width,Math.max(minWidth,Math.min(600,Math.round(width*.42)))):Math.min(maxWidth,saved)+gapDelta();
+  }
+  // A discarded browser loses its panel, but still occupies its saved slot.
+  const occupies=t=>usable(t) || (t?.hasAttribute("pending") && !t.splitview && !t.pinned);
+  const canvasRows=()=>model.rows().filter(r=>!r.flow.collapsed).map(r=>r.tabs.filter(occupies)).filter(row=>row.length);
+  model.mounted=t=>panels.has(t);
+  model.moving=()=>!!(drag || hand || remote || performance.now()-lastZoom<600);
+  model.dragging=()=>!!(model.placing() || drag || hand || remote?.moved);
+  const cardHeight=(t,h)=>{
+    const saved=model.group(t)?model.group(t).height:model.heights.get(t);
+    return saved==null?canvasDimension(1,h):saved+gapDelta();
+  };
+  function rowBounds(rows,height) {
+    const offsets=[0];
+    for (const row of rows) offsets.push(offsets.at(-1)+Math.max(...row.map(t=>cardHeight(t,height))));
+    return offsets;
+  }
+  model.board=(arrange=false)=>{
+    const rows=model.rows().sort((a,b)=>Number(!!a.flow.collapsed)-Number(!!b.flow.collapsed))
+      .map(r=>r.tabs.filter(occupies)).filter(row=>row.length);
+    return model.canvasBoxes(rows,deck.clientWidth,deck.clientHeight,cardWidth,cardHeight,arrange);
+  };
+  model.camera=()=>({zoom:1,...origin()});
+  model.redrawBoard=()=>schedule();
+  model.boardNodes=tabs=>tabs.flatMap(t=>model.members(t).flatMap(page=>[panels.get(page)?.panel,sleepers.get(page)].filter(Boolean)));
+  model.restoreCamera=saved=>{
+    motion=wheelFocus=alignTab=batch=null;
+    canvas=saved?{...saved,zoom:Math.max(minimum,saved.zoom??1)}:null;
+    priorFlow=null;
+    camera=0;
+    schedule();
+  };
+  model.focusCard=align;
+  model.captureView=()=>{
+    const selected=gBrowser.selectedTab, fit=wheelFocus, saved={zoom:1,...origin()};
+    return ()=>{
+      const unchanged=selected===gBrowser.selectedTab;
+      if (canvas || !unchanged) canvas=saved;
+      wheelFocus=unchanged?fit:null;
+      motion=alignTab=batch=null;
+      easeNext=false;
+      schedule();
+    };
+  };
+  model.fold=flow=>{
+    if (flow===model.current()) return;
+    const activeRow=()=>{
+      const rows=canvasRows();
+      return rowBounds(rows,deck.clientHeight)[rows.findIndex(row=>row.includes(gBrowser.selectedTab))]??0;
+    };
+    const before=activeRow();
+    flow.collapsed=!flow.collapsed;
+    if (canvas && !model.activeSpace().free) canvas.y+=activeRow()-before;
+    model.save();
+  };
+  function align(t) {
+    beginTransition();
+    wheelFocus=null;
+    alignTab=t;
+    canvas=null;
+    gBrowser.selectedTab=t;
+    t.linkedBrowser.focus();
+    schedule();
+  }
+
+  // Keep the native editor in Firefox's toolbar so providers, permissions,
+  // keyboard handling and the suggestion popover keep their owning window.
+  const editor=document.getElementById("urlbar-container");
+  const blankPage=tab=>["about:newtab","about:blank","about:home","about:privatebrowsing"].includes(tab?.linkedBrowser?.currentURI?.spec);
+  let expected=null, draft=null;
+  // Only a browser New Tab command or a flow's + button owns a cancellable
+  // card. A link, a restored tab or an existing blank page never qualifies.
+  model.expectCard=()=>{
+    const state=expected={previous:gBrowser.selectedTab,camera,canvas:canvas && {...canvas},wheelFocus,
+      memories:new Map(model.flows.map(f=>[f,{last:f.last,offset:f.offset,collapsed:f.collapsed}]))};
+    setTimeout(()=>{if (expected===state) expected=null;},0);
+  };
+  window.addEventListener("command",e=>{
+    if (["cmd_newNavigatorTab","cmd_newNavigatorTabNoEvent"].includes(e.target.id)) model.expectCard();
+  },true);
+  const destination=button(editor,"","Choose destination flow",chooseFlow);
+  destination.id="card-destination";
+  destination.setAttribute("aria-haspopup","dialog");
+  const choices=document.createElement("div");
+  choices.id="card-destinations";
+  choices.setAttribute("popover","auto");
+  choices.setAttribute("role","dialog");
+  choices.setAttribute("aria-label","Choose destination flow");
+  document.documentElement.append(choices);
+  for (const node of [destination,choices]) {
+    node.addEventListener("mousedown",e=>e.preventDefault());
+  }
+  function chooseFlow() {
+    const tab=gBrowser.selectedTab;
+    if (!blankPage(tab)) return;
+    gURLBar.view.close();
+    const r=destination.getBoundingClientRect();
+    choices.style.left=r.left+"px";
+    choices.style.top=r.bottom+4+"px";
+    choices.replaceChildren();
+    for (const flow of model.flows) {
+      const option=button(choices,flow.name,flow.name,()=>{
+        choices.hidePopover();
+        if (tab!==gBrowser.selectedTab || !blankPage(tab)) return;
+        if (model.find(tab)!==flow) {
+          if (draft?.tab===tab && model.context(tab)!==model.newContext(flow)) {
+            const state=draft, text=gURLBar.inputField.value;
+            const next=model.reopen(tab,model.newContext(flow),flow);
+            if (!next) return;
+            draft={...state,tab:next};
+            gURLBar.value=text;
+          } else {
+            model.fresh.add(tab);
+            model.insert(tab,flow);
+          }
+          model.diagnostics?.event("new-card-move");
+        }
+        gURLBar.inputField.focus();
+        positionEditor();
+      });
+      option.setAttribute("aria-pressed",String(flow===model.current()));
+    }
+    choices.showPopover();
+  }
+  gBrowser.tabContainer.addEventListener("TabOpen",e=>{
+    if (!expected) return;
+    draft={...expected,tab:e.target};
+    expected=null;
+    model.diagnostics?.event("new-card");
+  });
+  gBrowser.tabContainer.addEventListener("TabSelect",e=>{
+    if (e.target.kivoTemporary) return;
+    if (wheelFocus && model.members(e.target).includes(wheelFocus.tab)) wheelFocus.tab=e.target;
+    if (wheelFocus?.tab!==e.target) wheelFocus=null;
+    if (draft && draft.tab!==e.target) draft=null;
+    if (choices.matches(":popover-open")) choices.hidePopover();
+  });
+  gBrowser.tabContainer.addEventListener("TabClose",e=>{
+    if (draft?.tab===e.target || draft?.previous===e.target) draft=null;
+  });
+  gURLBar.inputField.addEventListener("input",()=>{
+    if (draft?.tab===gBrowser.selectedTab) draft.edited=true;
+  });
+  function cancelBlank() {
+    const tab=gBrowser.selectedTab;
+    if (draft?.tab!==tab || draft.edited || !blankPage(tab) || gURLBar.inputField.value ||
+        !draft.previous.isConnected || draft.previous.closing || model.isPinned(tab)) return false;
+    const state=draft;
+    draft=null;
+    gURLBar.view.close();
+    gBrowser.selectedTab=state.previous;
+    gBrowser.removeTab(tab,{animate:false});
+    for (const [flow,memory] of state.memories) {
+      if (memory.last && !flow.tabs.includes(memory.last)) continue;
+      Object.assign(flow,memory);
+    }
+    model.save();
+    motion=alignTab=batch=null;
+    canvas=state.canvas;
+    wheelFocus=state.wheelFocus;
+    camera=state.camera;
+    prior=state.previous;
+    priorFlow=model.current();
+    state.previous.linkedBrowser.focus();
+    model.diagnostics?.event("new-card-cancel");
+    schedule();
+    return true;
+  }
+  function positionEditor() {
+    const title=panels.get(gBrowser.selectedTab)?.title;
+    const d=deck.getBoundingClientRect();
+    const r=title?.getBoundingClientRect();
+    const visible=r && r.right>d.left && r.left<d.right && r.top>=d.top && r.top<d.bottom;
+    const blank=blankPage(gBrowser.selectedTab);
+    editor.toggleAttribute("data-new-card",blank);
+    if (blank) destination.textContent="New card   ·   "+model.current()?.name+"   ▾";
+    const width=Math.min(blank?660:Math.max(440,visible?r.width:0),d.width-24);
+    const left=visible && !blank?r.left:d.left+(d.width-width)/2;
+    const top=blank?d.top+Math.min(140,d.height*.18):visible?r.top+(r.height-32)/2:d.top+8;
+    editor.style.setProperty("--card-editor-x",Math.round(Math.max(d.left+8,Math.min(left,d.right-width-8)))+"px");
+    editor.style.setProperty("--card-editor-y",Math.round(Math.min(top,Math.max(d.top+8,d.bottom-310)))+"px");
+    editor.style.setProperty("--card-editor-width",width+"px");
+  }
+  editor.addEventListener("focusin",positionEditor);
+  function endEditing() {
+    if (!editor.matches(":focus-within")) return;
+    gURLBar.view.close();
+    document.activeElement?.blur();
+  }
+  model.updatePin=t=>{
+    const pin=panels.get(t)?.pin;
+    if (!pin) return;
+    const pinned=model.isPinned(t);
+    if (pin.getAttribute("aria-pressed")===String(pinned)) return;
+    pin.title=pinned?"Unpin card":"Pin card";
+    pin.setAttribute("aria-label",pin.title);
+    pin.setAttribute("aria-pressed",String(pinned));
+  };
+  function paintTitle(t, item) {
+    item.attachments.hidden=!model.notesFor(t).length;
+    const uri = t.linkedBrowser?.currentURI;
+    const host = uri && ["http","https"].includes(uri.scheme) ? uri.displayHost : t.label;
+    if (item.title.textContent!==host) item.title.textContent = host;
+    item.previous.toggleAttribute("hidden",!t.linkedBrowser?.canGoBack);
+    item.next.toggleAttribute("hidden",!t.linkedBrowser?.canGoForward);
+    const busy=t.hasAttribute("busy");
+    const action=busy?"Stop":"Reload";
+    if (item.reload.title!==action) {
+      item.reload.title=action;
+      item.reload.setAttribute("aria-label",action);
+      drawIcon(item.reload,action);
+    }
+    item.panel.toggleAttribute("data-current", t === gBrowser.selectedTab);
+  }
+  const paths={
+    Back:"M7 3 2 8l5 5M2 8h12",
+    Forward:"M9 3l5 5-5 5M14 8H2",
+    Reload:"M14 7a6 6 0 1 0-.75 4M14 2v5H9",
+    Stop:"M3 3h10v10H3Z",
+    Close:"M3 3l10 10M3 13 13 3",
+    Align:"M8 1.5a6.5 6.5 0 1 0 .01 0M8 5a3 3 0 1 0 .01 0",
+    Attach:"M6 8.5l5-5a2 2 0 0 1 3 3l-7 7a3.5 3.5 0 0 1-5-5l7-7M5 10l6-6",
+    More:"M3 8h.1M8 8h.1M13 8h.1"
+  };
+  function drawIcon(button,name) {
+    const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.setAttribute("viewBox","0 0 16 16");
+    svg.setAttribute("aria-hidden","true");
+    const path=document.createElementNS(svg.namespaceURI,"path");
+    path.setAttribute("d",paths[name]);
+    path.setAttribute("stroke-width",name==="More"?2.4:1.5);
+    svg.append(path);
+    button.replaceChildren(svg);
+  }
+  function button(bar,text,label,action) {
+    const b = document.createElement("button");
+    b.textContent = text;
+    b.title = label;
+    b.setAttribute("aria-label",label);
+    b.onclick = action;
+    bar.append(b);
+    return b;
+  }
+  // The controls belong to one Firefox panel and tab. Never cache live
+  // layout state, animation objects or pan snapshots with the controls.
+  const controlsByPanel=new WeakMap();
+  function createControls(t,panel) {
+    const bar = document.createElement("div");
+    bar.className = "card-strip";
+    bar.cardTab=t;
+    bar.title="Drag to move · Shift+click to select · Alt+drag to pan";
+    const focus = event => {
+      if (event && (hand?.page || event.altKey || bar.contains(event.target) || event.target.closest?.(".card-grip"))) return;
+      if (t !== gBrowser.selectedTab) gBrowser.selectedTab = t;
+    };
+    const activate = () => {focus(); t.linkedBrowser.focus();};
+    const badge=button(bar,"","Split card options",()=>groupOptions(t,badge));
+    badge.className="group-badge";
+    const previous=button(bar,"←","Back",()=>{activate();t.linkedBrowser.goBack(true);});
+    const next=button(bar,"→","Forward",()=>{activate();t.linkedBrowser.goForward(true);});
+    const reload=button(bar,"↻","Reload",()=>{
+      activate();
+      if (t.hasAttribute("busy")) t.linkedBrowser.stop();
+      else t.linkedBrowser.reload();
+    });
+    const title = button(bar,"","Edit address",()=>{
+      focus();
+      gURLBar.select();
+    });
+    title.className = "card-site";
+    const attachments=button(bar,"","Linked notes and files",()=>{
+      const box=model.popup("card-attachments",attachments);
+      model.el(box,"strong","Linked notes and files");
+      for(const n of model.notesFor(t))
+        model.action(box,model.noteTitle(n),()=>{box.hidePopover();model.jumpNote(n);});
+    });
+    attachments.hidden=true;
+    drawIcon(attachments,"Attach");
+    model.port(bar,t);
+    const tools=button(bar,"...","Card size, sleep, container and screenshots",()=>model.cardOptions(t,tools));
+    tools.className="card-tools";
+    const pin=button(bar,"","Pin card",()=>model.togglePin(t));
+    pin.className="card-pin";
+    const alignButton=button(bar,"◎","Align this card",()=>align(t));
+    alignButton.className="card-align";
+    const close=button(bar,"×","Close card",()=>model.requestClose(t));
+    close.className="card-close";
+    for (const [b,name] of [[previous,"Back"],[next,"Forward"],[tools,"More"],[close,"Close"],[reload,"Reload"],[alignButton,"Align"]]) drawIcon(b,name);
+    const grip = document.createElement("div");
+    grip.className = "card-grip";
+    grip.title = "Drag to resize · Double-click to reset";
+    grip.setAttribute("role","separator");
+    grip.setAttribute("aria-orientation","vertical");
+    grip.setAttribute("aria-label","Resize card");
+    grip.setAttribute("aria-valuemax",maxWidth);
+    grip.tabIndex = 0;
+    wireResize(grip,t,"right");
+    grip.ondblclick = () => {
+      if (model.group(t)) model.group(t).width=undefined;
+      else widths.delete(t);
+      model.saveWidth(t);schedule();
+    };
+    grip.onkeydown = e => {
+      if (e.altKey || !["ArrowLeft","ArrowRight"].includes(e.key)) return;
+      e.preventDefault();
+      resize(t,panel.offsetWidth + (e.key === "ArrowRight" ? 32 : -32));
+    };
+    const divider=grip.cloneNode(false);
+    divider.classList.add("pane-grip");
+    divider.removeAttribute("aria-valuemax");
+    divider.hidden=true;
+    divider.title="Resize adjacent pages · Double-click for equal widths";
+    divider.setAttribute("aria-label","Resize adjacent pages");
+    function pair() {
+      const g=model.group(t);
+      const pages=g?.pages.filter(usable);
+      const left=pages?.[pages.indexOf(t)-1];
+      if (!left) return null;
+      const weight=page=>g.weights.get(page)??1;
+      const sum=pages.reduce((n,page)=>n+weight(page),0);
+      return {t:g.active,g,left,right:t,start:weight(left),both:weight(left)+weight(t),
+        unit:sum/(panel.offsetWidth-model.gap)};
+    }
+    function divide(d,delta) {
+      const min=Math.min(d.both/2,160*d.unit);
+      const value=Math.max(min,Math.min(d.both-min,d.start+delta*d.unit));
+      d.g.weights.set(d.left,value);
+      d.g.weights.set(d.right,d.both-value);
+      if (!drag) model.saveWidth(d.t);
+      schedule();
+    }
+    divider.onpointerdown=e=>{
+      const d=pair();
+      if (!d || e.button || drag) return;
+      e.preventDefault();
+      divider.setPointerCapture(e.pointerId);
+      drag={...d,x:e.clientX};
+      deck.setAttribute("data-dragging","");
+    };
+    divider.onpointermove=e=>{
+      if (drag?.right===t) divide(drag,(e.clientX-drag.x)/(canvas?.zoom??1));
+    };
+    divider.onlostpointercapture=endDrag;
+    divider.ondblclick=()=>{
+      model.group(t)?.weights.clear();
+      model.saveWidth(t);
+      schedule();
+    };
+    divider.onkeydown=e=>{
+      if (!["ArrowLeft","ArrowRight"].includes(e.key)) return;
+      e.preventDefault();
+      const d=pair();
+      if (d) divide(d,e.key==="ArrowLeft"?-32:32);
+    };
+    const edges=["bottom","corner"].map(side=>{
+      const edge=grip.cloneNode(false), corner=side==="corner";
+      edge.classList.add(side+"-grip");
+      edge.title=corner?"Resize width and height":"Resize height";
+      edge.setAttribute("aria-label",edge.title);
+      edge.setAttribute("aria-orientation","horizontal");
+      edge.setAttribute("aria-valuemin",153);
+      edge.setAttribute("aria-valuemax",16500);
+      wireResize(edge,t,side);
+      edge.ondblclick=()=>setHeight(t);
+      edge.onkeydown=e=>{
+        if (e.altKey || !["ArrowUp","ArrowDown"].includes(e.key)) return;
+        e.preventDefault();
+        setHeight(t,panel.offsetHeight+(e.key==="ArrowDown"?32:-32));
+      };
+      return edge;
+    });
+    return {tab:t,bar,title,tools,focus,grip,divider,edges,previous,next,reload,pin,badge,close,attachments};
+  }
+  function attach(t) {
+    if (panels.has(t)) return panels.get(t);
+    const panel=document.getElementById(t.linkedPanel);
+    let controls=controlsByPanel.get(panel);
+    if (controls?.tab!==t) {
+      controls=createControls(t,panel);
+      controlsByPanel.set(panel,controls);
+    }
+    const {bar,tools,grip,divider,edges,focus}=controls;
+    const context=model.context(t);
+    if (context) {
+      tools.dataset.context=context;
+      tools.title=model.contextName(context)+" - Card size, sleep, container and screenshots";
+      tools.style.setProperty("--identity-tab-color",getComputedStyle(t).getPropertyValue("--identity-tab-color")||"#84ead6");
+      tools.setAttribute("aria-label",tools.title);
+    }
+    panel.append(bar,grip,divider,...edges);
+    panel.classList.add("split-view-panel-active","live-card");
+    panel.addEventListener("mousedown",focus,true);
+    panel.addEventListener("click",focus,true);
+    const item={panel,...controls};
+    panels.set(t,item);
+    model.updatePin(t);
+    return item;
+  }
+  function setHeight(t,h) {
+    if (h!=null) h=Math.round(Math.max(153,Math.min(16500,h-gapDelta())));
+    const group=model.group(t);
+    if (group) group.height=h;
+    else if (h==null) model.heights.delete(t);
+    else model.heights.set(t,h);
+    if (!drag) model.saveWidth(t);
+    schedule();
+  }
+  model.sizeCard=(t,w,h)=>{
+    if (w!=null) w-=gapDelta();
+    wheelFocus=null;
+    const group=model.group(t);
+    if (group) group.width=w;
+    else widths.set(t,w??"window");
+    setHeight(t,h);
+  };
+  function resize(t,w) {
+    w-=gapDelta();
+    const g=model.group(t);
+    if (g) g.width=Math.min(maxWidth,Math.max(minWidth,220*g.pages.length,w));
+    else widths.set(t,Math.min(maxWidth,Math.max(minWidth,w)));
+    if (!drag) model.saveWidth(t);
+    schedule();
+  }
+  const groupMenu=document.createElement("div");
+  groupMenu.id="card-group-menu";
+  groupMenu.setAttribute("popover","auto");
+  document.documentElement.append(groupMenu);
+  function groupOptions(tab,badge) {
+    const group=model.group(tab);
+    if (!group) return;
+    const r=badge.getBoundingClientRect();
+    groupMenu.style.left=Math.max(6,Math.min(r.left,window.innerWidth-330))+"px";
+    groupMenu.style.top=Math.max(6,Math.min(r.bottom+4,window.innerHeight-320))+"px";
+    groupMenu.replaceChildren();
+    const form=document.createElement("form"),input=document.createElement("input");
+    input.value=group.name;
+    input.required=true;
+    input.maxLength=60;
+    input.setAttribute("aria-label","Split card name");
+    form.append(input);
+    button(form,"Save","Rename split card",null).type="submit";
+    form.onsubmit=e=>{
+      e.preventDefault();
+      if (!input.value.trim()) return;
+      model.renameGroup(tab,input.value.trim());
+      groupMenu.hidePopover();
+    };
+    groupMenu.append(form);
+    for (const page of group.pages) {
+      const row=model.el(groupMenu,"div",null,"split-page");
+      button(row,page.label,page.label,()=>{
+        groupMenu.hidePopover();
+        gBrowser.selectedTab=page;
+        page.linkedBrowser.focus();
+      }).setAttribute("aria-pressed",String(page===group.active));
+      model.pageCloseButton(row,page,groupMenu);
+    }
+    button(groupMenu,"Separate pages","Keep every page open as a separate card",()=>{
+      groupMenu.hidePopover();
+      model.ungroup(tab);
+      align(tab);
+    }).className="ungroup";
+    groupMenu.showPopover();
+  }
+  // Snapshot the board once. Moving an edge should not chase cards that
+  // reflow during the gesture, or do layout reads on each pointer move.
+  function wireResize(edge,t,side) {
+    edge.onpointerdown=e=>{
+      if (e.button || !e.isPrimary || e.altKey || drag) return;
+      const boxes=model.board().filter(b=>!model.find(b.t).collapsed);
+      const anchor=boxes.find(b=>b.t===model.representative(t));
+      if (!anchor) return;
+      e.preventDefault();
+      e.stopPropagation();
+      edge.setPointerCapture(e.pointerId);
+      const others=boxes.filter(b=>b!==anchor);
+      const {dw,dh}=model.cardDimensions(t);
+      drag={t,edge,x:e.clientX,y:e.clientY,zoom:canvas?.zoom??1,anchor,dw,dh,
+        w:others.flatMap(b=>[b.x-anchor.x,b.x+b.w-anchor.x]),
+        h:others.flatMap(b=>[b.y-anchor.y,b.y+b.h-anchor.y]),
+        snap:{},enabled:Services.prefs.getBoolPref("cardbrowser.gridSnap",true)};
+      deck.setAttribute("data-dragging","");
+    };
+    edge.onpointermove=e=>{
+      if (drag?.edge!==edge) return;
+      const {zoom,anchor,snap}=drag;
+      function match(axis,delta) {
+        const value=anchor[axis]+delta/zoom;
+        if (e.shiftKey || !drag.enabled) {delete snap[axis];return value;}
+        // Keep a small release margin but let a closer edge win, especially
+        // when multiple edges are only a few screen pixels apart.
+        const previous=snap[axis];
+        let best=Math.abs(previous-value)*zoom;
+        if (!(best<=11)) {delete snap[axis];best=7;}
+        else best=Math.min(7,best-1);
+        const low=axis==="w"?Math.max(minWidth,220*model.members(t).length):153;
+        const high=axis==="w"?maxWidth:16500;
+        for (const size of drag[axis]) {
+          if (size<low+gapDelta() || size>high+gapDelta()) continue;
+          const diff=Math.abs(value-size)*zoom;
+          if (diff<=best) {best=diff;snap[axis]=size;}
+        }
+        return snap[axis]??value;
+      }
+      if (side!=="bottom") resize(t,match("w",e.clientX-drag.x));
+      if (side!=="right") setHeight(t,match("h",e.clientY-drag.y));
+      edge.toggleAttribute("data-snapped",snap.h!=null || snap.w!=null);
+      if (canvas) model.resizeGuides(canvas,snap.w==null?null:anchor.x+snap.w,
+        snap.h==null?null:anchor.y+snap.h);
+    };
+    edge.onlostpointercapture=endDrag;
+  }
+  function endDrag() {
+    if (drag) {
+      if (drag.anchor) model.resizeGuides(null);
+      drag.edge?.removeAttribute("data-snapped");
+      model.saveWidth(drag.t);
+      schedule();
+    }
+    drag = null;
+    deck.removeAttribute("data-dragging");
+  }
+  // Large collections of remote iframe layers can stall WebRender even when
+  // only the deck transform changes. During a dense pan, let background cards
+  // move as display-resolution textures. No page is navigated or put to sleep.
+  let captures=0, warmTimer, idleRequest, framePixels=0;
+  const maxWarmPixels=12*1024*1024;
+  // The viewport can cross a short row during a single sweep. Base the
+  // preparation decision on the whole canvas so crossing that row doesn't
+  // discard the images we need on the return trip.
+  let canvasCardCount=0;
+  const dense=()=>canvas && canvas.zoom<=.8 && (canvasCardCount>=6 || canvas.zoom<=.51);
+  const pendingFrames=new Map();
+  // Keep only the image, never a detached panel or browser. Returning to the
+  // previous viewport after Ctrl+T can reuse the original ten-second budget.
+  const parked=new Map();
+  function discardParked(tab) {
+    const entry=parked.get(tab);
+    if (!entry) return;
+    parked.delete(tab);
+    clearTimeout(entry.expiry);
+    framePixels-=entry.frame.width*entry.frame.height;
+    entry.frame.width=0;
+  }
+  function parkFrame(tab,item) {
+    if (!item.frame || !canvas || tab.closing || framePixels>maxWarmPixels ||
+        performance.now()>=item.until || previewKey(tab)!==item.frameKey) return;
+    unmountFrame(item);
+    clearTimeout(item.expiry);
+    const {frame,frameKey,geometry,until}=item;
+    item.frame=null;
+    parked.set(tab,{frame,frameKey,geometry,until,zoom:canvas.zoom,
+      expiry:setTimeout(()=>discardParked(tab),until-performance.now())});
+  }
+  function recoverFrame(tab,item,geometry) {
+    const entry=parked.get(tab);
+    if (!entry) return;
+    if (entry.geometry!==geometry || entry.frameKey!==previewKey(tab) || performance.now()>=entry.until) {
+      discardParked(tab);
+      return;
+    }
+    parked.delete(tab);
+    clearTimeout(entry.expiry);
+    item.frame=entry.frame;
+    item.frameKey=entry.frameKey;
+    item.until=entry.until;
+    expireFrame(item);
+  }
+  function expireFrame(item) {
+    item.expiry=setTimeout(()=>{
+      if (!item.frame?.isConnected) dropFrame(item);
+    },item.until-performance.now());
+  }
+  function unmountFrame(item) {
+    item.panel.removeAttribute("data-pan-frame");
+    item.frame?.remove();
+  }
+  function dropFrame(item) {
+    pendingFrames.delete(item);
+    item.request=null;
+    if (!item.frame) return;
+    clearTimeout(item.expiry);
+    unmountFrame(item);
+    framePixels-=item.frame.width*item.frame.height;
+    item.frame.width=0;
+    item.frame=null;
+    item.frameKey=null;
+  }
+  function releaseFrames() {
+    pendingFrames.clear();
+    for (const item of panels.values()) {
+      if (framePixels>maxWarmPixels || performance.now()>item.until) dropFrame(item);
+      else unmountFrame(item);
+    }
+  }
+  function mountFrame(item) {
+    if (item.frame.isConnected) return;
+    item.panel.append(item.frame);
+    item.panel.setAttribute("data-pan-frame","");
+  }
+  function previewKey(tab) {
+    return tab!==gBrowser.selectedTab && tab.linkedBrowser!==remote?.browser &&
+      !tab.hasAttribute("soundplaying") && !tab.hasAttribute("sharing") &&
+      model.previewToken(tab);
+  }
+  function eligible(tab) {
+    // A returning browser may still be rebuilding its layers. Only a fresh
+    // capture needs those layers, a matching cached image can already move.
+    return tab.linkedBrowser?.hasLayers && previewKey(tab);
+  }
+  async function captureFrame(item,tab,key,scale) {
+    const request=item.request={};
+    captures++;
+    try {
+      const b=tab.linkedBrowser;
+      const bitmap=await b.drawSnapshot(0,0,0,0,scale*b.fullZoom,"#fff",true);
+      if (!bitmap) return;
+      try {
+        if (item.request!==request || !dense() || eligible(tab)!==key) return;
+        if (!panning() && (document.hidden || !available() ||
+            framePixels+bitmap.width*bitmap.height>maxWarmPixels)) return;
+        const frame=document.createElement("canvas");
+        frame.className="pan-frame";
+        frame.width=bitmap.width;
+        frame.height=bitmap.height;
+        frame.getContext("bitmaprenderer").transferFromImageBitmap(bitmap);
+        item.frame=frame;
+        item.frameKey=key;
+        framePixels+=frame.width*frame.height;
+        item.until=performance.now()+10000;
+        expireFrame(item);
+        if (panning()) mountFrame(item);
+      } finally {bitmap.close();}
+    } catch {
+      // A missing texture leaves the corresponding live page in place.
+    } finally {
+      if (item.request===request) item.request=null;
+      captures--;
+      if (panning()) pumpFrames();
+      else if (pendingFrames.size) queueIdleFrame();
+    }
+  }
+  // Prepare detached canvases one at a time after zoom or pan settles.
+  // The web pages remain visible and interactive until the drag threshold.
+  function queueIdleFrame() {
+    if (idleRequest || captures) return;
+    idleRequest=window.requestIdleCallback(()=>{
+      idleRequest=null;
+      if (panning() || document.hidden || !available() || !dense() || drag) return;
+      while (pendingFrames.size && framePixels<maxWarmPixels) {
+        const [item,tab]=pendingFrames.entries().next().value;
+        pendingFrames.delete(item);
+        const key=eligible(tab);
+        if (key && !item.frame && !item.request) {
+          captureFrame(item,tab,key,canvas.zoom*window.devicePixelRatio);
+          break;
+        }
+      }
+    },{timeout:100});
+  }
+  function prepareFrames(delay=170) {
+    clearTimeout(warmTimer);
+    pendingFrames.clear();
+    for (const [tab,entry] of parked) {
+      if (document.hidden || entry.zoom!==canvas?.zoom || !dense() || tab===gBrowser.selectedTab)
+        discardParked(tab);
+    }
+    if (!dense() || document.hidden || drag ||
+        !Services.prefs.getBoolPref("cardbrowser.preparePan",true)) {
+      for (const item of panels.values()) dropFrame(item);
+      return;
+    }
+    warmTimer=setTimeout(()=>{
+      if (panning() || !dense() || document.hidden || drag) return;
+      if (document.getElementById("fly")) return;
+      for (const [tab,item] of panels) {
+        if (!item.frame && !item.request && eligible(tab)) pendingFrames.set(item,tab);
+      }
+      if (pendingFrames.size) queueIdleFrame();
+    },delay);
+  }
+  model.preparePan=()=>{
+    // The transition can finish after the last zoom layout. Commit the
+    // camera once the overview has relinquished the surface.
+    if (canvas) schedule();
+    else prepareFrames();
+  };
+  function pumpFrames() {
+    while (captures<3 && pendingFrames.size && panning()) {
+      const [item,tab]=pendingFrames.entries().next().value;
+      pendingFrames.delete(item);
+      const key=eligible(tab);
+      if (key) captureFrame(item,tab,key,canvas.zoom*window.devicePixelRatio);
+    }
+  }
+  model.panFrameCount=()=>deck.querySelectorAll(".pan-frame").length;
+  model.readyFrames=()=>Array.from(panels.values()).filter(item=>item.frame && !item.frame.isConnected).length;
+  function stageFrames() {
+    if (!dense()) {
+      releaseFrames();
+      return;
+    }
+    for (const [tab,item] of panels) {
+      const key=item.frame?previewKey(tab):eligible(tab);
+      if (item.frame && (key!==item.frameKey ||
+          (!item.frame.isConnected && performance.now()>item.until))) dropFrame(item);
+      // Give Firefox a frame to establish the moving deck first. Mounting
+      // all textures in that same transaction slowed sustained translations.
+      if (item.frame && !item.frame.isConnected) {
+        const frame=item.frame;
+        requestAnimationFrame(()=>{
+          if (panning() && item.frame===frame && previewKey(tab)===key) mountFrame(item);
+        });
+      }
+      if (!item.frame && !item.request && key) pendingFrames.set(item,tab);
+    }
+    pumpFrames();
+  }
+  function detach(t,item) {
+    parkFrame(t,item);
+    dropFrame(item);
+    if (drag?.t === t) endDrag();
+    const {panel,bar,focus,grip} = item;
+    item.anim?.cancel();
+    item.transition?.cancel();
+    panel.removeEventListener("mousedown",focus,true);
+    panel.removeEventListener("click",focus,true);
+    bar.remove();
+    grip.remove();
+    item.divider.remove();
+    for (const edge of item.edges) edge.remove();
+    panel.style.removeProperty("--card-height");
+    panel.classList.remove("live-card","card-out");
+    if (!t.splitview) panel.classList.remove("split-view-panel-active");
+    panel.removeAttribute("data-current");
+    panel.removeAttribute("data-pane");
+    panel.removeAttribute("data-secondary");
+    panel.style.removeProperty("--pane-left");
+    panel.style.removeProperty("--pane-right");
+    panel.style.removeProperty("--card-x");
+    panel.style.removeProperty("--card-y");
+    panel.style.removeProperty("--card-width");
+    panels.delete(t);
+    model.leftView?.(t);
+    const b = t.linkedBrowser;
+    if (b?.isConnected && !t.closing && !gBrowser.shouldActivateDocShell(b)) b.docShellIsActive = false;
+  }
+
+  function move(direction) {
+    wheelFocus=null;
+    canvas=null;
+    schedule();
+    const vertical = direction==="up" || direction==="down";
+    if (vertical) verticalColumn ??= tabs().indexOf(gBrowser.selectedTab);
+    else verticalColumn = null;
+    const next = model.neighbor(gBrowser.selectedTab,direction,verticalColumn,true);
+    if (!next) return;
+    motion = {vertical,sign:direction==="up" || direction==="left" ? -1 : 1};
+    gBrowser.selectedTab = next;
+    next.linkedBrowser.focus();
+    schedule();
+  }
+  function layout() {
+    const began=model.diagnostics?performance.now():0;
+    batch=null;
+    deck.style.removeProperty("translate");
+    if (!model.ready) return;
+    const list = tabs(), active = gBrowser.selectedTab;
+    const flow=model.find(active);
+    if (!flow) return;
+    const index = list.indexOf(active), width = deck.clientWidth;
+    const nav = motion;
+    motion = null;
+    if (!nav?.vertical && active !== prior) verticalColumn = null;
+    const overview = document.getElementById("fly");
+    const easeLayout=easeNext && !overview && !nav && !drag && !panning() && lastWidth===width;
+    easeNext=false;
+    if (nav || !usable(active) || document.fullscreenElement) canvas=null;
+    const show = index>=0 && usable(active) && width > 0 &&
+      !document.fullscreenElement && !document.documentElement.hasAttribute("inDOMFullscreen");
+    const creating=show && model.fresh.delete(active);
+    if (!show || (canvas && !model.activeSpace().free) || creating || (drag && !drag.right) || wheelFocus?.tab!==active) wheelFocus=null;
+    const maximized=!!wheelFocus?.maximized;
+    const freeBoxes=show && model.activeSpace().free && !maximized?
+      model.board().filter(b=>!model.find(b.t).collapsed):null;
+    if (freeBoxes && (!canvas || alignTab===active)) {
+      const a=freeBoxes.find(b=>b.t===active);
+      if (a) canvas={x:a.x,y:a.y,zoom:1};
+    }
+    deck.toggleAttribute("data-maximized",maximized);
+    const animate = nav && !reduced.matches && !overview && width === lastWidth;
+    const oldCamera = camera;
+    const positions = new Map();
+    // Native pinned tabs and split groups remain boundaries.
+    let lo=index, hi=index;
+    if (show && !canvas) {
+      while (occupies(list[lo-1])) lo--;
+      while (occupies(list[hi+1])) hi++;
+    }
+    let total=0;
+    for (let i=lo; show && !canvas && i<=hi; i++) {
+      const t=list[i];
+      // The override belongs to this view only. Never change the tab's
+      // saved size, including its automatic and window-width policies.
+      const w=maximized && t===active?width:cardWidth(t,width);
+      positions.set(t,{x:total,w,i});
+      total+=w;
+    }
+    const target = new Set();
+    const zoom=canvas?.zoom??1, viewWidth=width/zoom;
+    const height=deck.clientHeight;
+    if (deck.style.getPropertyValue("--canvas-scale")!==String(zoom)) deck.style.setProperty("--canvas-scale",zoom);
+    const message=wheelFocus?(maximized?"100%   Alt+scroll down to restore":"100%   Alt+scroll up to fit window"):
+      Math.round(zoom*100)+"%"+(zoom===minimum && zoomToFlows() ? "   Alt+scroll again for Flows" :
+      zoom===1 ? "   Alt+scroll up to align" : "");
+    if (drag?.anchor) {
+      const w=cardWidth(drag.t,width)-drag.dw,h=cardHeight(drag.t,height)-drag.dh;
+      updateHint(Math.round(w)+" × "+Math.round(h)+" px");
+    } else updateHint(show && (canvas || wheelFocus) ? message : "");
+    // Connections need offscreen geometry, even when we skip those browser panels.
+    const boardRects=show && canvas ? freeBoxes??model.board().filter(b=>!model.find(b.t).collapsed) : null;
+    if (boardRects) {
+      const viewHeight=height/zoom;
+      const rects=boardRects;
+      canvasCardCount=rects.length;
+      const a=rects.find(b=>b.t===active);
+      if (creating && a) {
+        canvas.x=a.x+(a.w-viewWidth)/2;
+        canvas.y=a.y+(a.h-viewHeight)/2;
+      }
+      const margin=Math.min(160,width/3);
+      const bounds=rects.concat(model.noteBoxes());
+      const limits={
+        left:Math.min(...bounds.map(b=>b.x))+margin-viewWidth,
+        right:Math.max(...bounds.map(b=>b.x+b.w))-margin,
+        top:Math.min(...bounds.map(b=>b.y))+margin-viewHeight,
+        bottom:Math.max(...bounds.map(b=>b.y+b.h))-margin
+      };
+      if (rects.length) constrain(limits);
+      camera=canvas.x;
+      const pad=panning()?120/zoom:0;
+      const retain=pad?Math.max(pad,Math.min(viewWidth,viewHeight)/2):0;
+      if (pad) batch={...limits,x:camera,y:canvas.y,zoom,
+        minX:-Infinity,maxX:Infinity,minY:-Infinity,maxY:Infinity};
+      // Keep the compositor-only pan path. For each omitted rectangle one
+      // separating axis is sufficient to bound the next layout-free movement.
+      for (const {t,x,y,w,h,i} of rects) {
+        const buffer=panels.has(t)?retain:pad;
+        if (x+w>camera-buffer && x<camera+viewWidth+buffer &&
+            y+h>canvas.y-buffer && y<canvas.y+viewHeight+buffer) {
+          positions.set(t,{x,y:y-canvas.y,i,w,other:!list.includes(t)});
+          target.add(t);
+        } else if (batch) {
+          if (y+h<=canvas.y-pad) batch.minY=Math.max(batch.minY,y+h);
+          else if (y>=canvas.y+viewHeight+pad) batch.maxY=Math.min(batch.maxY,y-viewHeight);
+          else if (x+w<=camera-pad) batch.minX=Math.max(batch.minX,x+w);
+          else batch.maxX=Math.min(batch.maxX,x-viewWidth);
+        }
+      }
+    } else if (show) {
+      const a=positions.get(active);
+      const anchored=flow.last===active && Number.isFinite(flow.offset);
+      const restoring=priorFlow!==flow || !panels.size || lastWidth!==width;
+      if (maximized) camera=a.x;
+      else if (creating) camera=a.x+(a.w-width)/2;
+      else if (alignTab===active) camera=a.x-(resumeOffset??0);
+      else if (restoring && anchored) camera=a.x-flow.offset;
+      else if (nav || restoring || (overview && active!==prior)) camera=a.x;
+      else if (!drag && active !== prior) camera=Math.max(a.x+a.w-width,Math.min(a.x,camera));
+      else if (drag && positions.has(drag.t)) {
+        const d=positions.get(drag.t);
+        camera=Math.max(0,d.x - (panels.get(drag.t)?.x ?? 0));
+      }
+      camera=clamp(camera,total-width);
+      if (wheelFocus) {
+        // Preserve the end-of-row clamp even for two ticks before one paint.
+        const normalTotal=total-a.w+cardWidth(active,width);
+        wheelFocus.offset=a.x-clamp(a.x,normalTotal-width);
+      }
+      for (const [t,p] of positions) {
+        if (p.x+p.w>camera && p.x<camera+width) target.add(t);
+      }
+      if (!target.has(active) && drag) {
+        const nearest = a.x < camera ? [...target][0] : [...target].at(-1);
+        if (nearest) {
+          gBrowser.selectedTab=nearest;
+          // A selection made by panning must not cause an automatic reveal.
+          prior=nearest;
+        }
+      } else if (!target.has(active)) {
+        camera=clamp(a.x,total-width);
+        target.clear();
+        for (const [t,p] of positions) if (p.x+p.w>camera && p.x<camera+width) target.add(t);
+      }
+    }
+    alignTab=null;
+    resumeOffset=undefined;
+    deck.toggleAttribute("data-canvas",!!canvas);
+    const vertical = nav?.vertical;
+    const dx = vertical ? 0 : camera-oldCamera;
+    const dy = vertical ? nav.sign*deck.clientHeight : 0;
+    const moving = animate && show && (dx || dy);
+    const logical=[...target];
+    const sleeping=new Set();
+    for (const t of logical) {
+      if (zoom<.35) {
+        sleeping.add(t);
+        showMapTile(t,positions.get(t),zoom,cardHeight(t,height));
+        target.delete(t);
+        continue;
+      }
+      const pages=model.members(t);
+      // Opening a group deliberately restores its other panes. A camera
+      // movement alone must never instantiate a lazy browser.
+      if (!pages.includes(active) && pages.every(page=>page.hasAttribute("pending"))) {
+        sleeping.add(t);
+        showSleeper(t,positions.get(t),zoom,cardHeight(t,height));
+        target.delete(t);
+        continue;
+      }
+      for (const page of pages) {
+        if (!usable(page) && occupies(page) && pages.includes(active) && !model.sleepingPane.has(page)) model.wakePage(page);
+        if (usable(page)) {
+          positions.set(page,positions.get(t));
+          target.add(page);
+        } else {
+          target.delete(page);
+          // Mixed group, e.g. one pane is still playing audio.
+          if (!page.hasAttribute("pending") || (pages.includes(active) && !model.sleepingPane.has(page))) continue;
+          const p=positions.get(t),g=model.group(t);
+          const weight=tab=>g.weights.get(tab)??1;
+          const unit=(p.w-model.gap)/pages.reduce((sum,tab)=>sum+weight(tab),0);
+          const left=pages.slice(0,pages.indexOf(page)).reduce((sum,tab)=>sum+weight(tab),0)*unit;
+          sleeping.add(page);
+          showSleeper(page,{x:p.x+left,w:unit*weight(page)+model.gap,y:(p.y??0)+37},zoom,cardHeight(t,height)-37);
+        }
+      }
+    }
+    for (const [tab,node] of sleepers) if (!sleeping.has(tab)) {
+      hideCaption(node);
+      node.remove();
+      sleepers.delete(tab);
+    }
+    const noteView=show && !maximized && !overview ? canvas : null;
+    model.drawNotes(noteView);
+    sleepLayer.style.removeProperty("translate");
+    model.drawLines(!show || maximized ? [] : noteView ? boardRects.map(({t,x,y,w,h})=>
+      [t,{x:(x-camera)*zoom,y:(y-canvas.y)*zoom,w:w*zoom,h:h*zoom}]) : logical.map(t=>{
+      const p=positions.get(t);
+      return [t,{x:(p.x-camera)*zoom,y:(p.y??0)*zoom,w:p.w*zoom,h:cardHeight(t,height)*zoom}];
+    }),noteView);
+    const outgoing = [...panels.keys()].filter(t=>!target.has(t));
+    const keep = moving ? outgoing.filter(t=>(vertical || positions.has(t)) && usable(t) && !panels.get(t).out) : [];
+    clearTimeout(timer);
+    gBrowser.cardBrowsers = [...target,...keep].map(t=>t.linkedBrowser);
+    deck.toggleAttribute("data-cards",!!show);
+    for (const t of outgoing) {
+      const item=panels.get(t);
+      if (!keep.includes(t)) { detach(t,item); continue; }
+      item.out=true;
+      item.panel.classList.add("card-out");
+      slide(item,0,0,-dx,-dy);
+    }
+    for (const t of target) {
+      const item=attach(t), {panel,grip,bar}=item;
+      model.styleCard(panel,t);
+      model.stylePlacement(panel,t);
+      const p=positions.get(t);
+      const x=p.x-camera,y=p.y??0;
+      const old=item.box;
+      if (old && (x!==old.x || y!==old.y || zoom!==old.zoom || p.w!==old.w || drag || panning())) {
+        item.transition?.cancel();
+        if (easeLayout && logical.length<=6 && !item.out) {
+          const from="translate("+old.x*old.zoom+"px,"+old.y*old.zoom+"px) scale("+old.zoom*old.w/p.w+","+old.zoom+")";
+          const to="translate("+x*zoom+"px,"+y*zoom+"px) scale("+zoom+","+zoom+")";
+          item.transition=panel.animate({transform:[from,to]},
+            {duration:zoom===old.zoom?155:110,easing:"cubic-bezier(.18,.75,.25,1)"});
+        }
+      }
+      item.box={x,y,w:p.w,zoom};
+      const group=model.group(t);
+      const pages=group?.pages.filter(occupies);
+      const slot=pages?.indexOf(t)??0, count=pages?.length??1;
+      const weight=page=>group.weights.get(page)??1;
+      const sum=pages?.reduce((n,page)=>n+weight(page),0)??1;
+      const before=pages?.slice(0,slot).reduce((n,page)=>n+weight(page),0)??0;
+      const left=Math.round((p.w-model.gap)*before/sum);
+      const end=Math.round((p.w-model.gap)*(before+(group?weight(t):1))/sum);
+      const h=maximized && model.representative(t)===active?height:cardHeight(t,height);
+      panel.style.setProperty("--card-height",h+"px");
+      const secondary=!!group && (usable(group.active)?group.active:pages.find(usable))!==t;
+      for (const edge of item.edges) {
+        edge.toggleAttribute("hidden",secondary);
+        if (item.height!==h) edge.setAttribute("aria-valuenow",h);
+      }
+      item.height=h;
+      const geometry=[p.w,h,zoom,window.devicePixelRatio,t.linkedBrowser.fullZoom,model.gap,count,end-left].join("/");
+      item.divider.toggleAttribute("hidden",slot<=0);
+      if (slot>0) item.divider.setAttribute("aria-valuenow",Math.round(100*before/sum));
+      if (group || panel.hasAttribute("data-pane")) {
+        panel.toggleAttribute("data-pane",!!group);
+        panel.toggleAttribute("data-secondary",slot>0);
+        panel.style.setProperty("--pane-left",left+"px");
+        panel.style.setProperty("--pane-right",Math.round(p.w-model.gap-end)+"px");
+      }
+      bar.toggleAttribute("hidden",secondary);
+      grip.toggleAttribute("hidden",secondary);
+      item.badge.toggleAttribute("hidden",!group);
+      if (group) {
+        const text=group.name+" · "+group.pages.length;
+        if (item.badge.textContent!==text) item.badge.textContent=text;
+        item.badge.title=group.name+" · "+group.pages.length+" pages · Split card options";
+      }
+      const closeLabel=group?"Close this page":"Close card";
+      if (item.close.title!==closeLabel) {
+        item.close.title=closeLabel;
+        item.close.setAttribute("aria-label",closeLabel);
+      }
+      model.updatePin(t);
+      if (item.geometry!==geometry || t===active) dropFrame(item);
+      if (t!==active && !item.frame) recoverFrame(t,item,geometry);
+      item.geometry=geometry;
+      item.out=false;
+      panel.classList.remove("card-out");
+      item.x=p.x-camera;
+      panel.style.setProperty("--card-width",p.w+"px");
+      panel.style.setProperty("--card-x",item.x+"px");
+      panel.style.setProperty("--card-y",(p.y??0)+"px");
+      if (old?.w!==p.w) grip.setAttribute("aria-valuenow",p.w);
+      if (!old || width!==lastWidth) grip.setAttribute("aria-valuemin",Math.min(width,minWidth));
+      bar.style.left=(batch?0:Math.max(0,-item.x))+6+"px";
+      bar.style.right=(batch?0:Math.max(0,item.x+p.w-viewWidth))+6+"px";
+      paintTitle(t,item);
+      if (!document.hidden && !t.linkedBrowser.docShellIsActive) t.linkedBrowser.docShellIsActive=true;
+      if (moving) slide(item,dx,dy,0,0);
+      else if (item.anim?.playState==="finished" || drag || hand || remote || overview) item.anim?.cancel();
+    }
+    if (keep.length) timer=setTimeout(()=>{
+      gBrowser.cardBrowsers=[...target].map(t=>t.linkedBrowser);
+      for (const t of keep) detach(t,panels.get(t));
+    },230);
+    // Save the active card's screen position relative to the deck. A temporary
+    // resize (sidebar, maximize, restore) must not overwrite a preferred offset.
+    if (!maximized && !drag && !hand && !remote?.moved && (!canvas || target.has(active)) && active===gBrowser.selectedTab && !active.closing) {
+      const offset=show ? positions.get(active).x-camera : undefined;
+      const preserve=flow.last===active && Number.isFinite(flow.offset) &&
+        !nav && !drag && (lastWidth!==width || !prior || priorFlow!==flow);
+      if (!preserve) model.remember(active,offset);
+    }
+    if (!panning() && !drag && !overview && show) {
+      const w=model.activeSpace();
+      const old=w.canvas;
+      if (old?.x!==canvas?.x || old?.y!==canvas?.y || old?.zoom!==canvas?.zoom) {
+        w.canvas=canvas?{...canvas}:null;
+        model.savePositions(true);
+      }
+    }
+    if (show && !overview && !panning() && !drag && active===gBrowser.selectedTab)
+      model.rememberCamera?.(active,{flow,offset:canvas?undefined:positions.get(active)?.x-camera,canvas:canvas && {...canvas},fit:wheelFocus && {...wheelFocus}});
+    priorFlow=flow;
+    if (active===gBrowser.selectedTab) prior=active;
+    lastWidth=width;
+    if (!panning() && editor.matches(":focus-within")) positionEditor();
+    model.diagnostics?.layout(performance.now()-began);
+    if (panning()) {stageFrames();model.diagnostics?.move();}
+    else prepareFrames();
+  }
+  function slide(item,x,y,toX,toY) {
+    item.anim?.cancel();
+    item.anim=item.panel.animate({translate:[x+"px "+y+"px",toX+"px "+toY+"px"]},
+      {duration:195,easing:ease,fill:"forwards"});
+  }
+  function constrain({left,right,top,bottom}) {
+    canvas.x=Math.max(left,Math.min(canvas.x,right));
+    canvas.y=Math.max(top,Math.min(canvas.y,bottom));
+  }
+  let needsLayout=false;
+  function schedule(panOnly=false) {
+    if (panOnly!==true) needsLayout=true;
+    if (scheduled) return;
+    scheduled=true;
+    requestAnimationFrame(draw);
+  }
+  function applyPointer() {
+    if (!hand?.pending) return;
+    const {left,top,dx,dy,zoom}=hand;
+    canvas={x:left-dx/zoom,y:top-dy/zoom,zoom};
+    hand.pending=false;
+  }
+  function draw() {
+    scheduled=false;
+    applyPointer();
+    if (!needsLayout && batch && panning() && canvas?.zoom===batch.zoom) {
+      constrain(batch);
+      const dx=batch.x-canvas.x, dy=batch.y-canvas.y;
+      if (canvas.x>batch.minX && canvas.x<batch.maxX &&
+          canvas.y>batch.minY && canvas.y<batch.maxY) {
+        const offset=dx*batch.zoom+"px "+dy*batch.zoom+"px";
+        deck.style.translate=offset;
+        model.panLines(offset);
+        model.panNotes(offset);
+        if (sleepers.size) sleepLayer.style.translate=offset;
+        model.diagnostics?.move();
+        return;
+      }
+    }
+    needsLayout=false;
+    layout();
+  }
+  // Capture on a stable chrome element. The card under the initial press can
+  // slide entirely out of view and be detached before the pointer is released.
+  const surface=deck.parentElement;
+  const sleepClip=model.el(surface,"div");
+  sleepClip.id="sleep-clip";
+  const sleepLayer=model.el(sleepClip,"div");
+  const sleepers=new Map();
+  // A fixed caption keeps nearby tiny cards visible while scanning a row.
+  const caption=model.el(sleepClip,"span",null,"map-caption");
+  caption.hidden=true;
+  function hideCaption(node) {
+    if (caption.tile===node) {
+      caption.hidden=true;
+      caption.tile=null;
+    }
+  }
+  sleepLayer.addEventListener("pointerover",e=>{
+    const tile=e.target.closest(".map-tile[data-compact]");
+    if (!tile || caption.tile===tile || e.buttons || model.dragging()) return;
+    caption.tile=tile;
+    model.styleCard(caption,tile.cardTab);
+    caption.textContent=tile.getAttribute("aria-label");
+    caption.hidden=false;
+  });
+  sleepLayer.addEventListener("pointerdown",()=>hideCaption(caption.tile),true);
+  function showMapTile(tab,p,zoom,h) {
+    let node=sleepers.get(tab);
+    const name=model.group(tab)?.name||tab.label;
+    const asleep=model.members(tab).every(t=>t.hasAttribute("pending"));
+    const flow=model.find(tab);
+    const label=flow.name+" · "+name+(asleep?" · Sleeping":"");
+    if (!node?.classList.contains("map-tile") || (node.getAttribute("aria-label")!==label && drag?.t!==tab)) {
+      node?.remove();
+      if (node) hideCaption(node);
+      node=model.action(sleepLayer,"",()=>align(tab),"sleep-card map-tile");
+      node.setAttribute("aria-label",label);
+      node.onpointerleave=()=>hideCaption(node);
+      node.cardTab=tab;
+      const img=model.el(node,"img");
+      img.alt="";
+      model.el(node,"strong",name);
+      model.el(node,"small",flow.name+(asleep?" · Sleeping":""));
+      for (const side of ["right","bottom","corner"]) {
+        const edge=model.el(node,"span",null,"card-grip "+side+"-grip");
+        edge.title="Drag to resize · Hold Shift to ignore snapping";
+        edge.onclick=e=>e.stopPropagation();
+        wireResize(edge,tab,side);
+      }
+      sleepers.set(tab,node);
+    }
+    const src=tab.getAttribute("image")||"chrome://global/skin/icons/defaultFavicon.svg";
+    if (node.firstChild.getAttribute("src")!==src) node.firstChild.src=src;
+    model.styleCard(node,tab);
+    model.stylePlacement(node,tab);
+    model.port(node,tab);
+    node.toggleAttribute("data-active",tab===gBrowser.selectedTab);
+    const small=zoom<.19 || h*zoom<100;
+    node.toggleAttribute("data-small",small);
+    const compact=p.w*zoom<96 || h*zoom<74;
+    node.toggleAttribute("data-compact",compact);
+    if (!compact) hideCaption(node);
+    if (node.title!==(compact?"":label)) node.title=compact?"":label;
+    node.toggleAttribute("data-tiny",p.w*zoom<56 || h*zoom<48);
+    const cached=!small && !asleep && model.recentPreview(tab);
+    if (cached && node.photo!==cached) {
+      const preview=node.querySelector("canvas")||model.el(node,"canvas");
+      preview.width=320;
+      preview.height=Math.round(320*cached.height/cached.width);
+      preview.getContext("2d").drawImage(cached,0,0,320,preview.height);
+      node.photo=cached;
+    } else if (!cached && node.photo) {
+      node.querySelector("canvas")?.remove();
+      node.photo=null;
+    }
+    Object.assign(node.style,{width:p.w*zoom+"px",height:h*zoom+"px",
+      transform:"translate("+(p.x-camera)*zoom+"px,"+(p.y??0)*zoom+"px)"});
+  }
+  function showSleeper(tab,p,zoom,h) {
+    let node=sleepers.get(tab);
+    const label=model.group(tab)?.name||tab.label;
+    if (!node || node.classList.contains("map-tile") || node.title!==label) {
+      node?.remove();
+      if (node) hideCaption(node);
+      node=model.action(sleepLayer,"",()=>align(tab),"sleep-card");
+      node.title=label;
+      node.cardTab=tab;
+      model.sleepArt(tab,node);
+      sleepers.set(tab,node);
+    }
+    model.styleCard(node,tab);
+    model.stylePlacement(node,tab);
+    model.port(node,tab);
+    Object.assign(node.style,{width:p.w+"px",height:h+"px",
+      transform:"scale("+zoom+") translate("+(p.x-camera)+"px,"+(p.y??0)+"px)"});
+  }
+  gBrowser.tabContainer.addEventListener("SSTabRestoring",e=>{
+    model.sleepingPane.delete(e.target);
+    if (sleepers.has(model.representative(e.target))) model.diagnostics?.event("wake-selected");
+    schedule();
+  });
+  model.sleepingPane=new WeakSet();
+  model.unmountForSleep=t=>{
+    const item=panels.get(t);
+    if (item) {
+      gBrowser.cardBrowsers=(gBrowser.cardBrowsers??[]).filter(b=>b!==t.linkedBrowser);
+      detach(t,item);
+      discardParked(t);
+    }
+    schedule();
+  };
+  const minimum=model.minimumZoom=.05;
+  const zoomToFlows=()=>Services.prefs.getBoolPref("cardbrowser.zoomToFlows",false);
+  model.resumeCard=state=>{
+    canvas=state.canvas && {...state.canvas};
+    wheelFocus=state.fit && {...state.fit};
+    alignTab=canvas?null:gBrowser.selectedTab;
+    resumeOffset=state.offset;
+    schedule();
+  };
+  const indicator=document.createElement("div");
+  indicator.id="canvas-controls";
+  indicator.hidden=true;
+  const status=document.createElement("span");
+  indicator.append(status);
+  let hintTimer, lastHint="";
+  function updateHint(message) {
+    if (lastHint===message) return;
+    lastHint=message;
+    clearTimeout(hintTimer);
+    indicator.hidden=!message;
+    if (!message) return;
+    status.textContent=message;
+    hintTimer=setTimeout(()=>{indicator.hidden=true;},3000);
+  }
+  button(indicator,"\u25ce","Align selected card (Escape)",()=>align(gBrowser.selectedTab));
+  surface.append(indicator);
+  const available=()=>model.ready && !model.peek && usable(gBrowser.selectedTab) && !document.getElementById("fly") &&
+    !deck.querySelector("browser[tabDialogShowing]") && !document.fullscreenElement;
+  function origin() {
+    if (canvas) return canvas;
+    const active=gBrowser.selectedTab;
+    if (model.activeSpace().free) {
+      const p=model.coordinates.get(active);
+      if (p) return {x:p.x,y:p.y};
+    }
+    const rows=canvasRows();
+    const r=rows.findIndex(row=>row.includes(active));
+    if (r<0) return {x:0,y:0};
+    const row=rows[r], i=row.indexOf(active);
+    const x=row.slice(0,i).reduce((n,t)=>n+cardWidth(t,deck.clientWidth),0);
+    return {x:x-(wheelFocus?.offset??panels.get(active)?.x??0),y:rowBounds(rows,deck.clientHeight)[r]};
+  }
+  model.keepSleepPosition=()=>{
+    canvas={zoom:1,...origin()};
+    wheelFocus=null;
+  };
+  function pointerHit() {
+    const {x,y}=pointerPosition();
+    return document.elementFromPoint(x,y);
+  }
+  model.hoveredCard=()=>{
+    const hit=pointerHit()?.closest(".live-card,.sleep-card,#fly .tile,#pins-sidebar .tree-row,#pins-sidebar .tree-pane");
+    if (hit?.cardTab) return hit.cardTab;
+    if (hit?.tab) return hit.tab;
+    for (const [t,item] of panels) if (item.panel===hit && !item.out) return t;
+    return null;
+  };
+  surface.addEventListener("pointerdown",e=>{
+    const header=e.target.closest?.(".card-strip");
+    if (!available() || drag || hand || e.button || !e.isPrimary) return;
+    if (e.target.closest?.(".card-grip,button:not(.card-site,.sleep-card)")) return;
+    const page=e.altKey && !e.shiftKey && !e.metaKey && !e.ctrlKey;
+    if (!page) return;
+    const start=origin();
+    hand={id:e.pointerId,x:e.clientX,y:e.clientY,left:start.x,top:start.y,zoom:start.zoom??1,page,moved:false};
+  },true);
+  surface.addEventListener("mousedown",e=>{
+    // Focusing another remote browser during an Alt press can transfer
+    // capture before the first movement. Keep the click itself intact.
+    if (hand?.page && e.altKey && !e.button && e.target.localName==="browser") e.preventDefault();
+  },true);
+  function pan(e) {
+    if (!hand || hand.id!==e.pointerId) return;
+    if (e.type==="pointermove" && !(e.buttons&1)) return finish(e);
+    const dx=e.clientX-hand.x, dy=hand.page ? e.clientY-hand.y : 0;
+    if (!hand.moved && Math.max(Math.abs(dx),Math.abs(dy))<3) return;
+    if (!hand.moved) {
+      endEditing();
+      hand.moved=true;
+      model.diagnostics?.event(hand.page?"pan-start":"header-start");
+      surface.setPointerCapture(e.pointerId);
+      // Only after capture, keep hit testing on a stationary chrome surface.
+      // A click or a modifier alone must still reach the real webpage.
+      surface.setAttribute("data-pan-capture","");
+      surface.setAttribute("panning","");
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    model.diagnostics?.input();
+    hand.dx=dx;
+    hand.dy=dy;
+    hand.pending=true;
+    schedule(true);
+  }
+  window.addEventListener("pointermove",pan,true);
+  function snapAfterDrag() {
+    if (!canvas || !Services.prefs.getBoolPref("cardbrowser.snap",false)) return;
+    const rows=canvasRows(), width=deck.clientWidth, height=deck.clientHeight;
+    if (!rows.length || !height) return;
+    const halfWidth=width/(2*canvas.zoom), halfHeight=height/(2*canvas.zoom);
+    if (model.activeSpace().free) {
+      let distance=Infinity,nearest;
+      for (const b of model.board()) {
+        if (model.find(b.t).collapsed) continue;
+        const x=b.x+b.w/2-halfWidth,y=b.y+b.h/2-halfHeight;
+        const d=Math.hypot(x-canvas.x,y-canvas.y);
+        if (d<distance) {distance=d;nearest={x,y};}
+      }
+      if (nearest) Object.assign(canvas,nearest);
+      return;
+    }
+    const offsets=rowBounds(rows,height);
+    const r=rows.findIndex((_,i)=>canvas.y+halfHeight<offsets[i+1]);
+    if (r<0) return;
+    let left=0, distance=Infinity, best=canvas.x;
+    for (const tab of rows[r]) {
+      const w=cardWidth(tab,width), x=left+w/2-halfWidth;
+      if (Math.abs(x-canvas.x)<distance) {
+        best=x;
+        distance=Math.abs(x-canvas.x);
+      }
+      left+=w;
+    }
+    canvas.x=best;
+    canvas.y=offsets[r]+(offsets[r+1]-offsets[r])/2-halfHeight;
+  }
+  function finish(e) {
+    if (!hand || (e.pointerId!=null && hand.id!==e.pointerId)) return;
+    if (e.type==="pointerup" && hand.moved) pan(e);
+    applyPointer();
+    const last=hand;
+    hand=null;
+    releaseFrames();
+    surface.removeAttribute("data-pan-capture");
+    surface.removeAttribute("panning");
+    if (surface.hasPointerCapture(last.id)) surface.releasePointerCapture(last.id);
+    if (last.moved) {
+      if (e.type==="pointerup") snapAfterDrag();
+      model.diagnostics?.event("pan-end");
+      schedule();
+    }
+  }
+  for (const type of ["pointerup","pointercancel"]) window.addEventListener(type,finish,true);
+  surface.addEventListener("lostpointercapture",e=>{if(e.target===surface) finish(e);});
+  window.addEventListener("dragstart",e=>{if(hand?.moved) e.preventDefault();},true);
+  window.addEventListener("deactivate",finish);
+  let lastOut=-Infinity,lastIn=-Infinity;
+  function setFitted(fit) {
+    canvas=null;
+    wheelFocus.maximized=fit;
+    beginTransition();
+    alignTab=wheelFocus.tab;
+    model.diagnostics?.event(fit?"card-maximize":"card-restore");
+    schedule();
+  }
+  function zoomPastFull(e) {
+    const {clientX:x,clientY:y}=e;
+    const note=e.target.closest?.(".canvas-note");
+    if (note) return model.editNote(note.note);
+    const hit=document.elementsFromPoint(x,y).map(n=>n.closest(".live-card,.sleep-card")).find(Boolean);
+    if (hit?.cardTab) {
+      align(hit.cardTab);
+      wheelFocus={tab:hit.cardTab,x,y,maximized:false};
+      model.diagnostics?.event("card-align");
+      return;
+    }
+    const focused=wheelFocus?.tab;
+    // Alignment can move a different card beneath a stationary pointer.
+    // A deliberate move to another card starts a new alignment instead.
+    if (focused && (model.members(focused).some(t=>hit===panels.get(t)?.panel) ||
+        Math.hypot(x-wheelFocus.x,y-wheelFocus.y)<=8)) {
+      setFitted(true);
+      return;
+    }
+    if (!hit) return;
+    for (const [tab,item] of panels) {
+      if (item.panel!==hit || item.out || !usable(tab)) continue;
+      align(tab);
+      wheelFocus={tab,x,y,maximized:false};
+      model.diagnostics?.event("card-align");
+      return;
+    }
+  }
+  function wheel(e,leavingFly=false) {
+    if (!e.altKey && !e.shiftKey && !panning() && e.target?.localName==="browser") {
+      const item=panels.get(gBrowser.getTabForBrowser(e.target));
+      if (item && (item.frame || item.request)) {
+        dropFrame(item);
+        prepareFrames();
+      }
+    }
+    if (e.target.closest?.("#pins-sidebar")) return;
+    if (model.movingNote || model.placing() || hand || remote?.moved || drag || e.ctrlKey || e.metaKey || (!leavingFly && !available())) return;
+    const magnify=e.altKey && !e.shiftKey;
+    if (!magnify && (e.altKey || (!e.shiftKey && !e.target.closest?.(".card-strip")))) return;
+    const unit=e.deltaMode===1 ? 32 : e.deltaMode===2 ? deck.clientWidth : 1;
+    const delta=unit*(!magnify && Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.deltaY);
+    if (!delta) return;
+    e.preventDefault();
+    e.stopPropagation();
+    endEditing();
+    const old=canvas?.zoom??1;
+    if (magnify) {
+      const now=performance.now();
+      const separate=e.deltaMode!==0 || now-lastOut>220;
+      const inwardStep=e.deltaMode!==0 || Math.abs(delta)>=80 || now-lastIn>180;
+      lastIn=delta<0?now:-Infinity;
+      lastOut=delta>0 ? now : -Infinity;
+      if (old===1 && delta<0) {
+        if (inwardStep && !wheelFocus?.maximized && !leavingFly) zoomPastFull(e);
+        return;
+      }
+      if (wheelFocus?.maximized && delta>0) {
+        setFitted(false);
+        return;
+      }
+      if (old===minimum && delta>0) {
+        if (separate && zoomToFlows()) model.openOverview(true);
+        return;
+      }
+    }
+    const start=origin();
+    if (wheelFocus?.maximized) model.diagnostics?.event("card-restore");
+    wheelFocus=null;
+    model.diagnostics?.event(magnify?(delta>0?"zoom-out":"zoom-in"):"scroll");
+    if (magnify) {
+      beginTransition();
+      // Opposite wheel deltas can round-trip to 0.9999999999999999.
+      const raw=old*Math.exp(-delta*.0018);
+      const zoom=raw>=1-1e-9?1:Math.max(minimum,raw);
+      const rect=surface.getBoundingClientRect(), change=1/old-1/zoom;
+      canvas={zoom,x:start.x+(e.clientX-rect.left)*change,y:start.y+(e.clientY-rect.top)*change};
+    } else {
+      canvas={zoom:old,x:start.x+delta/old,y:start.y};
+    }
+    schedule();
+  }
+  // A transformed webpage can report coordinates relative to a moving frame.
+  // Once the native pointer moves, use the stable top-level window for deltas.
+  function pointerPosition() {
+    const x={},y={};
+    window.windowUtils.getLastOverWindowPointerLocationInCSSPixels(x,y);
+    return {x:x.value,y:y.value};
+  }
+  function endRemote() {
+    const moved=remote?.moved;
+    remote=null;
+    if (moved) {
+      releaseFrames();
+      model.diagnostics?.event("pan-end");
+      surface.removeAttribute("panning");
+      schedule();
+    }
+  }
+  function trackRemote(r,inFrame=false) {
+    if (remote!==r || !r.moved) return;
+    const point=pointerPosition();
+    if (point.x!==r.point.x || point.y!==r.point.y) r.native=true;
+    const dx=r.native ? point.x-r.point.x : r.dx;
+    const dy=r.native ? point.y-r.point.y : r.dy;
+    if (dx!==r.lastX || dy!==r.lastY) {
+      r.lastX=dx;
+      r.lastY=dy;
+      const zoom=r.zoom??1;
+      canvas={zoom,x:r.x-dx/zoom,y:r.y-dy/zoom};
+      if (inFrame && !scheduled) draw();
+      else schedule(true);
+    }
+    if (!r.ending) requestAnimationFrame(()=>trackRemote(r,true));
+  }
+  model.pageInput=(browser,name,data)=>{
+    if (name==="scrolled") {
+      const tab=gBrowser.getTabForBrowser(browser);
+      discardParked(tab);
+      const item=panels.get(tab);
+      if (item && !panning() && (item.frame || item.request)) {
+        dropFrame(item);
+        prepareFrames();
+      }
+      return;
+    }
+    if (name==="release" && remote?.browser===browser) {
+      remote.ending=true;
+      trackRemote(remote);
+      if (remote.moved) snapAfterDrag();
+      endRemote();
+      return;
+    }
+    if (hand || drag) return;
+    if (name==="pan" && remote?.browser===browser) {
+      model.diagnostics?.input();
+      remote.dx=data.dx;
+      remote.dy=data.dy;
+      if (!remote.moved) {
+        endEditing();
+        remote.moved=true;
+        model.diagnostics?.event("page-pan-start");
+        surface.setAttribute("panning","");
+        trackRemote(remote);
+      }
+      return;
+    }
+    if (!available() || !deck.contains(browser)) return;
+    if (name==="press") {
+      endRemote();
+      remote={browser,point:pointerPosition(),...origin()};
+    } else if (name==="wheel") {
+      wheel({...data,clientX:data.screenX-window.mozInnerScreenX,
+        clientY:data.screenY-window.mozInnerScreenY,preventDefault(){},stopPropagation(){}});
+    }
+  };
+  window.addEventListener("deactivate",endRemote);
+  gBrowser.tabContainer.addEventListener("TabClose",e=>{
+    discardParked(e.target);
+    if (remote?.browser===e.target.linkedBrowser) endRemote();
+  });
+  ChromeUtils.importESModule("chrome://browser/content/CardInputParent.sys.mjs").registerCardInput();
+  model.leaveCanvas=()=>{wheelFocus=null;canvas=null;schedule();};
+  model.zoomFromFly=(e,tab,source)=>{
+    // A new trip through Flows can land on the same zoom as the last
+    // one, after its transient align control has already disappeared.
+    lastHint="";
+    const bounds=deck.getBoundingClientRect();
+    // The first notch crosses the mode boundary only. Subsequent ticks zoom.
+    // Return at a readable scale even when the whole board fits farther out.
+    const zoom=.1;
+    const rows=canvasRows();
+    const r=rows.findIndex(row=>row.includes(tab));
+    if (r<0) return model.leaveCanvas();
+    const row=rows[r], width=bounds.width;
+    const placed=model.activeSpace().free && model.coordinates.get(tab);
+    const left=placed?placed.x:row.slice(0,row.indexOf(tab)).reduce((n,t)=>n+cardWidth(t,width),0);
+    // Match the fractional point in the preview to the live browser surface.
+    const u=clamp((e.clientX-source.x)/source.width,1);
+    const v=clamp((e.clientY-source.y)/source.height,1);
+    const side=5+model.gap/2, top=37+model.gap/2, bottom=6+model.gap/2;
+    canvas={zoom,
+      x:left+side+u*(cardWidth(tab,width)-2*side)-(e.clientX-bounds.x)/zoom,
+      y:(placed?placed.y:rowBounds(rows,bounds.height)[r])+top+v*(cardHeight(tab,bounds.height)-top-bottom)-(e.clientY-bounds.y)/zoom};
+    lastOut=-Infinity;
+    schedule();
+  };
+  model.continueZoom=e=>wheel(e,true);
+  surface.addEventListener("wheel",wheel,{passive:false,capture:true});
+  const arrows={ArrowLeft:"left",ArrowRight:"right",ArrowUp:"up",ArrowDown:"down"};
+  model.isFitted=t=>!!wheelFocus?.maximized && wheelFocus.tab===t;
+  model.cardDimensions=t=>{
+    // Use the mounted browser's chrome insets when available. A sleeping
+    // card has no panel, so use the border and padding from .live-card.
+    const panel=panels.get(t)?.panel, browser=t.linkedBrowser;
+    const measured=panel && browser.clientWidth && browser.clientHeight;
+    const dw=model.group(t)?0:measured?panel.offsetWidth-browser.clientWidth:10+model.gap;
+    const dh=measured?panel.offsetHeight-browser.clientHeight:43+model.gap;
+    return {dw,dh,width:cardWidth(t,deck.clientWidth)-dw,height:cardHeight(t,deck.clientHeight)-dh};
+  };
+  model.toggleFit=()=>{
+    if (!available()) return;
+    canvas=null;
+    wheelFocus??={tab:gBrowser.selectedTab,x:-Infinity,y:-Infinity};
+    setFitted(!wheelFocus.maximized);
+  };
+  window.addEventListener("keydown",e=>{
+    if (model.placing() || drag || e.isComposing || e.metaKey ||
+        document.querySelector("#card-options:popover-open,.card-popup:popover-open")) return;
+    if (document.querySelector("#pinned-cards:popover-open,#card-destinations:popover-open,#card-group-menu:popover-open")) return;
+    if (model.ready && model.shortcut(e)==="sleep" && !document.querySelector("#close-card[open],#fly .flow-editor,#kivo-tour[open]")) {
+      const row=pointerHit()?.closest("#pins-sidebar .tree-row,#pins-sidebar .tree-pane");
+      if (row?.cardTab) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (!e.repeat) {
+          if (row.matches(".tree-pane")) model.togglePageSleep(row.cardTab);
+          else model.toggleTileSleep(row.cardTab);
+        }
+        return;
+      }
+    }
+    if (document.getElementById("fly")) return;
+    if (e.key==="Escape" && editor.matches(":focus-within") && !e.repeat && cancelBlank()) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
+    if (e.key==="Alt" && !e.repeat && !panning() && dense()) prepareFrames(0);
+    const binding=model.shortcut(e);
+    if (binding==="sleep" && available() && !editor.matches(":focus-within")) {
+      if (!e.repeat) model.togglePageSleep(model.hoveredCard());
+    } else if (binding==="fit" && available() && !editor.matches(":focus-within")) {
+      if (!e.repeat) model.toggleFit();
+    } else if ((canvas || wheelFocus?.maximized) && e.key==="Escape" && !editor.matches(":focus-within")) {
+      align(gBrowser.selectedTab);
+    } else if (Object.values(arrows).includes(binding)) move(binding);
+    else return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  },true);
+  for (const name of ["TabSelect","TabOpen","TabClose","TabMove","TabShow","TabHide","TabPinned","TabUnpinned","SSTabRestored","SplitViewCreated","SplitViewRemoved"]) {
+    gBrowser.tabContainer.addEventListener(name,schedule);
+  }
+  gBrowser.tabContainer.addEventListener("TabAttrModified",e=>{
+    if (parked.has(e.target) && !previewKey(e.target)) discardParked(e.target);
+    const item=panels.get(e.target);
+    if (item) {
+      if (item.frame && previewKey(e.target)!==item.frameKey) dropFrame(item);
+      paintTitle(e.target,item);
+    }
+  });
+  const progress={
+    onLocationChange(browser,progress) {
+      if (!progress?.isTopLevel) return;
+      const t=gBrowser.getTabForBrowser(browser), item=panels.get(t);
+      discardParked(t);
+      if (draft?.tab===t && !blankPage(t)) draft=null;
+      if (item) {
+        dropFrame(item);
+        paintTitle(t,item);
+        if (!panning()) prepareFrames();
+      }
+    }
+  };
+  gBrowser.addTabsProgressListener(progress);
+  window.addEventListener("unload",()=>gBrowser.removeTabsProgressListener(progress),{once:true});
+  new ResizeObserver(schedule).observe(deck);
+  document.addEventListener("visibilitychange",()=>prepareFrames());
+  window.addEventListener("CardFlowsChanged",schedule);
+  document.addEventListener("fullscreenchange",schedule);
+  schedule();
+})();

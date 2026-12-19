@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 336 336" width="336" height="336" role="img" aria-label="Kivo">
+  <defs>
+    <linearGradient id="mint" x1="0.19" y1="0" x2="0.79" y2="1">
+      <stop stop-color="#a1fcda"/>
+      <stop offset=".38" stop-color="#75f9ca"/>
+      <stop offset=".65" stop-color="#4df1c0"/>
+      <stop offset="1" stop-color="#00c39c"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#mint)" fill-rule="evenodd" d="
+    M2 36 Q2 3 37 3 H88 Q125 3 125 39 V90
+    L198 17 Q213 3 234 3 H304 C331 3 341 29 323 51
+    L231 164 L325 280 C344 303 334 333 305 333
+    H231 Q211 333 197 318 L125 245 V297 Q125 333 89 333
+    H37 Q2 333 2 298 Z
+    M123 108 C126 141 145 161 179 164 C145 167 126 187 123 220
+    C120 187 101 167 67 164 C101 161 120 141 123 108 Z"/>
+</svg>

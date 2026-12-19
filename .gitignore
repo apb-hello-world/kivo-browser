@@ -1,0 +1,32 @@
+# This directory also contains live profiles, vaults, build outputs and
+# a separate Firefox checkout. Only expose source paths to Git.
+/*
+!/.gitignore
+!/README.md
+!/PREVIEW-*.md
+!/FIREFOX-SPATIAL-NAVIGATION.md
+!/INVESTIGATION.md
+!/mozconfig
+!/build.ps1
+!/Launch *.cmd
+!/*.js
+!/*.mjs
+!/*.xhtml
+!/*.css
+!/*.py
+!/branding/
+/branding/*
+!/branding/kivo*.png
+!/branding/kivo.ico
+!/branding/*.svg
+!/branding/*.html
+!/branding/export.cjs
+!/branding/preview-prefs.js
+!/packaging/
+/packaging/*
+!/packaging/*.py
+!/packaging/build.ps1
+!/packaging/compile.cmd
+!/packaging/kivo.cpp
+!/packaging/kivo.rc
+!/packaging/setup.nsi

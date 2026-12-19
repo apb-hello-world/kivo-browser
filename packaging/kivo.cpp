@@ -1,0 +1,91 @@
+#define UNICODE
+#define _UNICODE
+#include <windows.h>
+#include <shlobj.h>
+#include <shlwapi.h>
+#include <propkey.h>
+#include <propvarutil.h>
+#include <wrl/client.h>
+#include <string>
+using Microsoft::WRL::ComPtr;
+using std::wstring;
+
+// Quote each argument separately, including trailing backslashes.
+static wstring quote(const wstring& s) {
+  wstring out=L"\"";
+  unsigned slashes=0;
+  for (wchar_t ch:s) {
+    if(ch==L'\\') { ++slashes; continue; }
+    out.append(ch==L'"'?slashes*2+1:slashes,L'\\');
+    slashes=0;
+    out+=ch;
+  }
+  return out.append(slashes*2,L'\\')+L"\"";
+}
+
+static HRESULT stamp(const wchar_t* shortcut, const wchar_t* self) {
+  ComPtr<IShellLinkW> link;
+  ComPtr<IPersistFile> file;
+  ComPtr<IPropertyStore> props;
+  HRESULT hr=CoCreateInstance(CLSID_ShellLink,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&link));
+  if(FAILED(hr)||FAILED(hr=link.As(&file))||FAILED(hr=link.As(&props))) return hr;
+  if(FAILED(hr=file->Load(shortcut,STGM_READWRITE))) return hr;
+  wchar_t target[MAX_PATH]={};
+  if(FAILED(link->GetPath(target,MAX_PATH,nullptr,SLGP_RAWPATH))||_wcsicmp(target,self)) return E_INVALIDARG;
+  PROPVARIANT id{};
+  if(FAILED(hr=InitPropVariantFromString(L"Kivo.Browser",&id))) return hr;
+  hr=props->SetValue(PKEY_AppUserModel_ID,id);
+  PropVariantClear(&id);
+  if(FAILED(hr)||FAILED(hr=props->Commit())) return hr;
+  return file->Save(shortcut,TRUE);
+}
+
+int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
+  wchar_t self[MAX_PATH];
+  DWORD len=GetModuleFileNameW(nullptr,self,MAX_PATH);
+  if(!len||len>=MAX_PATH) return 1;
+  const wstring dir=wstring(self).substr(0,wstring(self).find_last_of(L'\\'))+L"\\runtime";
+  const wstring exe=dir+L"\\Kivo.exe";
+  const wstring ini=dir+L"\\browser\\application.ini";
+  int argc;
+  auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
+  if(!argv) return 1;
+  if(argc==3 && !wcscmp(argv[1],L"--stamp-shortcut")) {
+    if(FAILED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED))) return 1;
+    HRESULT hr=stamp(argv[2],self);
+    CoUninitialize();
+    return FAILED(hr)?1:0;
+  }
+  if(argc==2 && !wcscmp(argv[1],L"--default-settings"))
+    return (INT_PTR)ShellExecuteW(nullptr,L"open",L"ms-settings:defaultapps?registeredAppUser=Kivo",nullptr,nullptr,SW_SHOWNORMAL)>32?0:1;
+  wstring command=quote(exe);
+  if(argc>1 && !wcscmp(argv[1],L"--open")) {
+    if(argc!=3) return 2;
+    wstring target=argv[2];
+    if(target.find_first_of(L"\"\n\r")!=wstring::npos) return 2;
+    if(_wcsnicmp(argv[2],L"https://",8) && _wcsnicmp(argv[2],L"http://",7)) {
+      auto ext=PathFindExtensionW(argv[2]);
+      if(PathIsRelativeW(argv[2])||(_wcsicmp(ext,L".html")&&_wcsicmp(ext,L".htm"))) return 2;
+      wchar_t url[32768];
+      DWORD size=ARRAYSIZE(url);
+      if(UrlCreateFromPathW(argv[2],url,&size,0)!=S_OK) return 2;
+      target=url;
+    }
+    command+=L" -osint -url "+quote(target);
+  } else {
+    for(int i=1;i<argc;i++) command+=L" "+quote(argv[i]);
+  }
+  LocalFree(argv);
+  for(auto name:{L"XUL_APP_FILE",L"XRE_PROFILE_PATH",L"XRE_PROFILE_LOCAL_PATH",L"MOZ_APP_REMOTINGNAME"})
+    SetEnvironmentVariableW(name,nullptr);
+  if(!SetEnvironmentVariableW(L"XUL_APP_FILE",ini.c_str())) return 1;
+  STARTUPINFOW startup{sizeof(startup)};
+  PROCESS_INFORMATION process{};
+  if(!CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,dir.c_str(),&startup,&process)) {
+    MessageBoxW(nullptr,L"Kivo could not start. Please reinstall Kivo.",L"Kivo",MB_ICONERROR);
+    return 1;
+  }
+  CloseHandle(process.hThread);
+  CloseHandle(process.hProcess);
+  return 0;
+}
