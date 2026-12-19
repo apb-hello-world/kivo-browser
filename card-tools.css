@@ -124,6 +124,12 @@
   background:transparent;border:none;min-height:32px;padding:6px 10px;
 }
 #card-menu .choice small {margin-left:auto;max-width:46%;}
+#card-menu .device-visit {display:flex;align-items:center;gap:6px;margin-top:6px;}
+#card-menu .device-visit .choice {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px;flex:1;min-width:0;}
+#card-menu .device-visit .choice small {max-width:none;}
+#card-menu .device-visit .choice div {grid-column:1/-1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:12px system-ui;color:#c2cee4;}
+#card-menu .device-visit .choice span {font-weight:650;color:var(--card-text);}
+#card-menu .device-visit button+button {background:#ffffff12;width:32px;height:32px;border:0;border-radius:8px;color:inherit;cursor:pointer;}
 #card-menu .choice.more::after {
   content:"";flex:none;width:6px;height:6px;border:solid #b7c7dc;
   border-width:1.5px 1.5px 0 0;transform:rotate(45deg);margin:0 4px 0 auto;

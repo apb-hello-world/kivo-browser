@@ -149,6 +149,12 @@
 #sync-review .decision-hint {min-height:1.5em;font-size:13px;}
 #sync-review button:disabled {opacity:.45;cursor:default;}
 #sync-review.sync-compare footer {flex-wrap:wrap;}
+#sync-review .starting-pages {border:0;padding:0;min-width:0;margin:18px 0 8px;}
+#sync-review .starting-pages legend {font-weight:650;margin-bottom:4px;}
+#sync-review .starting-pages label {display:flex;align-items:center;gap:12px;padding:10px 12px;margin-top:6px;background:#10192b;border:1px solid #ffffff16;border-radius:10px;cursor:pointer;}
+#sync-review .starting-pages label:has(:checked) {border-color:var(--card-accent);background:color-mix(in srgb,var(--card-accent) 9%,#10192b);}
+#sync-review .starting-pages input {all:revert;accent-color:var(--card-accent);flex:none;}
+#sync-review .starting-pages label div div {font:12px/1.5 system-ui;color:#b7c5dc;}
 #settings-sync button[hidden] {display:none;}
 #settings-sync p:empty {display:none;}
 #card-settings[data-sync-review] {outline:2px solid #eebe73;outline-offset:1px;}

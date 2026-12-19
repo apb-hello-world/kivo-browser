@@ -1,4 +1,4 @@
-// Preview 33, compatible with Preview 31 vaults. Each independent profile owns one encrypted replica. The folder
+// Preview 34, compatible with Preview 31 vaults. Each independent profile owns one encrypted replica. The folder
 // never contains a live SQLite database, Firefox session or plaintext manifest.
 (()=>{
   const m=window.CardFlows,db=m.database,{el,action}=m;
@@ -119,7 +119,76 @@
 
   // Flatten hierarchy so unrelated moves, additions and edits merge independently.
   // Order lists are separate so a removed sibling doesn't modify every card.
+  // Only the home address belongs to the shared page revision. A visit is
+  // published solely by its originating profile, never copied into peer rows.
+  const platform=({WINNT:"Windows",Darwin:"macOS",Linux:"Linux"})[Services.appinfo.OS]||"Desktop";
+  const blankHome={url:"about:blank",title:"New card"};
+  function homeOf(p){
+    if(!m.portableURL(p?.url)) return blankHome;
+    return {url:p.url,title:p.url};
+  }
+  function sharedPage(p){
+    const {home,visitedAt,url,title,...layout}=p;
+    return {...layout,...homeOf(home||p)};
+  }
+  function visit(p){
+    if(!m.portableURL(p.url) || p.visitedAt===null) return null;
+    return {url:p.url,title:String(p.title||p.url).slice(0,512),at:p.visitedAt||0};
+  }
+  function readVisits(data){
+    const list=data.visits??data.rows.filter(([k,r])=>k.startsWith("page/") && r.data)
+      .map(([,r])=>[r.data.item.id,visit(r.data.item)]).filter(([,v])=>v);
+    if(!Array.isArray(list)) fail("Unsupported device destinations.");
+    const result=new Map();
+    for(const [key,v] of list){
+      if(typeof key==="string" && m.portableURL(v?.url) && Number.isSafeInteger(v.at) &&
+          v.at>=0 && typeof v.title==="string") result.set(key,v);
+    }
+    return result;
+  }
+  function destinations(peers,key){
+    return peers.filter(peer=>peer.visits.has(key)).map(peer=>({
+      device:peer.device,name:peer.name,platform:peer.platform,...peer.visits.get(key)
+    })).sort((a,b)=>b.at-a.at||a.device.localeCompare(b.device));
+  }
+  function localPage(item,scope){
+    const home=m.portableURL(item.url)?homeOf(item):null,here=scope.pages.get(item.id);
+    const awaitingHome=home && here?.visitedAt===null && here.url==="about:blank" &&
+      m.spaces.some(w=>w.flows.some(f=>f.tabs.some(t=>m.identity(t)===item.id && t.hasAttribute("pending"))));
+    if(here && !awaitingHome) return {...item,home,url:here.url,title:here.title,visitedAt:here.visitedAt};
+    const options=destinations(scope.peers,item.id);
+    const start=(scope.start==="home"?home:options.find(v=>v.device===scope.start)||options[0]||home)||blankHome;
+    return {...item,home,url:start.url,title:start.title,visitedAt:null};
+  }
+  // Preview 31–33 stored navigation inside the page. Agree on a baseline
+  // before comparing revisions, retaining each existing local browser URL.
+  function upgradeNavigation(prior,replicas,scope){
+    const homes=new Map();
+    function collect(list){
+      for(const [k,r] of list) if(k.startsWith("page/") && r.data && !homes.has(k) &&
+          m.portableURL(r.data.item.url)) homes.set(k,homeOf(r.data.item));
+    }
+    for(const r of replicas) if(!r.legacy) collect(r.rows);
+    if(prior?.navigation===34) collect(prior.rows);
+    for(const r of replicas) if(r.legacy) collect(r.rows);
+    if(prior) collect(prior.rows);
+    function upgrade(list){
+      return list.map(([k,r])=>{
+        if(!k.startsWith("page/") || !r.data) return [k,r];
+        const item={...r.data.item,...(homes.get(k)||blankHome)};
+        return [k,{...r,data:{...r.data,item}}];
+      });
+    }
+    if(prior && prior.navigation!==34){
+      for(const [k,r] of prior.rows) if(k.startsWith("page/") && r.data && scope.records.has(k)){
+        const {item}=scope.records.get(k);
+        if(!scope.pages.get(item.id)?.home?.chosen && homes.has(k)) Object.assign(item,homes.get(k));
+      }
+    }
+    return upgrade;
+  }
   function project(state){
+    const pagesById=new Map();
     const records=new Map(),local=new Set();
     for(const w of state.spaces){
       if(!w.localOnly) continue;
@@ -135,7 +204,10 @@
       for(const {pages,...f} of flows){
         records.set("flow/"+f.id,{parent:w.id,item:f});
         putOrder(f.id,pages);
-        for(const p of pages) records.set("page/"+p.id,{parent:f.id,item:p});
+        for(const p of pages){
+          pagesById.set(p.id,p);
+          records.set("page/"+p.id,{parent:f.id,item:sharedPage(p)});
+        }
       }
     }
     for(const n of state.notes){
@@ -146,13 +218,13 @@
     for(const pair of state.bends) if(!privateRoute(pair)) records.set("bend/"+pair[0],pair);
     // Older history events have no workspace provenance. Never send local recovery history.
     const privateEvent=e=>{
-      if(e.localOnly) return true;
+      if(e.localOnly || e.closed?.some(p=>!m.portableURL(p.url))) return true;
       if(!local.size) return false;
       const text=json(e);
       return !e.syncId || [...local].some(k=>text.includes(k));
     };
     for(const e of state.history) if(!privateEvent(e)) records.set("event/"+(e.syncId||e.time+"-"+(e.token||e.title)),e);
-    return {records,local,privateEvent,privateRoute};
+    return {records,local,privateEvent,privateRoute,pages:pagesById,peers:[]};
   }
   function materialize(state,rows,scope){
     const get=key=>rows.get(key)?.data;
@@ -174,7 +246,7 @@
       const page=k.startsWith("page/");
       const parent=(page?flows:spaces).get(v.parent);
       if(!parent) fail("A destination was deleted while another profile was editing it. Restore it from Card History, then retry.");
-      if(page) parent.pages.push(v.item);
+      if(page) parent.pages.push(localPage(v.item,scope));
       else parent.flows.push(flows.get(v.item.id));
     }
     for(const w of spaces.values()) sort(w.id,w.flows);
@@ -314,12 +386,10 @@
     }
     for(const w of state.spaces) if(!w.localOnly) for(const f of w.flows) for(const p of f.pages){
       const key="page/"+p.id,next=rows.get(key);
-      if(!protect.has(p.id) || next?.data?.item.url===p.url) continue;
-      const reason=next?.data?"changed address":"closed";
-      const choice=decision("live/"+key,p,next,"“"+p.title+"” is open here and "+reason+" on another profile. Keep this page everywhere or apply that change here?");
+      if(!protect.has(p.id) || next?.data) continue;
+      const choice=decision("live/"+key,p,next,"“"+p.title+"” is open here and closed on another profile. Keep this page everywhere or apply that change here?");
       if(!choice) continue;
-      if(choice==="both" && next.data) duplicatePage(rows,next.data,device);
-      rows.set(key,edit(next,{parent:f.id,item:p},device));
+      rows.set(key,edit(next,{parent:f.id,item:sharedPage(p)},device));
       const {flows,...space}=w,{pages,...flow}=f;
       if(!rows.get("flow/"+f.id)?.data) rows.set("flow/"+f.id,edit(rows.get("flow/"+f.id),{parent:w.id,item:flow},device));
       if(!rows.get("space/"+w.id)?.data) rows.set("space/"+w.id,edit(rows.get("space/"+w.id),space,device));
@@ -418,7 +488,7 @@
     }
     s.stable=null;
     const state=JSON.parse(original),scope=project(state);
-    const rows=localChanges(prior?.rows||[],scope.records,device);
+    const replicas=[];
     const copies=new Set();
     let own;
     const peers=[];
@@ -431,13 +501,19 @@
         catch{fail("A profile file could not be verified. Wait for the folder to finish updating or restore a known good copy.");}
         if(data.version!==1 || data.device+".replica"!==name || !Array.isArray(data.rows))
           fail("Unsupported sync data. No changes applied.");
-        cached={tag,rows:data.rows,label:typeof data.label==="string"?data.label.slice(0,40):""};
+        cached={tag,rows:data.rows,legacy:!data.visits,visits:readVisits(data),
+          platform:typeof data.platform==="string"?data.platform.slice(0,24):"",label:typeof data.label==="string"?data.label.slice(0,40):""};
         s.cache.set(name,cached);
       }
       if(name===device+".replica") own=cached;
-      else peers.push({device:name.slice(0,-8),name:cached.label||"Profile "+name.slice(0,6),time:stats[i].lastModified});
-      merge(rows,cached.rows,device,copies);
+      else peers.push({device:name.slice(0,-8),platform:cached.platform,visits:cached.visits,name:cached.label||"Profile "+name.slice(0,6),time:stats[i].lastModified});
+      replicas.push(cached);
     }
+    scope.peers=peers;
+    const upgrade=upgradeNavigation(prior,replicas,scope);
+    const base=prior?.rows||[];
+    const rows=localChanges(prior?.navigation===34?base:upgrade(base),scope.records,device);
+    for(const replica of replicas) merge(rows,replica.legacy?upgrade(replica.rows):replica.rows,device,copies);
     // Upgrade existing replicas after reading peers, so an established
     // reference wins over the joining profile's viewport.
     const deck=gBrowser.tabpanels;
@@ -449,9 +525,14 @@
     }
     const resolved=resolution && resolveDraft(rows,device,resolution);
     guard(state,rows,device);
-    const next=materialize(state,rows,scope);
+    let next=materialize(state,rows,scope);
     if(!prior){
-      if(!approve || !await approve(summary(state),summary(next))) fail("Connection canceled. Your workspace has not changed.");
+      const start=approve && await approve(summary(state),summary(next),peers);
+      if(!start) fail("Connection canceled. Your workspace has not changed.");
+      if(typeof start==="string"){
+        scope.start=start;
+        next=materialize(state,rows,scope);
+      }
       await db.snapshot();
     }
     if(original!==db.data || window.closed) fail(retry);
@@ -465,11 +546,18 @@
     guard(state,rows,device);
     const list=[...rows].sort(([a],[b])=>a.localeCompare(b));
     const target=device+".replica";
-    const update=!same(list,own?.rows)||own?.label!==label;
-    const bytes=update?encode.encode(json({version:1,device,label,rows:list})):null;
+    const visits=[];
+    for(const [key,p] of scope.pages){
+      const v=visit(p);
+      if(v && rows.get("page/"+key)?.data) visits.push([key,v]);
+    }
+    visits.sort(([a],[b])=>a.localeCompare(b));
+    const update=!same(list,own?.rows)||own?.label!==label||own?.legacy||
+      own?.platform!==platform||!same(visits,[...own.visits]);
+    const bytes=update?encode.encode(json({version:1,device,label,platform,visits,rows:list})):null;
     if(bytes && bytes.length+28>metaLimit) fail("Workspace exceeds the metadata limit. Sync paused.");
     const nextState=same(next,state)?original:json(next);
-    const saved=json({folder,vault,device,rows:list});
+    const saved=json({folder,vault,device,navigation:34,rows:list});
     if(saved!==db.syncState || original!==nextState) await db.applySync(original,nextState,saved);
     if(update){
       const encrypted=await crypt(key,vault+"/"+target,bytes,true);
@@ -545,7 +633,7 @@
     ui.peers.replaceChildren();
     for(const peer of session?.peers||[]){
       const row=el(ui.peers,"div",null,"sync-row");
-      el(row,"span",peer.name);el(row,"small","Updated "+time(peer.time));
+      el(row,"span",[peer.name,peer.platform].filter(Boolean).join(" · "));el(row,"small","Updated "+time(peer.time));
     }
     ui.log.replaceChildren();
     for(const event of activity){
@@ -633,7 +721,12 @@
     else if(remembered() && !paused()) resume();
     else render();
   }
-  m.folderSync={connect,sync,pause,resolve,resume,start:()=>{render();if(remembered()) tick();},
+  m.folderSync={connect,sync,pause,resolve,resume,
+    destinations(key){
+      if(other()) return db.syncOwner.CardFlows?.folderSync?.destinations(key)||[];
+      return destinations(session?.peers||[],key);
+    },
+    start:()=>{render();if(remembered()) tick();},
     get status(){return notice;},get review(){return review?.message;}};
   const poll=setInterval(tick,10000);
   window.addEventListener("unload",()=>{
@@ -782,8 +875,9 @@
     if(page && left && right) add("Keep both","Add the other page as a separate unpinned card.","both");
     view.show();
   }
-  function reviewMerge(before,after){
-    return confirmation("Review Kivo Sync","Merge and sync",dialog=>{
+  async function reviewMerge(before,after,peers){
+    let start="latest";
+    const approved=await confirmation("Review Kivo Sync","Merge and sync",dialog=>{
       const ids=new Set(before.map(w=>w.id));
       const added=after.filter(w=>!ids.has(w.id));
       el(dialog,"p",added.length?"New workspaces will appear in the workspace switcher. Your current view stays open.":"Share these workspaces with profiles connected to this folder.");
@@ -797,8 +891,26 @@
       }
       if(new Set(after.map(w=>w.name)).size<after.length)
         el(dialog,"p","Workspaces with the same name stay separate. You can rename them in the workspace switcher.");
+      if(peers.length){
+        const field=el(dialog,"fieldset",null,"starting-pages");
+        el(field,"legend","Starting pages");
+        function option(value,name,detail){
+          const label=el(field,"label");
+          const radio=el(label,"input");
+          radio.type="radio";radio.name="start";radio.value=value;radio.checked=start===value;
+          radio.onchange=()=>{if(radio.checked) start=value;};
+          const text=el(label,"div");
+          el(text,"strong",name);el(text,"div",detail);
+        }
+        option("latest","Most recent per card","Use the latest visit across all profiles.");
+        for(const peer of peers)
+          option(peer.device,peer.name,[peer.platform,"Synced "+time(peer.time)].filter(Boolean).join(" · "));
+        option("home","Saved home pages","Start each new card at its home address.");
+        el(dialog,"p","One-time choice for imported cards. Missing destinations use the latest visit, then home. Your open pages stay here.");
+      }
       el(dialog,"p","Attachments, Trash and Card History are included. Edits and closures sync both ways.");
     });
+    return approved && start;
   }
   async function setup(rememberOnly=false){
     const saved=checkpoint();
@@ -915,6 +1027,7 @@
       }))};
     el(section,"h3","What gets shared");
     el(section,"small","Workspaces, flows, cards, pins, connections, notes, files, Trash and Card History. Recovery copies, device settings and sign-ins stay here.");
+    el(section,"small","Browsing stays independent. Each profile shares its latest eligible web address per card. Right-click a card and choose Continue from to switch destinations.");
     el(section,"small","Checks every 10 seconds while unlocked. All attachments download in full. Deleted files can still occupy encrypted storage.");
     document.getElementById("card-options").addEventListener("beforetoggle",render);
     render();

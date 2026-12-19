@@ -6,6 +6,8 @@ The companion [Kivo Cloud](https://github.com/apb-hello-world/kivo-cloud) reposi
 
 ## Windows preview
 
+[Preview 34](PREVIEW-34.md) adds independent browsing on each device and **Continue from** for pinned and regular cards.
+
 Run **dist/KivoSetup.exe** on x64 Windows to install Kivo for the current user. Launch **Kivo** from Start or run `%LOCALAPPDATA%\Programs\Kivo\Kivo.exe`. Keep the runtime directory with the launcher. The installed browser stores its own profiles under `%APPDATA%\Kivo`. It starts fresh, without importing Firefox, Zen or the development profile.
 
 To handle web links, open **Settings → Apps → Default apps → Kivo → Set default**. The installer registers HTTP, HTTPS, .htm and .html and leaves the choice to you. To remove the preview, close Kivo and use **Settings → Apps → Installed apps → Kivo → Uninstall**. This preserves the Kivo profile.

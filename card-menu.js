@@ -119,6 +119,40 @@
         },id===current?"Current":id===m.newContext(flow)?"Default":"").disabled=id===current;
       }
     }
+    function continuity(){
+      if(!m.storageReady || !m.folderSync) return;
+      const home=m.cardHome(tab),current=tab.linkedBrowser?.currentURI?.spec;
+      const visits=m.folderSync.destinations(m.identity(tab));
+      if(!home && !visits.length && !m.portableURL(current)) return;
+      el(box,"hr");
+      if(home && m.portableURL(home.url)){
+        const button=item("home","Return to home page",()=>m.openDestination(tab,home.url),new URL(home.url).hostname);
+        button.title=home.url;
+        button.disabled=current===home.url;
+      }
+      item("set-home","Set current page as home",()=>m.setCardHome(tab)).disabled=
+        !m.portableURL(current) || home?.url===current;
+      if(!visits.length) return;
+      item("continue","Continue from",()=>page("Continue from",()=>{
+        box.classList.add("wide");
+        for(const v of visits){
+          const row=el(box,"div",null,"device-visit");
+          const open=(newCard=false)=>{
+            if(m.folderSync.destinations(m.identity(tab)).some(d=>d.device===v.device && d.url===v.url))
+              m.openDestination(tab,v.url,newCard);
+          };
+          const button=item("visit",v.name,()=>open(),v.platform);
+          row.append(button);
+          button.title=v.url;
+          el(button,"div",v.title||v.url);
+          const when=v.at?new Date(v.at).toLocaleString(undefined,{dateStyle:"short",timeStyle:"short"}):"Earlier visit";
+          el(button,"div",new URL(v.url).hostname+" · "+when);
+          const add=action(row,"＋",()=>{hide();if(valid()) open(true);});
+          add.title="Open in a new card";
+          add.setAttribute("aria-label","Open from "+v.name+" in a new card");
+        }
+      }),String(visits.length),true);
+    }
     function main() {
       box.replaceChildren();
       box.classList.remove("wide");
@@ -138,6 +172,7 @@
       item("sleep",(asleep?"Wake ":"Sleep ")+(whole?"split card":group?"page":"card"),
         ()=>whole?m.toggleTileSleep(tab):m.togglePageSleep(tab),m.keyLabel("sleep"));
       item("pin",(m.isPinned(tab)?"Unpin ":"Pin ")+(group?"split card":"card"),()=>m.togglePin(tab));
+      continuity();
       el(box,"hr");
       item("note","Add linked note",()=>m.newNote(null,tab));
       if(m.files) item("attach","Attach file…",()=>m.files.pick(false,null,tab));

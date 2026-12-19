@@ -29,10 +29,50 @@
     }
     return result;
   }
+  // Local browsing and a card's shared start page have independent lifetimes.
+  // Never turn an arbitrary synced string into a privileged browser navigation.
+  function portableURL(value){
+    if(typeof value!=="string" || value.length>16384 || !/^https?:\/\//i.test(value)) return false;
+    try{
+      const u=new URL(value);
+      if(u.username || u.password) return false;
+      const path=decodeURIComponent(u.pathname+u.hash.split("?")[0]);
+      if(/(?:^|[/#])(?:oauth2?|authorize|sso|saml|auth|callback|magic[-_]link|reset[-_]password|password[-_]reset|verify[-_]email)(?:[/#]|$)/i.test(path)) return false;
+      return !/(?:^|[?&#;/])(?:[\w.-]*(?:token|secret|password|signature|credential|assertion|sessionid|apikey|api_key|ticket)|code|state|key|sig|auth|session|samlresponse|samlrequest|jwt|otp|pin|passwd|pwd|client_id|redirect_uri)=/i.test(decodeURIComponent(u.search+u.hash+u.pathname));
+    }catch{return false;}
+  }
+  m.portableURL=portableURL;
+  function destination(address,title){
+    return portableURL(address)?{url:address,title:title||address}:null;
+  }
+  m.cardHome=t=>latest.get(t)?.home||destination(url(t),t.label);
+  m.setCardHome=t=>{
+    const home=destination(url(t),t.label);
+    if(!home || !connected || !m.find(t)) return;
+    const p=latest.get(t)||{...home,visitedAt:0};
+    latest.set(t,{...p,home:{...home,chosen:true}});
+    m.storageChanged();
+  };
+  m.openDestination=(t,address,newCard=false)=>{
+    if(!portableURL(address) || !m.find(t) || t.closing) return;
+    const userContextId=t.userContextId||0;
+    const triggeringPrincipal=Services.scriptSecurityManager.createNullPrincipal({userContextId});
+    if(newCard){
+      const flow=m.find(t);
+      const created=gBrowser.addTab(address,{userContextId,triggeringPrincipal,inBackground:true});
+      if(m.find(created)!==flow) m.moveCard(created,flow);
+      m.jumpCard(created);
+    }else{
+      m.jumpCard(t);
+      t.linkedBrowser.loadURI(Services.io.newURI(address),{triggeringPrincipal});
+    }
+  };
   function page(t) {
     const g=m.group(t), current=url(t);
     if(!seen.has(t)) seen.set(t,current);
-    return {id:m.identity(t),...(latest.get(t)??{url:current,title:t.label||current}),
+    if(!latest.has(t)) latest.set(t,{url:current,title:t.label||current,
+      home:destination(current,t.label),visitedAt:connected?Date.now():0});
+    return {id:m.identity(t),...latest.get(t),
       context:t.userContextId||0,xy:m.coordinates.get(t),links:m.links.get(t),
       width:m.widths.get(t),height:m.heights.get(t),
       group:g?[g.id,g.name,g.width,g.weights?.get(t),g.height]:null,
@@ -96,18 +136,19 @@
         const groups=new Map();
         const pages=f.pages.map(p=>{
           const old=tabs.get(p.id);
-          // A synced navigation must replace the lazy Firefox session as well
-          // as its title. Live pages have already passed the sync review.
-          const replace=remote && old && latest.has(old) && latest.get(old).url!==p.url;
-          const t=replace?lazy(p):old??lazy(p);
-          if(!replace) tabs.delete(p.id);
-          else if(old.selected) gBrowser.selectedTab=t;
+          // Sync never replaces an existing browser's session or navigation stack.
+          const priorPage=latest.get(old);
+          const initialize=remote && old?.hasAttribute("pending") && priorPage?.visitedAt===null &&
+            priorPage.url==="about:blank" && portableURL(p.url);
+          const t=initialize?lazy(p):old??lazy(p);
+          if(!initialize) tabs.delete(p.id);
           // A first-run URL can finish loading while the database is staged.
           const live=url(t);
           if(first && seen.has(t) && !blank(live) && (blank(p.url) || seen.get(t)!==live)) {
-            latest.set(t,{url:live,title:t.label||live});
-            seen.set(t,live);
-          } else latest.set(t,{url:p.url,title:p.title});
+            latest.set(t,{url:live,title:t.label||live,home:p.home||destination(live,t.label),visitedAt:p.visitedAt??0});
+          } else latest.set(t,{url:p.url,title:p.title,home:p.home||destination(p.url,p.title),
+            visitedAt:p.visitedAt===undefined?0:p.visitedAt});
+          if(!old || first || initialize) seen.set(t,t.hasAttribute("pending")?p.url:latest.get(t).url);
           for(const [map,v] of [[m.links,p.links],[m.coordinates,p.xy],[m.widths,p.width],[m.heights,p.height]]) {
             if(v!=null) map.set(t,v); else map.delete(t);
           }
@@ -211,7 +252,11 @@
     }
     if(!m.find(t) || seen.get(t)===uri.spec) return;
     seen.set(t,uri.spec);
-    latest.set(t,{url:uri.spec,title:t.label||uri.spec});
+    const previous=latest.get(t);
+    if(blank(uri.spec) && t.hasAttribute("busy") && previous && !blank(previous.url)) return;
+    const same=previous?.url===uri.spec;
+    latest.set(t,{url:uri.spec,title:same?previous.title:uri.spec,
+      home:previous?.home||destination(uri.spec),visitedAt:same?previous.visitedAt:Date.now()});
     m.storageChanged();
   }};
   gBrowser.tabContainer.addEventListener("TabAttrModified",e=>{

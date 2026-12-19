@@ -1,5 +1,7 @@
 # Preview 33 — managing encrypted folder sync
 
+From [Preview 34](PREVIEW-34.md) onward, ordinary navigation on another device no longer requires conflict review.
+
 Use **Kivo Settings → Sync** or the sync arrows in the toolbar of a connected profile. Existing Preview 31 folders work with this version. Use separate test profiles and keep an independent backup.
 
 1. Choose a folder or select **Use passphrase…** for an existing connection. Save your passphrase somewhere safe. This preview cannot reset it.
