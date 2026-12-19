@@ -71,6 +71,7 @@
   m.safeIcon=value=>typeof value==="string" && value.length<=32768 &&
     /^data:image\/(?:png|jpeg|webp|gif|x-icon|vnd\.microsoft\.icon);base64,[a-z0-9+/]+=*$/i.test(value);
   const iconCache=new WeakMap();
+  const placeholderIcon=src=>!src || /^chrome:\/\/global\/skin\/icons\/(?:info|defaultFavicon)\.svg$/.test(src);
   async function smallIcon(src){
     if(m.safeIcon(src)) return src;
     // Decode locally as an image only. Never put SVG markup in the document or vault.
@@ -103,7 +104,7 @@
       if(!src || window.closed || !t.isConnected || iconCache.get(t)!==entry ||
           latest.get(t)?.url!==address || t.getAttribute("image")!==image) return;
       entry.src=src;
-      if(!image && t.hasAttribute("pending")) gBrowser.setIcon(t,src);
+      if(placeholderIcon(image) && t.hasAttribute("pending")) gBrowser.setIcon(t,src);
       m.storageChanged();
     }catch{} // Never fetch an icon from the site.
   }
@@ -189,7 +190,7 @@
             priorPage.url==="about:blank" && portableURL(p.url);
           const t=initialize?lazy(p):old??lazy(p);
           if(!initialize) tabs.delete(p.id);
-          if(t.hasAttribute("pending") && !t.getAttribute("image") && m.safeIcon(p.icon))
+          if(t.hasAttribute("pending") && placeholderIcon(t.getAttribute("image")) && m.safeIcon(p.icon))
             gBrowser.setIcon(t,p.icon);
           // A first-run URL can finish loading while the database is staged.
           const live=url(t);
@@ -197,6 +198,8 @@
             latest.set(t,{url:live,title:t.label||live,home:p.home||destination(live,t.label),visitedAt:p.visitedAt??0});
           } else latest.set(t,{url:p.url,title:p.title,home:p.home||destination(p.url,p.title),
             visitedAt:p.visitedAt===undefined?0:p.visitedAt});
+          if(first && t.hasAttribute("pending") && !m.safeIcon(t.getAttribute("image")))
+            cachedIcon(t,p.url,t.getAttribute("image"));
           if(!old || first || initialize) seen.set(t,t.hasAttribute("pending")?p.url:latest.get(t).url);
           for(const [map,v] of [[m.links,p.links],[m.coordinates,p.xy],[m.widths,p.width],[m.heights,p.height]]) {
             if(v!=null) map.set(t,v); else map.delete(t);
