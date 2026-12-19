@@ -1025,8 +1025,10 @@
     const last=metric("Last successful sync"),size=metric("Linked attachments");
     el(manage,"h3","Profiles in this folder");
     const local=el(manage,"label",null,"sync-row");
-    el(local,"span","This profile");
+    el(local,"span","This profile’s name");
     const name=el(local,"input");name.maxLength=40;name.placeholder="Profile name";
+    el(manage,"small","Rename this profile to recognize it in Continue from and on your other devices.");
+    name.onkeydown=e=>{if(e.key==="Enter") name.blur();};
     name.onchange=()=>{
       prefs.setStringPref(pref+"name",name.value.trim());
       if(session && !busy && !review) sync();

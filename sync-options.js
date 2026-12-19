@@ -70,46 +70,132 @@
     if(offered.size) for(const a of await manager().getAddonsByTypes(["extension"])) offered.delete(a.id);
     missing=[...offered];
   }
+  // Gecko pauses each verified download at its permission prompt. Only release
+  // the exact packages reviewed in the dialog, never a second catalog lookup.
   async function install(confirm,active){
     if(working || !extensions() || !active()) return;
     working=true;
-    message="Checking Mozilla Add-ons…";
+    message="";
     paint();
-    try{
+    const ids=missing.slice();
+    const rows=[],pending=new Set();
+    const decision=Promise.withResolvers();
+    const allowed=()=>!window.closed && extensions() && active();
+    let dialog,all,count,submit,finished=0;
+    function refresh(){
+      const available=rows.filter(r=>r.ready);
+      const selected=available.filter(r=>r.input.checked).length;
+      const loading=finished<ids.length;
+      all.disabled=loading || !available.length;
+      all.checked=selected>0 && selected===available.length;
+      all.indeterminate=selected>0 && selected<available.length;
+      count.textContent=loading?"Checking "+finished+" of "+ids.length:
+        selected+" of "+available.length+" selected"+(ids.length>available.length?" · "+(ids.length-available.length)+" unavailable":"");
+      submit.disabled=loading || !selected || !allowed();
+    }
+    function showPackage(r,addon){
+      const perm=addon.userPermissions||{};
+      const hosts=perm.origins||[];
+      r.title.textContent=addon.name;
+      r.status.textContent="Version "+addon.version+(hosts.includes("<all_urls>")?" · Access to all websites":"");
+      const details=el(r.box,"details");
+      el(details,"summary","Permissions and site access");
+      el(details,"p",addon.id);
+      el(details,"p",[...perm.permissions||[],...hosts].join(", ")||"None listed");
+      r.ready=true;
+      r.input.disabled=false;
+    }
+    async function stage(r,listing,utils){
+      if(!listing || !dialog.open || !allowed()) return;
+      r.title.textContent=listing.name||r.id;
+      r.status.textContent="Checking signature and permissions…";
+      const job=await utils.getInstallFromSearchResult(listing);
+      if(!job || !dialog.open || !allowed()) return;
+      const ready=Promise.withResolvers();
+      job.promptHandler=async({addon,existingAddon})=>{
+        if(!dialog.open || existingAddon || addon.id!==r.id || addon.type!=="extension" ||
+            addon.appDisabled || !(addon.signedState>=manager().SIGNEDSTATE_SIGNED) || !allowed())
+          return Promise.reject();
+        showPackage(r,addon);
+        ready.resolve();
+        const selected=await decision.promise;
+        if(!selected.has(r.id) || !allowed() || !missing.includes(r.id) || await manager().getAddonByID(r.id))
+          return Promise.reject();
+      };
+      pending.add(job);
+      r.result=job.install().then(()=>true,()=>false).finally(()=>pending.delete(job));
+      await Promise.race([ready.promise,r.result]);
+    }
+    async function prepare(){
       const {AddonRepository}=ChromeUtils.importESModule("resource://gre/modules/addons/AddonRepository.sys.mjs");
       const {AddonUtils}=ChromeUtils.importESModule("resource://services-sync/addonutils.sys.mjs");
-      const results=await AddonRepository.getAddonsByIDs(missing.slice(0,20));
-      const approved=results.filter(a=>missing.includes(a.id) && a.type==="extension" &&
-        a.sourceURI?.scheme==="https" && ["addons.mozilla.org","addons.mozilla.net"].includes(a.sourceURI.host) &&
-        AddonUtils.canInstallAddon(a));
-      if(!approved.length){message="No compatible listings found on Mozilla Add-ons. Try again later.";return;}
-      message="";
-      const tasks=[];
-      for(const a of approved){
-        if(!active() || !extensions()) return;
-        const job=await AddonUtils.getInstallFromSearchResult(a);
-        if(!job) continue;
-        job.promptHandler=async({addon,existingAddon})=>{
-          if(existingAddon || addon.id!==a.id || addon.type!=="extension" || addon.appDisabled ||
-              !(addon.signedState>=manager().SIGNEDSTATE_SIGNED) || !extensions() || !active())
-            throw Error("Extension unavailable");
-          const perm=addon.userPermissions||{};
-          if(!await confirm("Install "+addon.name+"?","Install extension",dialog=>{
-            el(dialog,"p","Mozilla Add-ons · "+addon.version+" · "+addon.id);
-            el(dialog,"p",addon.description||"");
-            el(dialog,"h3","Required permissions and site access");
-            el(dialog,"p",[...perm.permissions||[],...perm.origins||[]].join(", ")||"None listed");
-            el(dialog,"small","Extension sign-ins and private browsing permissions stay on this device.");
-          }) || !active() || !extensions()) throw Error("Canceled");
-        };
-        if(await manager().getAddonByID(a.id)) continue;
-        await job.install().catch(()=>{});
-        if(await manager().getAddonByID(a.id)) tasks.push(a.id);
+      for(let i=0;i<rows.length && dialog.open;i+=20){
+        const batch=rows.slice(i,i+20);
+        const results=await AddonRepository.getAddonsByIDs(batch.map(r=>r.id)).catch(()=>[]);
+        const queue=batch.slice();
+        async function worker(){
+          while(queue.length && dialog.open){
+            const r=queue.shift();
+            try{
+              const listing=results.find(a=>a.id===r.id && a.type==="extension" &&
+                a.sourceURI?.scheme==="https" && ["addons.mozilla.org","addons.mozilla.net"].includes(a.sourceURI.host) &&
+                AddonUtils.canInstallAddon(a));
+              await stage(r,listing,AddonUtils);
+            }catch{} // An unavailable extension must not block the rest.
+            if(!r.ready) r.status.textContent="Unavailable · Check Mozilla Add-ons or try again later";
+            finished++;
+            refresh();
+          }
+        }
+        await Promise.all([worker(),worker(),worker()]);
       }
-      missing=missing.filter(id=>!tasks.includes(id));
-      message=tasks.length?"Installed "+tasks.length+" extension(s).":"No extensions installed. Retry or install directly from Mozilla Add-ons.";
-    }catch(e){message="Could not check or install extensions. Check your connection and retry.";}
-    finally{working=false;paint();}
+    }
+    try{
+      const response=confirm("Review extensions","Sync selected",box=>{
+        dialog=box;
+        box.classList.add("extension-review");
+        el(box,"p","Choose which extensions to install on this profile from Mozilla Add-ons. Sign-ins and private browsing access stay local.");
+        const bar=el(box,"div",null,"extension-bar");
+        const label=el(bar,"label");
+        all=el(label,"input");all.type="checkbox";
+        el(label,"strong","Select all");
+        count=el(bar,"span");
+        count.setAttribute("aria-live","polite");
+        const list=el(box,"div",null,"extension-list");
+        for(const id of ids){
+          const box=el(list,"div",null,"extension-option");
+          const line=el(box,"label");
+          const input=el(line,"input");input.type="checkbox";input.disabled=true;
+          const text=el(line,"div");
+          const title=el(text,"strong",id);
+          const status=el(text,"span","Looking up extension…");
+          rows.push({id,input,title,status,box});
+          input.onchange=refresh;
+        }
+        all.onchange=()=>{
+          for(const r of rows) if(r.ready) r.input.checked=all.checked;
+          refresh();
+        };
+      });
+      submit=dialog.querySelector(".primary");
+      refresh();
+      prepare().catch(()=>{count.textContent="Could not check extensions. Cancel and retry.";});
+      const ok=await response;
+      const selected=new Set(rows.filter(r=>ok && r.ready && r.input.checked).map(r=>r.id));
+      decision.resolve(selected);
+      if(!selected.size){
+        for(const job of pending) try{job.cancel();}catch{}
+        return;
+      }
+      message="Installing selected extensions…";
+      paint();
+      const installed=[];
+      for(const r of rows) if(selected.has(r.id) && await r.result && await manager().getAddonByID(r.id)) installed.push(r.id);
+      missing=missing.filter(id=>!installed.includes(id));
+      message="Installed "+installed.length+" of "+selected.size+" selected."+
+        (installed.length<selected.size?" Review the remaining extensions to retry.":"");
+    }catch{message="Could not sync extensions. Check your connection and retry.";}
+    finally{decision.resolve(new Set());working=false;paint();}
   }
   let connected=false,blocked=false;
   function paint(){
@@ -129,6 +215,7 @@
   function setup(section,confirm,sync,active){
     panel=el(section,"div",null,"sync-providers");
     el(panel,"h3","Sync providers");
+    el(panel,"small","Kivo Sync shares changes through your encrypted folder. Local only keeps them on this profile.");
     const select=(title,id,options)=>{
       const row=el(panel,"label",null,"sync-row");
       el(row,"span",title);
@@ -137,9 +224,9 @@
       for(const [k,v] of Object.entries(options)) el(box,"option",v).value=k;
       return box;
     };
-    settings=select("Kivo settings","settings",{kivo:"Kivo Sync",off:"This device"});
+    settings=select("Kivo settings","settings",{kivo:"Kivo Sync",off:"Local only"});
     el(panel,"small","Sidebar behavior and edge, appearance, shortcuts and canvas controls. Window sizes, sleep, startup, Trash and backups stay local.");
-    provider=select("Extensions","extensions",{off:"This device",kivo:"Kivo Sync",firefox:"Firefox Sync…"});
+    provider=select("Extensions","extensions",{off:"Local only",kivo:"Kivo Sync",firefox:"Firefox Sync…"});
     info=el(panel,"small");
     const openFx=()=>window.openPreferences("paneSync");
     fxButton=action(panel,"Manage Firefox Sync",openFx);

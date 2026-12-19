@@ -56,20 +56,41 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
             choose(b,"extensions","kivo")
             assert b("return !document.getElementById('sync-review-extensions').hidden")
             b("document.getElementById('sync-review-extensions').click()")
-            prompts=[]
-            for _ in range(300):
-                title=b("return document.querySelector('#sync-review h2')?.textContent")
-                if title and title not in prompts:
-                    print(title)
-                    assert '1Password' in title or 'uBlock Origin' in title
-                    prompts.append(title)
-                    b("document.querySelector('#sync-review .primary').click()")
-                if b("return !document.querySelector('#sync-provider-extensions').disabled"):break
-                time.sleep(.15)
+            def review():
+                for _ in range(350):
+                    if b("return document.querySelector('#sync-review .extension-bar input')?.disabled===false"): break
+                    time.sleep(.1)
+                titles=b("return [...document.querySelectorAll('.extension-option strong')].map(n=>n.textContent)")
+                print(titles)
+                assert any("1Password" in t for t in titles)
+                assert not ublock or any("uBlock Origin" in t for t in titles)
+                assert b("return document.querySelector('#sync-review .primary').disabled && document.querySelectorAll('.extension-option details').length==="+str(len(titles)))
+                b("document.querySelector('#sync-review .extension-bar input').click()")
+                assert b("return !document.querySelector('#sync-review .primary').disabled && !document.querySelector('.extension-option input:not(:checked)')")
+            review()
+            b("document.querySelector('#sync-review footer button:not(.primary)').click()")
+            wait(b,"!document.querySelector('#sync-provider-extensions').disabled")
+            assert not run(b,"return await m.syncOptions.inventory()")
+            print("PASS cancel")
+            b("document.getElementById('sync-review-extensions').click()")
+            review()
+            if ublock:
+                b("document.querySelector('.extension-option input').click()")
+                assert b("return document.querySelector('.extension-bar input').indeterminate")
+                if not os.environ.get("KIVO_TEST_SUBSET"):
+                    b("document.querySelector('.extension-bar input').click()")
+            b("document.querySelector('#sync-review .primary').click()")
+            wait(b,"!document.querySelector('#sync-provider-extensions').disabled")
+            if ublock and os.environ.get("KIVO_TEST_SUBSET"):
+                assert len(run(b,"return await m.syncOptions.inventory()"))==1
+                print("PASS subset")
+                b("document.getElementById('sync-review-extensions').click()")
+                wait(b,"document.querySelectorAll('.extension-option details').length===1")
+                b("document.querySelector('.extension-option input').click();document.querySelector('#sync-review .primary').click()")
+                wait(b,"!document.querySelector('#sync-provider-extensions').disabled")
             ids=run(b,"return await m.syncOptions.inventory()")
             assert '{d634138d-c276-4fc8-924b-40a0ea21d284}' in ids,ids
             if ublock: assert 'uBlock0@raymondhill.net' in ids,ids
-            assert len(prompts)==(2 if ublock else 1)
             print("PASS Mozilla signed extension installation")
             b("Services.prefs.setStringPref('services.sync.username','test@example.invalid');Services.prefs.setBoolPref('services.sync.engine.addons',true)")
             assert run(b,"return await m.syncOptions.inventory()") is None

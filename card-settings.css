@@ -189,3 +189,17 @@
 #settings-sync .sync-providers select {font:inherit;color:inherit;background:#202d42;border:1px solid #465670;border-radius:7px;padding:6px 10px;min-width:135px;}
 #settings-sync .sync-providers button {margin-top:8px;}
 #sync-review p {overflow-wrap:anywhere;}
+#sync-review.extension-review {width:min(560px,92vw);display:flex;flex-direction:column;gap:12px;}
+#sync-review.extension-review:not([open]) {display:none;}
+#sync-review.extension-review p {margin:0;line-height:1.5;}
+#sync-review .extension-bar {display:flex;align-items:center;justify-content:space-between;padding:0 14px;}
+#sync-review.extension-review label {display:flex;align-items:center;gap:12px;margin:0;cursor:pointer;}
+#sync-review.extension-review input[type=checkbox] {all:revert;box-sizing:border-box;width:17px;height:17px;flex:none;margin:0;accent-color:var(--card-accent);cursor:pointer;}
+#sync-review .extension-list {display:flex;flex-direction:column;gap:8px;overflow:auto;max-height:50vh;}
+#sync-review .extension-option {padding:14px;border-radius:11px;background:#10192b;border:1px solid #ffffff1a;}
+#sync-review .extension-option:has(:checked) {border-color:var(--card-accent);background:color-mix(in srgb,var(--card-accent) 8%,#10192b);}
+#sync-review .extension-option span {display:block;color:#b9c7dc;font-weight:400;margin-top:3px;}
+#sync-review .extension-option details {margin:7px 0 0 29px;font:12px/1.6 system-ui;color:#b9c7dc;}
+#sync-review .extension-option summary {color:var(--card-text);cursor:pointer;}
+#sync-review .extension-option details p {margin:6px 0;}
+#sync-review.extension-review .primary:disabled {opacity:.45;cursor:default;}

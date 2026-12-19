@@ -2,11 +2,13 @@
 
 Update both profiles. Keep their existing encrypted folder connections. Open the profile with your preferred settings first and let it sync before opening the other.
 
+Under **Profiles in this folder**, edit **This profile’s name** to change the name shown to other devices in **Continue from**. Press Enter or click elsewhere to save. This leaves the profile directory and sync identity unchanged.
+
 ## Kivo settings
 
 New profiles use **Always open** for the sidebar. An explicit Shortcut or Auto-hide preference still works. The sidebar shortcut temporarily folds it.
 
-Under **Kivo Settings → Sync → Sync providers**, Kivo settings default to **Kivo Sync**. Select **This device** to keep changes here. The first published value for each preference takes priority when another profile joins. Later edits sync by preference. Simultaneous edits to one preference use a deterministic tie break. Appearance and shortcut presets stored together count as one preference.
+Under **Kivo Settings → Sync → Sync providers**, Kivo settings default to **Kivo Sync**. Select **Local only** to keep changes here. The first published value for each preference takes priority when another profile joins. Later edits sync by preference. Simultaneous edits to one preference use a deterministic tie break. Appearance and shortcut presets stored together count as one preference.
 
 Sidebar mode and edge, frame and Flows appearance, shortcuts, Peek, snapping, connections and canvas controls travel with you. Sidebar width, window geometry, startup, sleep timers, Trash retention, snapshot counts, automatic unlock and provider choices stay local.
 
@@ -14,9 +16,9 @@ Small embedded raster icons can travel inside the encrypted replica. A sleeping 
 
 ## Extensions
 
-1. On the source profile, change **Extensions** from **This device** to **Kivo Sync**. Wait for sync to finish.
+1. On the source profile, change **Extensions** from **Local only** to **Kivo Sync**. Wait for sync to finish.
 2. On the receiving profile choose **Kivo Sync** too. Click **Sync now** if needed. Select **Review extensions**.
-3. Check each extension's name and permissions. Confirm the ones you want. Open `about:addons` to verify them and pin them in the toolbar as desired.
+3. Choose **Select all** or check individual extensions, then click **Sync selected** once. Expand any permissions summary to inspect site access. Unchecked extensions stay available for later review. Open `about:addons` to verify them and pin them in the toolbar as desired.
 
 Kivo publishes enabled, signed profile extension IDs in the encrypted folder. Review sends missing IDs to Mozilla Add-ons and downloads available packages. Gecko checks the packages before installation. Locally disabled extensions stay disabled. Uninstalling, toolbar placement, extension settings, sign-ins and vault contents are local. A locally removed extension can be offered again. Unlisted and unavailable extensions may be skipped.
 
