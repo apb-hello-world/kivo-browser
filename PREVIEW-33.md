@@ -8,6 +8,23 @@ Use **Kivo Settings → Sync** or the sync arrows in the toolbar of a connected 
 4. Restart Kivo. A remembered profile should reconnect automatically. **Pause and lock** stops sync across restarts until you resume or unlock manually. Local workspaces remain available.
 5. **Forget this device** removes automatic unlock for this profile. An active session continues until paused or closed. **Disconnect folder** also removes the connection and leaves both local workspaces and folder contents intact. Neither action revokes access on another device.
 
+## Reviewing conflicts
+
+Open **Kivo Settings → Sync** or click the amber sync arrows. If two profiles edit the same note or file independently, both copies remain available. Other changes continue syncing. The review list returns after unlocking, including after a restart.
+
+Select **Review** to compare the saved versions. A and B identify the two copies. Profile names appear when available. Older copies may have no profile label.
+
+- **Keep A** keeps the original item. B moves to Trash.
+- **Keep B** puts B’s content under the original ID so existing links still work. A’s old content moves to Trash.
+- **Keep both** leaves two independent items.
+- **Merge** opens an editable title and combined note text. Edit the text before applying. The result replaces A and B moves to Trash. File contents cannot be merged.
+
+Choose **Apply to all profiles** to confirm. Kivo saves a local snapshot before applying a note or file decision. Cancel leaves both versions available. If the comparison is out of date, copy any merge draft you want to keep before closing, then review the latest versions. Trash follows the configured retention period.
+
+When a page in use is closed or navigated elsewhere, sync pauses for **Review changes**. Keep the local page everywhere or accept the other change. When two page versions exist, **Keep both** adds the other page as a separate unpinned card. Workspace and flow conflicts require choosing one version.
+
+To test, connect two disposable profiles, create a note and let both see it. Pause sync on one profile. Edit the note on both, sync the connected profile, then unlock the paused profile. Review the conflict on either side and sync the other profile to verify the result. Run `python sync_conflict_test.py` for automated coverage.
+
 ## Testing recovery
 
 With a disposable folder, take the drive offline, make a local edit and reconnect the same folder. Kivo retries with increasing delays of up to two minutes. **Sync now** retries immediately while connected and rechecks linked files. If the folder contains unexpected replica copies, preserve both versions and investigate before continuing. Avoid manually editing the encrypted files.

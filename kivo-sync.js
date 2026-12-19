@@ -198,8 +198,64 @@
   const edit=(old,data,device)=>{
     const clock={...old?.clock};
     clock[device]=(clock[device]||0)+1;
-    return {clock,data};
+    return old?.conflictOf && data?{clock,data,conflictOf:old.conflictOf}:{clock,data};
   };
+  // Store the relationship in the encrypted replica and SQLite checkpoint.
+  // Card titles remain editable and are never the sole conflict identifier.
+  const suffixText=" (conflict copy)";
+  function conflictsIn(rows){
+    const result=[];
+    for(const [key,b] of rows){
+      if(!key.startsWith("note/") || !b.data) continue;
+      let parent=b.conflictOf;
+      if(!parent && b.data.title.endsWith(suffixText)){
+        // Pre-review copies have a deterministic ID ending in device + revision.
+        const match=/^(.{1,36})-([a-f0-9-]{36})-([1-9]\d*)$/.exec(b.data.id);
+        if(match && b.clock[match[2]]>=Number(match[3])){
+          const candidates=[...rows.keys()].filter(k=>k.startsWith("note/"+match[1]) &&
+            k!==key && k.slice(5,41)===match[1] && rows.get(k).data);
+          if(candidates.length===1) parent=candidates[0];
+        }
+      }
+      const a=rows.get(parent);
+      if(!a?.data || parent===key || !parent.startsWith("note/")) continue;
+      result.push({parent,key,a,b});
+    }
+    return result;
+  }
+  function cleanCopy(n){
+    return n.title.endsWith(suffixText)?n.title.slice(0,-suffixText.length):n.title;
+  }
+  function copyVersion(b){
+    const n={...b.data,title:cleanCopy(b.data)};
+    if(b.displaced){n.x-=32;n.y-=32;}
+    return n;
+  }
+  function resolveDraft(rows,device,{pair,mode,title,body}){
+    const {parent,key,a,b}=pair;
+    if(!same(rows.get(parent),a) || !same(rows.get(key),b)) return false;
+    // Preserve IDs for backlinks. Keep the unused version recoverable in Trash.
+    const left=a.data,right={...b.data,title:cleanCopy(b.data)};
+    let kept=left,extra=right;
+    if(mode==="copy"){
+      kept={...copyVersion(b),id:left.id};
+      extra={...left,id:right.id,x:right.x,y:right.y};
+    }else if(mode==="merge"){
+      if(left.asset || right.asset) fail("Files cannot be merged.");
+      kept={...left,title,body};
+      delete kept.archived;delete kept.removedAt;
+    }else if(mode!=="both" && mode!=="original") fail("Choose a version to keep.");
+    if(mode!=="both") extra={...extra,archived:true,removedAt:Date.now()};
+    else if(extra.title===left.title) extra.title=(extra.title||"Untitled")+" (copy)";
+    const main=edit(a,kept,device),copy=edit(b,extra,device);
+    delete copy.conflictOf;
+    main.writer=copy.writer=device;
+    if(kept.asset) main.blob=(mode==="copy"?b:a).blob;
+    if(extra.asset) copy.blob=(mode==="copy"?a:b).blob;
+    if(mode!=="both") rows.set(parent,main);
+    rows.set(key,copy);
+    return true;
+  }
   function merge(rows,other,device,conflicts){
     for(const [k,incoming] of other){
       const own=rows.get(k);
@@ -217,7 +273,7 @@
         const suffix=Object.entries(last.clock).sort().find(([d,v])=>v>(first.clock[d]||0));
         if(!suffix) fail("Duplicate profile identity. Connect a fresh profile.");
         const copyId=n.id.slice(0,36)+"-"+suffix.join("-");
-        if(!rows.has("note/"+copyId)) rows.set("note/"+copyId,{...last,clock,data:{...n,id:copyId,
+        if(!rows.has("note/"+copyId)) rows.set("note/"+copyId,{...last,clock,conflictOf:k,displaced:true,data:{...n,id:copyId,
           title:(n.title||"Untitled note")+" (conflict copy)",x:n.x+32,y:n.y+32}});
         conflicts.add(copyId);
         rows.set(k,{...first,clock});
@@ -227,16 +283,24 @@
         const item=own.data?.item||own.data||incoming.data?.item||incoming.data;
         const label=item.title||item.name||"item";
         const choice=decision(k,own,incoming,"Both profiles changed “"+label+"”. Which version should sync?");
+        if(choice==="both" && k.startsWith("page/") && own.data && incoming.data){
+          duplicatePage(rows,incoming.data,device);
+        }
         rows.set(k,edit({clock},choice?own.data:incoming.data,device));
       }
     }
   }
 
+  function duplicatePage(rows,data,device){
+    const item={...data.item,id:id(),group:null,pin:0,favorite:false};
+    if(item.xy) item.xy={...item.xy,x:item.xy.x+40,y:item.xy.y+40};
+    rows.set("page/"+item.id,edit(null,{...data,item},device));
+  }
   const choices=new Map();
   function decision(key,a,b,message){
     const token=canonical([key,a,b]);
     if(choices.has(token)) return choices.get(token);
-    review={token,message};
+    review={token,message,key,a,b};
     fail("Sync paused for review.");
   }
   function guard(state,rows,device){
@@ -252,7 +316,9 @@
       const key="page/"+p.id,next=rows.get(key);
       if(!protect.has(p.id) || next?.data?.item.url===p.url) continue;
       const reason=next?.data?"changed address":"closed";
-      if(!decision("live/"+key,p,next,"“"+p.title+"” is open here and "+reason+" on another profile. Keep this page everywhere or apply that change here?")) continue;
+      const choice=decision("live/"+key,p,next,"“"+p.title+"” is open here and "+reason+" on another profile. Keep this page everywhere or apply that change here?");
+      if(!choice) continue;
+      if(choice==="both" && next.data) duplicatePage(rows,next.data,device);
       rows.set(key,edit(next,{parent:f.id,item:p},device));
       const {flows,...space}=w,{pages,...flow}=f;
       if(!rows.get("flow/"+f.id)?.data) rows.set("flow/"+f.id,edit(rows.get("flow/"+f.id),{parent:w.id,item:flow},device));
@@ -297,6 +363,11 @@
       const before=rows.get(k),data=state.get(k)??null;
       if(same(before?.data,data)) continue;
       const record=edit(before,data,device);
+      if(k.startsWith("note/") && data){
+        record.writer=device;
+        if(before?.displaced && data.x===before.data.x && data.y===before.data.y)
+          record.displaced=true;
+      }
       if(data?.asset && before?.data?.asset?.hash===data.asset.hash) record.blob=before.blob;
       rows.set(k,record);
     }
@@ -328,7 +399,7 @@
     if(!await IOUtils.exists(path)) fail("Sync folder unavailable. Reconnect the drive or restore the folder. Local changes are safe.");
     if(!same([...await read(path,256)],[...s.header])) fail("The sync folder changed. Check the vault before continuing.");
   }
-  async function pass(s,approve,automatic=false){
+  async function pass(s,approve,automatic=false,resolution=null){
     const {folder,key,vault}=s;
     await verifyFolder(s);
     await db.flush();
@@ -364,7 +435,7 @@
         s.cache.set(name,cached);
       }
       if(name===device+".replica") own=cached;
-      else peers.push({name:cached.label||"Profile "+name.slice(0,6),time:stats[i].lastModified});
+      else peers.push({device:name.slice(0,-8),name:cached.label||"Profile "+name.slice(0,6),time:stats[i].lastModified});
       merge(rows,cached.rows,device,copies);
     }
     // Upgrade existing replicas after reading peers, so an established
@@ -376,6 +447,7 @@
       if(deck.clientWidth && deck.clientHeight)
         rows.set(key,edit(row,{...row.data,canvasBasis:[deck.clientWidth,deck.clientHeight]},device));
     }
+    const resolved=resolution && resolveDraft(rows,device,resolution);
     guard(state,rows,device);
     const next=materialize(state,rows,scope);
     if(!prior){
@@ -383,6 +455,7 @@
       await db.snapshot();
     }
     if(original!==db.data || window.closed) fail(retry);
+    if(resolved) await db.snapshot();
     await attachments(s,rows);
     progress="Finishing sync…";
     await verifyFolder(s);
@@ -415,7 +488,8 @@
     s.size=[...files.values()].reduce((sum,n)=>sum+Number(n||0),0);
     if(update || original!==nextState || !s.started) record(copies.size?"Conflict copies saved":update?"Changes shared":"Profiles checked");
     s.started=true;
-    s.copies+=copies.size;
+    if(resolved){resolution.applied=true;record("Conflict resolved");}
+    if(resolution && !resolved) notice="These versions changed. Review the latest copies before choosing again.";
     choices.clear();review=null;
   }
   const paused=()=>prefs.getBoolPref(pref+"paused",false);
@@ -426,13 +500,25 @@
     if(!ui || window.closed) return;
     const saved=checkpoint(),running=!!session,auto=!!remembered();
     const last=session?.last||Number(prefs.getStringPref(pref+"last","0"));
+    const pairs=running && saved && !other()?conflictsIn(new Map(saved.rows)):[];
     const state=other()?"Managed in another window":review?"Review changes":busy?"Syncing…":notice?"Needs attention":
-      running?"In sync":saved?paused() && auto?"Paused":"Locked":"Not connected";
+      pairs.length?"Review conflicts":running?"In sync":saved?paused() && auto?"Paused":"Locked":"Not connected";
     ui.status.textContent=state;
-    ui.section.dataset.state=other()?"other":review||notice?"warning":running?"active":"idle";
+    ui.section.dataset.state=other()?"other":review||notice||pairs.length?"warning":running?"active":"idle";
     ui.path.textContent=saved?.folder||"Choose an empty folder or join an existing encrypted folder.";
     ui.detail.textContent=other()?"":review?.message||notice||progress||
-      (session?.copies?"Conflicting edits kept separately. Search for “conflict copy” to review.":"");
+      (pairs.length?"Both versions are saved. Sync continues while you decide.":"");
+    ui.conflicts.hidden=!pairs.length || !!review;
+    ui.conflicts.replaceChildren();
+    if(!ui.conflicts.hidden){
+      el(ui.conflicts,"h3","Conflicts · "+pairs.length);
+      for(const pair of pairs){
+        const n=pair.a.data;
+        const row=el(ui.conflicts,"div",null,"sync-row");
+        el(row,"span",(n.asset?"File":"Note")+" · "+(n.title||"Untitled"));
+        action(row,"Review",()=>reviewDraft(pair));
+      }
+    }
     ui.last.textContent=last?time(last):"No sync yet";
     ui.size.textContent=session?.started?size(session.size)+" · "+session.assets+" files":"—";
     const hideBadge=!saved && !notice;
@@ -452,7 +538,7 @@
     ui.forget.hidden=!auto || !!other();
     ui.remember.hidden=!windows || !running || auto;
     ui.memory.textContent=auto?"Remembered on this Windows account":"Passphrase required after restart";
-    ui.keep.hidden=ui.accept.hidden=!review;
+    ui.compare.hidden=!review;
     for(const b of ui.section.querySelectorAll("button")) b.disabled=busy || (b===ui.now && !!review);
     ui.name.disabled=!!other();
     if(saved && document.activeElement!==ui.name) ui.name.value=deviceName(saved.device);
@@ -512,7 +598,7 @@
         if(checkpoint() && unlocked.vault!==checkpoint().vault) fail("Different vault found. Restore the original sync folder.");
         if(window.closed) fail(retry);
         if(!resuming && !secret && remembered()) await forget();
-        session={...unlocked,device:checkpoint()?.device||id(),cache:new Map(),verified:new Set(),copies:0};
+        session={...unlocked,device:checkpoint()?.device||id(),cache:new Map(),verified:new Set()};
         await pass(session,approve);
         if(secret){
           try{await remember(secret);}
@@ -535,12 +621,13 @@
     record("Paused and locked");render();
   }
   function resolve(keep){
+    if(!review || busy) return false;
     choices.set(review.token,keep);review=null;
     return sync();
   }
   function resume(){return connect(checkpoint().folder,null,false,null,false,true);}
   function tick(){
-    if(!m.storageReady || busy || review || Date.now()<nextRetry) return;
+    if(!m.storageReady || busy || review || document.querySelector(".sync-compare[open]") || Date.now()<nextRetry) return;
     if(other()){render();return;}
     if(session) job(()=>pass(session,null,true));
     else if(remembered() && !paused()) resume();
@@ -568,6 +655,132 @@
       dialog.showModal();
       cancel.focus();
     });
+  }
+  function compareDialog(title,versions){
+    const dialog=el(document.documentElement,"dialog",null,"sync-compare");
+    dialog.id="sync-review";
+    dialog.setAttribute("aria-labelledby","sync-review-title");
+    el(dialog,"h2",title).id="sync-review-title";
+    const explanation=el(dialog,"p");
+    const columns=el(dialog,"div",null,"versions");
+    for(const [label,name,details,body] of versions){
+      const column=el(columns,"section");
+      el(column,"span",label);
+      el(column,"strong",name);
+      if(details) el(column,"div",details);
+      if(body){
+        const text=el(column,"pre",body);
+        text.tabIndex=0;
+      }
+    }
+    const options=el(dialog,"div",null,"decisions");
+    const hint=el(dialog,"p",null,"decision-hint");
+    hint.setAttribute("aria-live","polite");
+    const footer=el(dialog,"footer");
+    const cancel=action(footer,"Cancel",()=>dialog.close());
+    let choice;
+    const apply=action(footer,"Apply to all profiles",async()=>{
+      if(!choice || busy) return;
+      apply.disabled=cancel.disabled=true;
+      dialog.oncancel=e=>e.preventDefault();
+      for(const control of dialog.querySelectorAll(".decisions button, input, textarea")) control.disabled=true;
+      const success=await choice();
+      if(success!==false){dialog.close();return;}
+      dialog.oncancel=null;
+      cancel.disabled=false;
+      cancel.textContent="Close";
+      for(const field of dialog.querySelectorAll("input, textarea")){
+        field.disabled=false;
+        field.readOnly=true;
+      }
+      hint.textContent=(notice||"Review the latest versions before trying again.")+
+        (dialog.querySelector(".merge-fields:not([hidden])")?" Copy your draft before closing.":"");
+      hint.scrollIntoView({block:"nearest"});
+    },"primary");
+    apply.disabled=true;
+    dialog.onclose=()=>dialog.remove();
+    function option(label,description,fn,select){
+      const button=action(options,label,()=>{
+        for(const b of options.children) b.setAttribute("aria-pressed",String(b===button));
+        hint.textContent=description;
+        choice=fn;
+        apply.disabled=false;
+        select?.();
+      });
+      button.setAttribute("aria-pressed","false");
+    }
+    return {dialog,explanation,hint,option,show(){
+      dialog.showModal();
+      cancel.focus({preventScroll:true});
+    }};
+  }
+  function reviewDraft(pair){
+    const a=pair.a.data,b=copyVersion(pair.b);
+    function source(row){
+      if(!row.writer) return "";
+      return row.writer===checkpoint().device?deviceName(row.writer):
+        session.peers?.find(p=>p.device===row.writer)?.name||"";
+    }
+    const map=new Map(checkpoint().rows);
+    const version=(label,n)=>{
+      const where=[map.get("space/"+n.space)?.data?.name,map.get("flow/"+n.flow)?.data?.item?.name,
+        n.archived?"In Trash":"",n.asset?size(n.asset.size):"", "Position "+n.x+", "+n.y].filter(Boolean);
+      const profile=source(n===a?pair.a:pair.b);
+      return [[label,profile].filter(Boolean).join(" · "),n.title||"Untitled",where.join(" · "),
+        n.asset?n.asset.name:n.body||"(Empty note)"];
+    };
+    const view=compareDialog(a.asset?"Review file conflict":"Review note conflict",
+      [version("Version A",a),version("Version B",b)]);
+    view.explanation.textContent="Both copies are saved. Choose what to sync across your profiles.";
+    const editor=el(view.dialog,"div",null,"merge-fields");
+    view.hint.before(editor);
+    editor.hidden=true;
+    let title,body;
+    function add(label,description,mode){
+      view.option(label,description,()=>{
+        const resolution={pair,mode,title:title?.value,body:body?.value};
+        return job(()=>pass(session,null,false,resolution)).then(ok=>ok && !!resolution.applied);
+      },()=>{
+        editor.hidden=mode!=="merge";
+        if(!editor.hidden) body.focus();
+      });
+    }
+    add("Keep A","Version B will move to Trash.","original");
+    add("Keep B","Version B takes A’s place, keeping its links. The previous content of A moves to Trash.","copy");
+    add("Keep both","Keep two independent items and clear this conflict.","both");
+    if(!a.asset && !b.asset){
+      title=el(el(editor,"label","Merged title"),"input");
+      title.value=a.title||b.title;
+      body=el(el(editor,"label","Merged note"),"textarea");
+      body.value=a.body===b.body?a.body:[a.body,b.body].filter(Boolean).join("\n\n");
+      add("Merge","Edit the combined text above. Kivo saves a snapshot, replaces A with your merge and moves B to Trash.","merge");
+    }
+    view.show();
+  }
+  function reviewChange(current){
+    const live=current.key.startsWith("live/");
+    const left=live?current.a:current.a.data,right=current.b.data;
+    const page=live || current.key.startsWith("page/");
+    const describe=(label,value)=>{
+      if(!value) return [label,page?"Closed":"Deleted"];
+      const item=value.item||value;
+      const parent=checkpoint()?.rows.find(([k])=>k==="flow/"+value.parent)?.[1].data?.item?.name;
+      const details=[parent,item.pin?"Pinned":"",item.accent,item.layout,
+        item.xy?"Position "+item.xy.x+", "+item.xy.y:"",
+        item.width||item.height?(item.width||"Auto")+" × "+(item.height||"Auto"):""].filter(Boolean);
+      return [label,item.title||item.name||"Untitled",details.join(" · "),item.url||item.body];
+    };
+    const view=compareDialog(live?"Protect an open card":"Review changes",
+      [describe("This profile",left),describe("Other profile",right)]);
+    view.explanation.textContent=current.message;
+    function add(label,hint,value){
+      view.option(label,hint,()=>{if(review===current) resolve(value);});
+    }
+    add("Keep this version","Use this profile’s version everywhere.",true);
+    add(right?"Use other version":page?"Accept closure":"Accept deletion",
+      "Apply the other profile’s change here.",false);
+    if(page && left && right) add("Keep both","Add the other page as a separate unpinned card.","both");
+    view.show();
   }
   function reviewMerge(before,after){
     return confirmation("Review Kivo Sync","Merge and sync",dialog=>{
@@ -662,6 +875,7 @@
     const path=el(box,"small"),detail=el(box,"p");
     const controls=el(box,"div",null,"sync-controls");
     const button=(name,fn)=>action(controls,name,fn);
+    const conflicts=el(box,"div",null,"sync-conflicts");
     const manage=el(section,"div");
     const metrics=el(manage,"div",null,"sync-row sync-metrics");
     const metric=name=>{const col=el(metrics,"div");el(col,"small",name);return el(col,"b");};
@@ -681,9 +895,8 @@
     const recent=el(manage,"details");
     el(recent,"summary","Recent activity");
     const log=el(recent,"div");
-    ui={section,badge,status,path,detail,name,manage,memory,peers,last,size,recent,log,
-      keep:button("Keep this version everywhere",()=>resolve(true)),
-      accept:button("Apply the other version",()=>resolve(false)),
+    ui={section,conflicts,badge,status,path,detail,name,manage,memory,peers,last,size,recent,log,
+      compare:button("Review changes",()=>reviewChange(review)),
       connect:button("Choose sync folder…",configure),
       resume:button("Resume sync",resume),unlock:button("Use passphrase…",configure),
       now:button("Sync now",sync),pause:button("Pause and lock",pause),

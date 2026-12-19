@@ -118,7 +118,14 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         check(b)
         assert not run(a,"return await m.folderSync.sync()"),a("return m.folderSync.status")
         assert a("return !!m.folderSync.review && m.identity(window.gBrowser.selectedTab)==="+json.dumps(selected))
-        check(a,"m.folderSync.resolve(true)")
+        a("""document.getElementById('sync-indicator').click();
+          [...document.querySelectorAll('.sync-controls button')].find(b=>b.textContent==='Review changes').click()""")
+        wait(a,"document.querySelector('.sync-compare[open]')")
+        assert a("return document.querySelector('.versions section:last-child strong').textContent==='Closed'")
+        a("""document.querySelector('.decisions button').click();
+          document.querySelector('.sync-compare .primary').click()""")
+        wait(a,"document.querySelector('.sync-state').textContent==='Review conflicts' && !m.folderSync.review")
+        assert not a("return m.folderSync.status")
         check(b)
         assert b("return m.spaces.flatMap(w=>w.flows[0].tabs).some(t=>m.identity(t)==="+json.dumps(selected)+")")
         print("Remote close of live tab paused and Keep restored everywhere")

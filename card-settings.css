@@ -136,6 +136,19 @@
 #sync-review span {color:var(--card-text);font-size:12px;}
 #sync-review .sync-list > div > div {grid-column:1/-1;color:#bcc9dd;font-size:12px;}
 #sync-review button.primary {background:var(--card-accent);color:var(--card-ink);}
+#settings-sync .sync-conflicts {border-top:1px solid #ffffff20;margin-top:14px;}
+#settings-sync .sync-conflicts .sync-row span {min-width:0;flex:1;}
+#sync-review.sync-compare {width:min(760px,94vw);}
+#sync-review .versions {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:12px;}
+#sync-review .versions section {padding:16px;background:#0e1626;border:1px solid #35425b;border-radius:12px;overflow-wrap:anywhere;color:#acbdd7;font-size:12px;}
+#sync-review .versions strong {display:block;color:#f3f7ff;font-size:15px;margin:5px 0;}
+#sync-review .versions pre {max-height:25vh;overflow:auto;white-space:pre-wrap;font:14px/1.55 system-ui;color:#dee6f5;margin:12px 0 0;padding-top:12px;border-top:1px solid #ffffff1c;user-select:text;}
+#sync-review .decisions {display:flex;flex-wrap:wrap;gap:8px;margin:16px 0;}
+#sync-review .decisions button[aria-pressed=true] {background:color-mix(in srgb,var(--card-accent) 16%,#152036);box-shadow:inset 0 0 0 1px var(--card-accent);color:var(--card-text);}
+#sync-review .merge-fields textarea {display:block;background:#0e1626;border:1px solid #465670;border-radius:8px;color:inherit;font:14px/1.5 system-ui;width:100%;box-sizing:border-box;padding:10px;margin-top:6px;resize:vertical;height:16vh;min-height:88px;}
+#sync-review .decision-hint {min-height:1.5em;font-size:13px;}
+#sync-review button:disabled {opacity:.45;cursor:default;}
+#sync-review.sync-compare footer {flex-wrap:wrap;}
 #settings-sync button[hidden] {display:none;}
 #settings-sync p:empty {display:none;}
 #card-settings[data-sync-review] {outline:2px solid #eebe73;outline-offset:1px;}
