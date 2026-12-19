@@ -12,6 +12,8 @@ Use **Kivo Settings → Sync** or the sync arrows in the toolbar of a connected 
 
 With a disposable folder, take the drive offline, make a local edit and reconnect the same folder. Kivo retries with increasing delays of up to two minutes. **Sync now** retries immediately while connected and rechecks linked files. If the folder contains unexpected replica copies, preserve both versions and investigate before continuing. Avoid manually editing the encrypted files.
 
+Run `python sync_race_test.py` after building. It holds two profiles at the point between local save and folder publication, then verifies that both drafts survive. It also disconnects the folder at that point and checks recovery after a retry. Finally it replaces a replica with an equal-length update and restores the old timestamp. Automatic sync must detect the change without a manual refresh.
+
 See the [two-profile walkthrough](PREVIEW-31.md) for merge and conflict scenarios. Full attachment copies and local folders remain the scope of this preview. Pairing, remote revocation, key rotation and hosted providers are separate work.
 
 ## First launch after an upgrade

@@ -306,7 +306,13 @@
     id:w.id,name:w.name,pages:w.flows.reduce((n,f)=>n+f.pages.length,0),
     items:state.notes.filter(n=>n.space===w.id).length
   }));
-  const tag=stat=>stat.lastModified+"/"+stat.size;
+  // Folder providers can replace a replica while preserving size and mtime.
+  // Each Kivo write starts with a fresh 12-byte IV. Use it only for cache
+  // invalidation. Changed replicas still require full authenticated decoding.
+  async function replicaTag(path,stat){
+    const header=await IOUtils.read(path,{maxBytes:12});
+    return stat.lastModified+"/"+stat.size+"/"+header.join(".");
+  }
   async function inventory(folder){
     const entries=(await IOUtils.getChildren(folder)).map(p=>PathUtils.filename(p));
     const names=entries.filter(n=>/^[a-f0-9-]{36}\.replica$/.test(n)).sort();
@@ -314,7 +320,8 @@
     if(entries.some(n=>/\.replica\b/i.test(n) && !/\.tmp$/i.test(n) && !valid.has(n)))
       fail("Unexpected replica copy found. Keep both files and review the folder before syncing.");
     const stats=await Promise.all(names.map(name=>IOUtils.stat(file(folder,name))));
-    return {names,stats,tags:stats.map(tag),entries:new Set(entries)};
+    const tags=await Promise.all(names.map((name,i)=>replicaTag(file(folder,name),stats[i])));
+    return {names,stats,tags,entries:new Set(entries)};
   }
   async function verifyFolder(s){
     const path=file(s.folder,marker);
@@ -394,8 +401,10 @@
     if(update){
       const encrypted=await crypt(key,vault+"/"+target,bytes,true);
       await verifyFolder(s);
-      if(own && tag(await IOUtils.stat(file(folder,target)))!==own.tag) fail("This profile changed elsewhere. Retry sync.");
-      await put(file(folder,target),encrypted,!own);
+      const path=file(folder,target);
+      if(own && await replicaTag(path,await IOUtils.stat(path))!==own.tag)
+        fail("This profile changed elsewhere. Retry sync.");
+      await put(path,encrypted,!own);
       s.cache.delete(target);
     }
     s.stable=nextState;
