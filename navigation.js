@@ -441,7 +441,7 @@
     m.closeOverview();
     if (!permanent()) {manual=false;showSide(false);}
     if (gBrowser.selectedTab!==tab) gBrowser.selectedTab=tab;
-    m.focusCard(tab);
+    m.focusCard(tab,true);
   };
 
   // Only committed tab selections enter the switcher. Never retain closed tabs.

@@ -1,5 +1,8 @@
 // Flows runs in the privileged Firefox window, never in page content.
 (() => {
+  // Extension dialogs own their initial tab. Joining the shared workspace
+  // here can replace the dialog with the regular browser's Flows view.
+  if (document.documentElement.hasAttribute("web-extension-popup-window")) return;
   const { PageThumbs } = ChromeUtils.importESModule("resource://gre/modules/PageThumbs.sys.mjs");
   const { PrivateBrowsingUtils: privacy } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
   const link = document.createElement("link");

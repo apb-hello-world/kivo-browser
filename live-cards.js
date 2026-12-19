@@ -13,7 +13,7 @@
   let priorFlow = null;
   const minWidth = 280;
   let hand=null, canvas=null, alignTab=null, remote=null, batch=null;
-  let wheelFocus=null,resumeOffset;
+  let wheelFocus=null,resumeOffset,fitRequest=null;
   let easeNext=false,lastZoom=-Infinity;
   function beginTransition() {
     const now=performance.now();
@@ -66,6 +66,7 @@
   model.redrawBoard=()=>schedule();
   model.boardNodes=tabs=>tabs.flatMap(t=>model.members(t).flatMap(page=>[panels.get(page)?.panel,sleepers.get(page)].filter(Boolean)));
   model.restoreCamera=saved=>{
+    fitRequest=null;
     motion=wheelFocus=alignTab=batch=null;
     canvas=saved?{...saved,zoom:Math.max(minimum,saved.zoom??1)}:null;
     priorFlow=null;
@@ -95,14 +96,27 @@
     if (canvas && !model.activeSpace().free) canvas.y+=activeRow()-before;
     model.save();
   };
-  function align(t) {
+  function align(t,forceFit=false) {
     beginTransition();
     wheelFocus=null;
+    gBrowser.selectedTab=t;
     alignTab=t;
     canvas=null;
-    gBrowser.selectedTab=t;
+    fitRequest={tab:t,forceFit};
     t.linkedBrowser.focus();
     schedule();
+  }
+  // Extension actions may select an existing tab or open about:blank
+  // before navigating. Reveal only a foreground extension document.
+  function revealExtension(t) {
+    if (!t || t.kivoTemporary || t!==gBrowser.selectedTab ||
+        !t.linkedBrowser.currentURI?.schemeIs("moz-extension")) return;
+    queueMicrotask(()=>{
+      if (t!==gBrowser.selectedTab || !t.isConnected || t.closing ||
+          model.applyingStorage || !model.find(t) || model.keepingView) return;
+      model.closeOverview();
+      align(t,true);
+    });
   }
 
   // Keep the native editor in Firefox's toolbar so providers, permissions,
@@ -174,6 +188,8 @@
     if (e.target.kivoTemporary) return;
     if (wheelFocus && model.members(e.target).includes(wheelFocus.tab)) wheelFocus.tab=e.target;
     if (wheelFocus?.tab!==e.target) wheelFocus=null;
+    if (fitRequest?.tab!==e.target) fitRequest=null;
+    revealExtension(e.target);
     if (draft && draft.tab!==e.target) draft=null;
     if (choices.matches(":popover-open")) choices.hidePopover();
   });
@@ -822,6 +838,16 @@
       !document.fullscreenElement && !document.documentElement.hasAttribute("inDOMFullscreen");
     const creating=show && model.fresh.delete(active);
     if (!show || (canvas && !model.activeSpace().free) || creating || (drag && !drag.right) || wheelFocus?.tab!==active) wheelFocus=null;
+    // Evaluate once the native panel has woken and the dock has settled.
+    // Never write window-specific dimensions into the shared board.
+    if (show && fitRequest?.tab===active) {
+      if (fitRequest.forceFit || cardWidth(active,width)>width ||
+          cardHeight(active,deck.clientHeight)>deck.clientHeight) {
+        wheelFocus={tab:active,x:-Infinity,y:-Infinity,maximized:true};
+        canvas=null;
+      }
+      fitRequest=null;
+    }
     const maximized=!!wheelFocus?.maximized;
     const freeBoxes=show && model.activeSpace().free && !maximized?
       model.board().filter(b=>!model.find(b.t).collapsed):null;
@@ -1262,6 +1288,7 @@
   const minimum=model.minimumZoom=.05;
   const zoomToFlows=()=>Services.prefs.getBoolPref("cardbrowser.zoomToFlows",false);
   model.resumeCard=state=>{
+    fitRequest=null;
     canvas=state.canvas && {...state.canvas};
     wheelFocus=state.fit && {...state.fit};
     alignTab=canvas?null:gBrowser.selectedTab;
@@ -1616,6 +1643,7 @@
   };
   model.toggleFit=()=>{
     if (!available()) return;
+    fitRequest=null;
     canvas=null;
     wheelFocus??={tab:gBrowser.selectedTab,x:-Infinity,y:-Infinity};
     setFitted(!wheelFocus.maximized);
@@ -1667,9 +1695,11 @@
     }
   });
   const progress={
-    onLocationChange(browser,progress) {
+    onLocationChange(browser,progress,request,uri,flags) {
       if (!progress?.isTopLevel) return;
       const t=gBrowser.getTabForBrowser(browser), item=panels.get(t);
+      if (!(flags & Ci.nsIWebProgressListener.LOCATION_CHANGE_SAME_DOCUMENT) &&
+          uri?.schemeIs("moz-extension")) revealExtension(t);
       discardParked(t);
       if (draft?.tab===t && !blankPage(t)) draft=null;
       if (item) {
