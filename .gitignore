@@ -6,6 +6,7 @@
 !/mockups/
 /mockups/*
 !/mockups/pins.html
+!/mockups/library.html
 !/PREVIEW-*.md
 !/FIREFOX-SPATIAL-NAVIGATION.md
 !/INVESTIGATION.md
