@@ -26,6 +26,21 @@ try {
   Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' "        content/browser/fly-mode.js (content/fly-mode.js)`n        content/browser/fly-mode.css (content/fly-mode.css)"
   Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' '        content/browser/live-cards.js (content/live-cards.js)'
   Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' '        content/browser/flows.js (content/flows.js)'
+  # Ship the startup surface in the first browser document, before delayed startup.
+  foreach ($file in "kivo-startup.css","kivo-startup.js") {
+    Copy-Item "$PSScriptRoot/$file" "browser/base/content/$file"
+    Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' "        content/browser/$file (content/$file)"
+  }
+  Copy-Item "$PSScriptRoot/branding/kivo.svg" "browser/base/content/kivo-mark.svg"
+  Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' '        content/browser/kivo-mark.svg (content/kivo-mark.svg)'
+  Add-FlyHook 'browser/base/content/browser.xhtml' '  <title data-l10n-id="browser-main-window-default-title">' '  <link rel="stylesheet" href="chrome://browser/content/kivo-startup.css" />'
+  Add-FlyHook 'browser/base/content/browser.xhtml' '  <html:div id="fullscr-toggler"' '  <html:div id="kivo-startup" role="status" aria-label="Opening Kivo">
+    <html:div aria-hidden="true"><html:span>Kivo</html:span></html:div>
+  </html:div>'
+  Add-FlyHook 'browser/base/content/browser-init.js' '    // Run menubar initialization first, to avoid CustomTitlebar code picking' '    if (Services.prefs.getBoolPref("cardbrowser.flyMode", false) &&
+        !document.documentElement.matches("[popup-window],[web-extension-popup-window],[chromeless-window],[mini-window],[aswebauth]")) {
+      Services.scriptloader.loadSubScript("chrome://browser/content/kivo-startup.js", window);
+    }'
   # In a standalone migration window the native popup can be transparent.
   Add-FlyHook 'browser/themes/shared/migration/migration-wizard.css' 'panel-item::part(button) {' ':host([dialog-mode]) panel-list[inxulpanel] {
   background-color: light-dark(#fff, #1c1b22);
@@ -41,7 +56,7 @@ try {
   }
   Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' '        content/browser/kivo-star.svg (content/kivo-star.svg)'
   Add-FlyHook 'browser/base/content/browser-commands.js' '          openTrustedLinkIn(url, where, options);' '          if (!werePassedURL && window.CardFlows?.ready && where === "tab") options.userContextId = window.CardFlows.newContext();'
-  foreach ($file in "notes.js","notes.css","peek.js","canvas-layout.js","connections.js","navigation.js","workspaces.js","card-history.js","fly-settings.js","settings-search.js","card-settings.js","card-settings.css","card-menu.js","card-tools.js","card-tools.css","close-card.js","sleep.js","palette.js","palette.css","card-diagnostics.js","card-diagnostics.xhtml","card-diagnostics.css") {
+  foreach ($file in "notes.js","notes.css","peek.js","canvas-layout.js","connections.js","navigation.js","extension-recovery.js","workspaces.js","card-history.js","fly-settings.js","settings-search.js","card-settings.js","card-settings.css","card-menu.js","card-tools.js","card-tools.css","close-card.js","sleep.js","palette.js","palette.css","card-diagnostics.js","card-diagnostics.xhtml","card-diagnostics.css") {
     Copy-Item "$PSScriptRoot/$file" "browser/base/content/$file"
     Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' "        content/browser/$file (content/$file)"
   }
@@ -148,6 +163,29 @@ try {
         Services.prefs.setBoolPref("browser.sessionstore.restore_on_demand", lazy);
       }
     }'
+  # Session history can reuse expired HTML from before sign-in. Validate only
+  # the restored document, keeping the original history, scroll and form data.
+  $sessionStore = 'browser/components/sessionstore/SessionStore.sys.mjs'
+  Add-FlyHook $sessionStore '    let promises = [this.#tabStateRestorePromises.get(browser.permanentKey)];' '    let kivoValidate;
+    if (state && !options.loadArguments && !Services.io.offline &&
+        Services.prefs.getBoolPref("cardbrowser.flyMode", false) &&
+        !browser.documentGlobal.document.documentElement.hasAttribute("popup-window")) {
+      const context = browser.browsingContext;
+      kivoValidate = subject => {
+        const channel = subject.QueryInterface(Ci.nsIHttpChannel);
+        if (channel.loadInfo.externalContentPolicyType !== Ci.nsIContentPolicy.TYPE_DOCUMENT ||
+            channel.loadInfo.browsingContext !== context) return;
+        Services.obs.removeObserver(kivoValidate, "http-on-opening-request");
+        kivoValidate = null;
+        if (channel.requestMethod !== "GET" ||
+            Services.io.offline || channel.loadFlags & Ci.nsICachingChannel.LOAD_ONLY_FROM_CACHE) return;
+        const flags = Ci.nsIRequest;
+        channel.loadFlags = (channel.loadFlags & ~(flags.LOAD_FROM_CACHE |
+          flags.VALIDATE_NEVER | flags.VALIDATE_ONCE_PER_SESSION)) | flags.VALIDATE_ALWAYS;
+      };
+      Services.obs.addObserver(kivoValidate, "http-on-opening-request");
+    }'
+  Add-FlyHook $sessionStore '      this.#restoreTabContentComplete(browser);' '      if (kivoValidate) Services.obs.removeObserver(kivoValidate, "http-on-opening-request");'
   if ($Bootstrap) {
     python mach --no-interactive bootstrap --application-choice browser_artifact_mode --no-system-changes --no-agentic-tools
     if ($LASTEXITCODE) {throw "Bootstrap failed"}

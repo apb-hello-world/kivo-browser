@@ -1,0 +1,46 @@
+#kivo-startup { display:none; }
+#kivo-startup[active] {
+  position:fixed;
+  inset:0;
+  z-index:2147483647;
+  display:grid;
+  place-items:center;
+  -moz-window-dragging:drag;
+  background:
+    radial-gradient(ellipse at 50% 47%, #254c563d, transparent 42%),
+    radial-gradient(ellipse at 12% -24%, #47386580, transparent 58%),
+    radial-gradient(ellipse at 100% 115%, #19395480, transparent 56%),
+    #090f1b;
+  color:#f3f8ff;
+  pointer-events:auto;
+}
+#kivo-startup > div {
+  display:grid;
+  justify-items:center;
+  gap:24px;
+}
+#kivo-startup span {
+  display:flex;
+  align-items:center;
+  gap:13px;
+  font:650 48px/1 "Segoe UI Variable Display",system-ui,sans-serif;
+  letter-spacing:-2px;
+}
+#kivo-startup span::before {
+  content:"";
+  width:52px;
+  height:52px;
+  background:url("chrome://browser/content/kivo-mark.svg") center / contain no-repeat;
+  filter:drop-shadow(0 4px 18px #45ebbc26);
+}
+#kivo-startup > div::after {
+  content:"";
+  width:148px;
+  height:3px;
+  border-radius:3px;
+  background:linear-gradient(90deg,transparent 30%,#72f3cd 50%,transparent 70%) 50% 0 / 240% 100% no-repeat #ffffff18;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #kivo-startup > div::after { animation:kivo-sweep 1.35s ease-in-out infinite alternate; }
+  @keyframes kivo-sweep { from {background-position:87% 0} to {background-position:13% 0} }
+}

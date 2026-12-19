@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         print("closed",view('window'),view('window.two'))
         for w in ('window','window.two'):
             state=view(w)
-            assert state['rows']==state['count']==len(state['tiles'])==2 and state['heads']==['2','0','0'],state
+            assert state['rows']==state['count']==len(state['tiles'])==2 and state['heads']==['2','0','0','0'],state
         for w,dest,delta in [('window.two','window',48),('window','window.two',32)]:
             before=view(dest)
             js("""const o="""+w+""".CardFlows,t=o.flows[0].tabs.at(-1);
@@ -47,6 +47,6 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         time.sleep(.6)
         for w in ('window','window.two'):
             state=view(w)
-            assert state['rows']==state['count']==len(state['tiles'])==1 and state['heads']==['1','0','0'],state
+            assert state['rows']==state['count']==len(state['tiles'])==1 and state['heads']==['1','0','0','0'],state
         js("window.two.close()")
         print("Rendered sidebar and canvas updated both ways without scrolling")

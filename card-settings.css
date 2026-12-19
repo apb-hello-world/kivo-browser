@@ -32,25 +32,25 @@
 #card-options .preferences label {justify-content:space-between;flex-direction:row-reverse;}
 #card-options .preferences input {width:16px;height:16px;}
 #card-options #snapshot-count {width:86px;height:32px;box-sizing:border-box;padding:3px 8px;text-align:center;font-variant-numeric:tabular-nums;}
-:is(#backup-password,#sync-password,#sync-review) {
+:is(#backup-password,#sync-password,#sync-review,#extension-recovery) {
   width:min(400px,90vw);box-sizing:border-box;padding:24px;margin:auto;border:1px solid #465670;
   color-scheme:dark;color:#edf3ff;background:#151e30;border-radius:16px;
   box-shadow:0 18px 70px #020711aa;font:14px/1.5 system-ui;
 }
-:is(#backup-password,#sync-password,#sync-review)::backdrop {background:#060c19ad;}
-:is(#backup-password,#sync-password,#sync-review) h2 {margin:0;font-size:20px;}
-:is(#backup-password,#sync-password,#sync-review) p {color:#bcc9dd;margin:8px 0 20px;}
-:is(#backup-password,#sync-password,#sync-review) label {display:block;margin-top:12px;font-weight:550;}
-:is(#backup-password,#sync-password,#sync-review) input {
+:is(#backup-password,#sync-password,#sync-review,#extension-recovery)::backdrop {background:#060c19ad;}
+:is(#backup-password,#sync-password,#sync-review,#extension-recovery) h2 {margin:0;font-size:20px;}
+:is(#backup-password,#sync-password,#sync-review,#extension-recovery) p {color:#bcc9dd;margin:8px 0 20px;}
+:is(#backup-password,#sync-password,#sync-review,#extension-recovery) label {display:block;margin-top:12px;font-weight:550;}
+:is(#backup-password,#sync-password,#sync-review,#extension-recovery) input {
   display:block;width:100%;box-sizing:border-box;margin-top:5px;padding:10px;
   background:#0c1424;border:1px solid #465670;border-radius:8px;font:inherit;color:inherit;
 }
-:is(#backup-password,#sync-password,#sync-review) :focus-visible {outline:2px solid var(--card-text);outline-offset:2px;}
-:is(#backup-password,#sync-password,#sync-review) small:not(:empty) {display:block;margin-top:10px;color:#ffabab;}
-:is(#backup-password,#sync-password,#sync-review) footer {display:flex;gap:10px;justify-content:flex-end;margin-top:22px;}
-:is(#backup-password,#sync-password,#sync-review) button {cursor:pointer;border:none;background:#283650;color:inherit;border-radius:8px;padding:9px 14px;font:550 13px system-ui;}
-:is(#backup-password,#sync-password,#sync-review) button[type=submit] {background:var(--card-accent);color:var(--card-ink);}
-:is(#backup-password,#sync-password,#sync-review) button:hover {filter:brightness(1.12);}
+:is(#backup-password,#sync-password,#sync-review,#extension-recovery) :focus-visible {outline:2px solid var(--card-text);outline-offset:2px;}
+:is(#backup-password,#sync-password,#sync-review,#extension-recovery) small:not(:empty) {display:block;margin-top:10px;color:#ffabab;}
+:is(#backup-password,#sync-password,#sync-review,#extension-recovery) footer {display:flex;gap:10px;justify-content:flex-end;margin-top:22px;}
+:is(#backup-password,#sync-password,#sync-review,#extension-recovery) button {cursor:pointer;border:none;background:#283650;color:inherit;border-radius:8px;padding:9px 14px;font:550 13px system-ui;}
+:is(#backup-password,#sync-password,#sync-review,#extension-recovery) button[type=submit] {background:var(--card-accent);color:var(--card-ink);}
+:is(#backup-password,#sync-password,#sync-review,#extension-recovery) button:hover {filter:brightness(1.12);}
 #card-options .preferences strong,#card-options h3 {
   display:block;margin:10px 0 4px;padding:12px 6px 4px;border-top:1px solid #ffffff1c;
   font:600 13px system-ui;color:var(--card-text);
@@ -139,3 +139,30 @@
 #settings-sync button[hidden] {display:none;}
 #settings-sync p:empty {display:none;}
 #card-settings[data-sync-review] {outline:2px solid #eebe73;outline-offset:1px;}
+
+#flow-dock #sync-indicator[hidden],#settings-sync [hidden],#sync-password [hidden] {display:none;}
+#sync-indicator svg {width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}
+#flow-dock #sync-indicator[data-state=active],#settings-sync[data-state=active] .sync-state {color:#79eac1;}
+#flow-dock #sync-indicator[data-state=warning],#settings-sync[data-state=warning] :is(.sync-state,p) {color:#ffca89;}
+#settings-sync {font:13px/1.45 system-ui;}
+#settings-sync .sync-box {padding:14px;background:#0e1626;border-radius:12px;border:1px solid #ffffff16;}
+#settings-sync .sync-row {display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;flex-wrap:wrap;padding:4px 0;}
+#settings-sync .sync-row span {overflow-wrap:anywhere;}
+#settings-sync b {font-size:14px;}
+#settings-sync .sync-state {display:flex;align-items:center;gap:7px;font-weight:600;color:#b9c6da;}
+#settings-sync .sync-state::before {content:"";width:7px;height:7px;border-radius:50%;background:currentColor;}
+#settings-sync small {display:block;color:#b7c5dc;font:12px/1.5 system-ui;margin:3px 0;}
+#settings-sync .sync-controls {display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;}
+#card-options #settings-sync button {width:auto;margin:0;padding:7px 12px;background:#293952;border-radius:8px;font-weight:550;}
+#card-options #settings-sync button:hover {filter:brightness(1.18);}
+#card-options #settings-sync .sync-box button:not([hidden]):first-of-type,
+#card-options #settings-sync .sync-box button:not([hidden]):has(~button):not(button:not([hidden])~button) {color:var(--card-ink);background:var(--card-accent);}
+#settings-sync .sync-metrics {display:grid;grid-template-columns:1fr 1fr;padding:10px 5px;}
+#settings-sync .sync-metrics b {font-size:13px;}
+#card-options #settings-sync input {background:#0e1626;border:1px solid #465670;color:inherit;border-radius:7px;padding:6px 9px;width:min(210px,92%);font:inherit;}
+#settings-sync summary {cursor:pointer;color:var(--card-text);padding:14px 0 5px;}
+#settings-sync .sync-row small {margin:0;}
+#sync-password .remember-device {display:flex;align-items:center;gap:9px;margin:16px 0 4px;}
+#sync-password .remember-device input {margin:0;padding:0;width:16px;height:16px;accent-color:var(--card-accent);}
+#sync-password .sync-info {font-size:12px;margin-top:4px;}
+#sync-password form > small:first-of-type {color:#bcc9dd;}

@@ -31,6 +31,11 @@
     register("Sleep inactive cards after","General",delay,"timer minutes automatic idle memory timeout");
     for (const tab of ["General","Canvas","Sidebar",...(pages.Backups?["Backups","Sync"]:[])]) {
       const section=pages[tab].section;
+      if(tab==="Sync"){
+        const box=section.querySelector(".sync-box");
+        box.tabIndex=-1;
+        register("Encrypted folder sync",tab,box,"remember this device automatic unlock passphrase pause resume disconnect forget profiles activity");
+      }
       for (const label of section.querySelectorAll("label")) {
         register(label.querySelector("select")?label.firstChild.textContent:label.textContent,tab,label.querySelector("input,select"),({
           "confirm-close-cards":"warning prompt confirmation delete",

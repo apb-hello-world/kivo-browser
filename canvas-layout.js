@@ -34,7 +34,9 @@
       }
       y+=h+(arrange?128:0);
     }
-    // Never relocate established cards when a page opens or a split separates.
+    // Notes and files occupy workspace coordinates too, even offscreen or
+    // in a different flow. Only move cards that still need a position.
+    if (missing.length) placed.push(...m.noteBoxes());
     for (const b of missing) {
       let obstacle;
       while ((obstacle=placed.find(p=>intersects(p,b)))) {
@@ -49,12 +51,18 @@
     return output;
   }
   m.canvasBoxes=boxes;
+  m.freezeLayout=before=>{
+    const space=m.activeSpace();
+    if (space.free) return;
+    before.forEach(put);
+    space.free=true;
+  };
+  m.placeResizedCard=put;
   function visible() {return m.board().filter(b=>!m.find(b.t)?.collapsed);}
   function saveLayout(before,changes) {
     const space=m.activeSpace();
     undo.set(space,{free:!!space.free,before,view:m.camera()});
-    if (!space.free) before.forEach(put);
-    space.free=true;
+    m.freezeLayout(before);
     changes.forEach(put);
     m.save();
   }
@@ -96,7 +104,7 @@
   m.arrangeBranch=tabs=>{
     m.closeOverview();
     const all=m.board(), moving=all.filter(b=>tabs.includes(b.t));
-    const fixed=all.filter(b=>!tabs.includes(b.t)||b.locked);
+    const fixed=all.filter(b=>!tabs.includes(b.t)||b.locked).concat(m.noteBoxes());
     const root=moving.find(b=>b.t===tabs[0]);
     if (!root) return;
     const graph=m.graph(),columns=[],points=[];

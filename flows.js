@@ -183,6 +183,7 @@
     const fallback="chrome://global/skin/icons/defaultFavicon.svg";
     const icon=document.createElement("img");
     icon.alt="";
+    icon.toggleAttribute("data-sleeping",page.hasAttribute("pending"));
     icon.draggable=false;
     icon.width=icon.height=size;
     icon.onerror=()=>{icon.onerror=null;icon.src=fallback;};
@@ -202,7 +203,8 @@
     const uri=tab.linkedBrowser?.currentURI;
     const host=uri && ["https","http"].includes(uri.scheme)?uri.displayHost:"";
     const name=bundle?bundle.name+" · "+bundle.pages.length+" pages":tab.label;
-    link.title=[name,host].filter(Boolean).join(" · ");
+    const sleeping=members(tab).every(page=>page.hasAttribute("pending"));
+    link.title=[name,host,sleeping?"Sleeping":""].filter(Boolean).join(" · ");
     link.setAttribute("aria-label",link.title);
     link.cardTab=representative(tab);
     if (detail) {
@@ -372,7 +374,7 @@
     if(!viewOnly) model.storageChanged?.();
     const state=JSON.stringify(spaces.map(w=>({
       id:w.id,name:w.name,context:w.context,folded:w.folded,relatedOpen:w.relatedOpen,free:w.free,canvas:w.canvas,accent:w.accent,surface:w.surface,
-      selected:w.flows.map(f=>f.tabs.indexOf(w.selected)),
+      fittedPage:w.fittedPage,selected:w.flows.map(f=>f.tabs.indexOf(w.selected)),
       flows:w.flows.map(f=>({context:f.context,accent:f.accent,unassigned:f.unassigned,
       id:f.id,name:f.name,layout:f.layout,last:f.tabs.indexOf(f.last),offset:f.offset,collapsed:!!f.collapsed
     }))})));
@@ -748,7 +750,7 @@
   window.CardFlows={get flows(){return flows;},spaces,makeSpace,activeSpace,switchSpace,newContext,owner,heights,
     links,coordinates,wakePage:t=>store.wakeKivoPage(t),wirePins,pageIcon,pinLink,configurePins,reorderPins,workspacePins:()=>[...pins].filter(t=>flows.includes(find(t))),identity,applySelection,savePositions,renderPins,reopen,planDelete,moveCard,moveFlow,moveAllCards,rows,find,current,neighbor,make,save,insert,newCard,picker,
     widths,saveWidth,remember,fresh,togglePin,isFavorite,toggleFavorite,isPinned:tab=>!!pinFor(tab),group,members,representative,join,ungroup,renameGroup,
-    get ready(){return ready;}};
+    draggingPin:()=>!!pinDrag,get ready(){return ready;}};
   const events=gBrowser.tabContainer;
   // Capture before SessionStore's tabContainer listener. Firefox owns the
   // closed-tab list, history, container and the Ctrl+Shift+T command.
@@ -962,7 +964,22 @@
         Services.prefs.getBoolPref("cardbrowser.autoConnect",true)) {
       links.set(tab,{parent:identity(opener)});
     }
-    insert(tab,destination || current());
+    // An automatic row has nowhere to store a detour around a canvas item.
+    // Preserve the old slots only if this insertion would cause a collision.
+    const checkItems=!space.free && !model.applyingStorage && !model.keepingView &&
+      model.board && gBrowser.tabpanels.clientWidth && gBrowser.tabpanels.clientHeight && model.noteBoxes().length;
+    const before=checkItems && model.board();
+    insert(tab,destination || current(),null,!before);
+    if (before) {
+      const items=model.noteBoxes();
+      const added=model.board().find(b=>b.t===tab);
+      if (added && items.some(n=>n.x<added.x+added.w && n.x+n.w>added.x &&
+          n.y<added.y+added.h && n.y+n.h>added.y)) {
+        model.freezeLayout(before);
+        model.board();
+      }
+      save();
+    }
   });
   events.addEventListener("TabClose",e=>{
     if (model.applyingStorage) return;

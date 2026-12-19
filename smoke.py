@@ -5,6 +5,8 @@ desktop="--desktop" in sys.argv
 if "--startup" not in sys.argv:
     import demo
     demo.PREFS+='user_pref("cardbrowser.startup", "all");\n' 
+    if set(sys.argv).intersection({'--pins','--groups','--polish'}):
+        demo.PREFS+='user_pref("cardbrowser.navigation.behavior", "Always open");\n'
 
 def test(profile, process, restore=False):
     port = profile / "MarionetteActivePort"
@@ -812,7 +814,7 @@ def test(profile, process, restore=False):
                 press("F8")
                 time.sleep(.4)
                 assert run("return q('#fly').dataset.layout==='Compact' && q('.flow').dataset.layout==='Grid'")
-                assert run("return q('#fly').dataset.size==='Custom' && q('#fly .tile').offsetWidth===144 && m.workspacePins().filter(m.isFavorite).length===1 && q('#card-shortcuts').children.length===1")
+                assert run("return q('#fly').dataset.size==='Custom' && q('#fly .tile').offsetWidth===144 && m.workspacePins().filter(m.isFavorite).length===1 && q('#pins-sidebar .pins-grid').children.length===12")
                 assert run("return d.documentElement.hasAttribute('kivo-frame')")
                 print("PASS saved favorite, navigation preferences, theme and custom size")
                 run("const pin=m.workspacePins().find(m.isFavorite);m.toggleFavorite(pin);window.testPin=pin")
@@ -825,16 +827,17 @@ def test(profile, process, restore=False):
                 time.sleep(.4)
                 assert run("return !q('.pins-more') && !q('#card-shortcuts button')")
                 pointer(point("#pins-button"),down,up)
-                pointer(point(".pins-grid .nav-card:first-child"),dict(type="pointerDown",button=2),dict(type="pointerUp",button=2))
-                assert run("return !!q('#card-menu [data-action=favorite]')")
-                click("#card-menu [data-action=favorite]")
-                assert run("return q('#card-shortcuts').children.length===1 && m.isFavorite(window.startTab)")
+                pointer(point("#pinned-cards .pins-grid .nav-card:first-child"),dict(type="pointerDown",button=2),dict(type="pointerUp",button=2))
+                assert run("return !!q('#card-menu [data-action=pin]') && !q('#card-menu [data-action=favorite]')")
+                press("Escape")
+                run("m.toggleFavorite(window.startTab)")  # Simulate legacy profile metadata.
+                assert run("return q('#card-shortcuts').children.length===0 && m.isFavorite(window.startTab)")
                 if run("return !!q('#pinned-cards:popover-open')"): press("Escape")
                 run("Services.prefs.setBoolPref('cardbrowser.confirmClose',false);m.requestClose(t)")
                 assert run("return q('#close-card').open && !q('#close-card label').getClientRects().length")
                 press("Escape")
                 time.sleep(.3)
-                print("PASS opt-in toolbar favorite from grid and pinned close protection")
+                print("PASS pin menu and pinned close protection")
                 pointer(point("#pins-button"),down,point("#pins-button")|dict(y=75))
                 assert run("return d.querySelectorAll('#pinned-cards .nav-card').length===12")
                 pointer(point("#pinned-cards .nav-card:nth-child(10)"))
@@ -856,7 +859,7 @@ def test(profile, process, restore=False):
                         assert run("return !!q('#pinned-cards:popover-open')")==visible,selector
                 print("PASS pin toggle")
                 pointer(point("#pins-button"),down,up)
-                pointer(point(".pins-grid .nav-card:nth-child(12)"),down,point(".pins-grid .nav-card:first-child")|dict(x=point(".pins-grid .nav-card:first-child")["x"]-10),up)
+                pointer(point("#pinned-cards .pins-grid .nav-card:nth-child(12)"),down,point("#pinned-cards .pins-grid .nav-card:first-child")|dict(x=point("#pinned-cards .pins-grid .nav-card:first-child")["x"]-10),up)
                 assert run("return m.workspacePins()[0]===m.rows()[2].tabs[3]")
                 click(".pins-tabs button:last-child")
                 assert run("return d.querySelectorAll('#pinned-cards .unpin').length===12")
@@ -874,30 +877,30 @@ def test(profile, process, restore=False):
                 pointer(dict(type="pointerMove",duration=100,x=1438,y=420,origin="viewport"))
                 time.sleep(.3)
                 print("edge",run("return [q('#pins-edge').getBoundingClientRect().right,q('#pins-sidebar').hidden]"))
-                assert run("return !q('#pins-sidebar').hidden && !!q('.side-flow') && !!q('.side-link')")
+                assert run("return !q('#pins-sidebar').hidden && !!q('.side-flow') && !!q('.pins-grid .nav-card')")
                 click(".side-flow")
                 assert run("return q('.side-flow').getAttribute('aria-expanded')==='false'")
                 click(".side-flow")
-                assert run("return !q('#pins-sidebar .pins-grid,.side-modes') && d.querySelectorAll('#pins-sidebar .home-card [data-pinned]').length===12")
-                print("PASS single Cards tree with pin markers")
+                assert run("return d.querySelectorAll('#pins-sidebar .pins-grid button').length===12 && !q('#pins-sidebar .home-card')")
+                print("PASS single pinned grid without duplicate rows")
                 click("#card-settings")
                 click("#nav-behavior [data-value='Always open']")
                 click("#card-options header button")
                 assert run("return !q('#nav-depth') && !q('#pins-sidebar').hidden")
-                assert run("return !q('#pins-sidebar .side-heading button')")
+                assert run("return !!q('#pins-sidebar .side-heading .side-filter')")
                 pointer(point(".side-heading"),dict(type="pointerDown",button=2),dict(type="pointerUp",button=2))
                 assert run("return !!q('#sidebar-options:popover-open')")
                 click("#sidebar-options [title=Lagoon]")
                 assert run("return d.documentElement.hasAttribute('kivo-frame')")
                 shot("frame")
                 click("#sidebar-options .frame-line button")
-                sel=".home-card .side-link[aria-current=false]"
+                sel="#pins-sidebar .pins-grid .nav-card[aria-current=false]"
                 pointer(point(sel),dict(type="pointerDown",button=2),dict(type="pointerUp",button=2))
                 click("#card-menu [data-action=sidebar]")
                 assert run("return !!q('#sidebar-options:popover-open')")
                 click("#sidebar-options .frame-line button")
                 pointer(point(sel))
-                assert run("window.sleepTarget=q('.home-card .side-link[aria-current=false]').cardTab;return m.hoveredCard()===window.sleepTarget")
+                assert run("window.sleepTarget=q('#pins-sidebar .pins-grid .nav-card[aria-current=false]').cardTab;return m.hoveredCard()===window.sleepTarget")
                 chord(alt,shift,"z")
                 time.sleep(.65)
                 assert run("return window.sleepTarget.hasAttribute('pending')")
@@ -905,7 +908,7 @@ def test(profile, process, restore=False):
                 time.sleep(.55)
                 shot("frame-grid")
                 assert run("const face=q('#fly .asleep .sleep-face'),chip=face.lastChild.getBoundingClientRect();return chip.height>0 && chip.bottom<=face.parentNode.getBoundingClientRect().bottom")
-                pointer(point(".home-card.dormant .side-link"))
+                pointer(point("#pins-sidebar .pins-grid .nav-card:has(img[data-sleeping])"))
                 chord(alt,shift,"z")
                 assert run("return !window.sleepTarget.hasAttribute('pending')")
                 press("Escape")
@@ -957,21 +960,21 @@ def test(profile, process, restore=False):
             return
         if "--pins" in sys.argv:
             def order():
-                return run("return [...q('#card-shortcuts').children].map(link=>m.flows[0].tabs.indexOf(link.pinTab))")
+                return run("return [...q('#pins-sidebar .pins-grid').children].map(link=>m.flows[0].tabs.indexOf(link.pinTab))")
             def pointer(*steps):
                 call("WebDriver:PerformActions",actions=[dict(type="pointer",id="pin",parameters={"pointerType":"mouse"},actions=list(steps))])
             def point(i,dx=0,dy=0):
-                x,y=run("const r=q('#card-shortcuts').children[%d].getBoundingClientRect();return [Math.round(r.x+r.width/2),Math.round(r.y+r.height/2)]"%i)
+                x,y=run("const r=q('#pins-sidebar .pins-grid').children[%d].getBoundingClientRect();return [Math.round(r.x+r.width/2),Math.round(r.y+r.height/2)]"%i)
                 return dict(type="pointerMove",duration=120,x=x+dx,y=y+dy,origin="viewport")
             down=dict(type="pointerDown",button=0)
             up=dict(type="pointerUp",button=0)
             if restore:
                 print("restored",order())
-                assert order()==[2,0,1] and run("return !!q('#card-shortcuts button:first-child .pin-pair')")
+                assert order()==[2,0,1] and run("return !!q('#pins-sidebar .pins-grid button:first-child .pin-pair')")
                 pointer(point(2),down,up)
                 time.sleep(.4)
                 assert run("return t===m.flows[0].tabs[1]")
-                print("PASS saved toolbar order and click")
+                print("PASS saved pin order and click")
                 run("""const w=m.makeSpace('Other');w.flows.push(m.make('Other'));m.spaces.push(w);
                   const [a,c]=m.flows[1].tabs;m.togglePin(a);m.togglePin(c);m.toggleFavorite(a);m.toggleFavorite(c);
                   m.moveCard(a,w.flows[0]);m.moveCard(c,w.flows[0]);
@@ -981,7 +984,7 @@ def test(profile, process, restore=False):
                 assert order()==[1,2,0]
                 run("m.switchSpace(m.spaces[1])")
                 time.sleep(.4)
-                assert run("return [...q('#card-shortcuts').children].every((v,i)=>v.pinTab===window.otherPins[i])") and order()==[0,1]
+                assert run("return [...q('#pins-sidebar .pins-grid').children].every((v,i)=>v.pinTab===window.otherPins[i])") and order()==[0,1]
                 run("m.switchSpace(m.spaces[0])")
                 time.sleep(.4)
                 assert order()==[1,2,0]
@@ -990,13 +993,9 @@ def test(profile, process, restore=False):
                 run("""const [a,c,p,r]=m.flows[0].tabs;m.join(r,p,'Pair');
                   for (const page of [a,c,p]) {m.togglePin(page);m.toggleFavorite(page);}window.original=t""")
                 print("initial",order())
-                pointer(point(2),down,point(0,-8),up)
-                assert order()==[0,1,2]
-                print("PASS ordinary drag does not reorder favorites")
-                call("WebDriver:PerformActions",actions=[dict(type="key",id="keyboard",actions=[dict(type="keyDown",value=shift)])])
                 pointer(point(2),down,point(0,-8))
-                print("marker",run("return q('#card-shortcuts [data-insert]')?.dataset.insert"))
-                assert run("return !!q('#card-shortcuts [data-insert]')")
+                print("marker",run("return q('#pins-sidebar .pins-grid [data-insert]')?.dataset.insert"))
+                assert run("return !!q('#pins-sidebar .pins-grid [data-insert]')")
                 pointer(up)
                 time.sleep(.3)
                 print("moved",order())
@@ -2125,7 +2124,7 @@ def test(profile, process, restore=False):
         if "--polish" in sys.argv:
             saved=js("""const m=window.CardFlows;
               return [m.widths.get(window.gBrowser.selectedTab),m.flows[1].collapsed,
-                document.querySelectorAll('#card-shortcuts button').length,
+                document.querySelectorAll('#pins-sidebar .pins-grid button').length,
                 Services.prefs.getBoolPref('cardbrowser.snap',false)]""")
             print("restored card options",saved)
             assert saved==["window",True,1,True]
@@ -2314,10 +2313,10 @@ def test(profile, process, restore=False):
         assert state()[1]==10
         mouse(".live-card[data-current] .card-pin")
         js("window.CardFlows.toggleFavorite(window.gBrowser.selectedTab)")
-        assert js("return document.querySelector('#card-shortcuts button').title.includes('Research')")
+        assert js("return document.querySelector('#pins-sidebar .pins-grid button').title.includes('Research')")
         mouse(".live-card[data-current] .card-align")
         assert len(cards())==2
-        assert js("return document.querySelectorAll('#card-shortcuts .pin-pair img').length===2")
+        assert js("return document.querySelectorAll('#pins-sidebar .pins-grid .pin-pair img').length===2")
         mouse(".live-card .pane-grip:not([hidden])",152)
         print("resized panes",cards())
         assert next(c[5] for c in cards() if c[0]==10)>830
@@ -2353,7 +2352,7 @@ def test(profile, process, restore=False):
         js("window.gBrowser.setIcon(window.gBrowser.selectedTab,'chrome://browser/skin/pin.svg')")
         mouse(".live-card[data-current] .card-pin")
         js("window.CardFlows.toggleFavorite(window.gBrowser.selectedTab)")
-        assert js("""const i=document.querySelector('#card-shortcuts button img');
+        assert js("""const i=document.querySelector('#pins-sidebar .pins-grid button img');
           return !!i && i.naturalWidth>0 && i.src===window.gBrowser.selectedTab.getAttribute('image')""")
         check("up",4)
         mouse(".live-card[data-current] .card-pin")
@@ -2363,7 +2362,7 @@ def test(profile, process, restore=False):
         shot("pinned-menu")
         assert js("return Array.from(document.querySelectorAll('#pinned-cards h3'),e=>e.textContent)")==["Development","Explore"]
         mouse("#pinned-cards .unpin")
-        assert js("return document.querySelectorAll('#card-shortcuts button').length")==1
+        assert js("return document.querySelectorAll('#pins-sidebar .pins-grid button').length")==1
         mouse("#pinned-cards div:not(.pins-tabs) button")
         assert state()[1]==9
         press("F8")
@@ -2437,7 +2436,7 @@ def test(profile, process, restore=False):
         mouse("#close-card-confirm")
         print("close",state())
         assert state()[0]==12
-        mouse("#card-shortcuts button")
+        mouse("#pins-sidebar .pins-grid button")
         assert state()[1]==9 and geometry()[-1]=='1'
         press("F8")
         time.sleep(.4)

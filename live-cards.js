@@ -14,6 +14,8 @@
   const minWidth = 280;
   let hand=null, canvas=null, alignTab=null, remote=null, batch=null;
   let wheelFocus=null,resumeOffset,fitRequest=null;
+  let startup=true;
+  const resizeSides=["right","bottom","corner","left","top","top-left","top-right","bottom-left"];
   let easeNext=false,lastZoom=-Infinity;
   function beginTransition() {
     const now=performance.now();
@@ -258,7 +260,14 @@
     item.attachments.hidden=!model.notesFor(t).length;
     const uri = t.linkedBrowser?.currentURI;
     const host = uri && ["http","https"].includes(uri.scheme) ? uri.displayHost : t.label;
-    if (item.title.textContent!==host) item.title.textContent = host;
+    if (item.address.textContent!==host) item.address.textContent=host;
+    const flowName=model.find(t)?.name||"";
+    if (item.flowLabel.textContent!==flowName) item.flowLabel.textContent=flowName;
+    const image=t.getAttribute("image")||"";
+    if (item.siteIcon.dataset.source!==image) {
+      item.siteIcon.replaceChildren(model.pageIcon(t));
+      item.siteIcon.dataset.source=image;
+    }
     item.previous.toggleAttribute("hidden",!t.linkedBrowser?.canGoBack);
     item.next.toggleAttribute("hidden",!t.linkedBrowser?.canGoForward);
     const busy=t.hasAttribute("busy");
@@ -326,6 +335,8 @@
       gURLBar.select();
     });
     title.className = "card-site";
+    const siteIcon=model.el(title,"span",null,"site-icon");
+    const address=model.el(title,"span",null,"site-address");
     const attachments=button(bar,"","Linked notes and files",()=>{
       const box=model.popup("card-attachments",attachments);
       model.el(box,"strong","Linked notes and files");
@@ -337,9 +348,10 @@
     model.port(bar,t);
     const tools=button(bar,"...","Card size, sleep, container and screenshots",()=>model.cardOptions(t,tools));
     tools.className="card-tools";
+    const flowLabel=model.el(bar,"span",null,"site-flow");
     const pin=button(bar,"","Pin card",()=>model.togglePin(t));
     pin.className="card-pin";
-    const alignButton=button(bar,"◎","Align this card",()=>align(t));
+    const alignButton=button(bar,"◎","Align this card",()=>canvas?.zoom<1 ? openPage(t) : align(t));
     alignButton.className="card-align";
     const close=button(bar,"×","Close card",()=>model.requestClose(t));
     close.className="card-close";
@@ -410,9 +422,18 @@
       const d=pair();
       if (d) divide(d,e.key==="ArrowLeft"?-32:32);
     };
-    const edges=["bottom","corner"].map(side=>{
-      const edge=grip.cloneNode(false), corner=side==="corner";
+    const edges=resizeSides.slice(1).map(side=>{
+      const edge=grip.cloneNode(false);
       edge.classList.add(side+"-grip");
+      if (side==="left" || side.includes("-")) {
+        edge.title="Resize from "+side.replace("-"," ");
+        edge.setAttribute("aria-label",edge.title);
+        edge.removeAttribute("role");
+        for (const attr of ["tabindex","aria-orientation","aria-valuemax"]) edge.removeAttribute(attr);
+        wireResize(edge,t,side);
+        return edge;
+      }
+      const corner=side==="corner";
       edge.title=corner?"Resize width and height":"Resize height";
       edge.setAttribute("aria-label",edge.title);
       edge.setAttribute("aria-orientation","horizontal");
@@ -427,7 +448,7 @@
       };
       return edge;
     });
-    return {tab:t,bar,title,tools,focus,grip,divider,edges,previous,next,reload,pin,badge,close,attachments};
+    return {tab:t,bar,title,address,siteIcon,flowLabel,tools,focus,grip,divider,edges,previous,next,reload,pin,badge,close,attachments};
   }
   function attach(t) {
     if (panels.has(t)) return panels.get(t);
@@ -523,19 +544,25 @@
   // Snapshot the board once. Moving an edge should not chase cards that
   // reflow during the gesture, or do layout reads on each pointer move.
   function wireResize(edge,t,side) {
+    const left=side.includes("left"),top=side.includes("top");
+    const horizontal=side!=="top" && side!=="bottom";
+    const vertical=side!=="left" && side!=="right";
     edge.onpointerdown=e=>{
       if (e.button || !e.isPrimary || e.altKey || drag) return;
-      const boxes=model.board().filter(b=>!model.find(b.t).collapsed);
+      const all=model.board();
+      const boxes=all.filter(b=>!model.find(b.t).collapsed);
       const anchor=boxes.find(b=>b.t===model.representative(t));
-      if (!anchor) return;
+      if (!anchor || (anchor.locked && (left || top))) return;
       e.preventDefault();
       e.stopPropagation();
       edge.setPointerCapture(e.pointerId);
       const others=boxes.filter(b=>b!==anchor);
       const {dw,dh}=model.cardDimensions(t);
-      drag={t,edge,x:e.clientX,y:e.clientY,zoom:canvas?.zoom??1,anchor,dw,dh,
-        w:others.flatMap(b=>[b.x-anchor.x,b.x+b.w-anchor.x]),
-        h:others.flatMap(b=>[b.y-anchor.y,b.y+b.h-anchor.y]),
+      const widthAt=x=>left?anchor.x+anchor.w-x:x-anchor.x;
+      const heightAt=y=>top?anchor.y+anchor.h-y:y-anchor.y;
+      drag={t,edge,x:e.clientX,y:e.clientY,zoom:canvas?.zoom??1,anchor,dw,dh,all,
+        w:others.flatMap(b=>[widthAt(b.x),widthAt(b.x+b.w)]),
+        h:others.flatMap(b=>[heightAt(b.y),heightAt(b.y+b.h)]),
         snap:{},enabled:Services.prefs.getBoolPref("cardbrowser.gridSnap",true)};
       deck.setAttribute("data-dragging","");
     };
@@ -560,11 +587,20 @@
         }
         return snap[axis]??value;
       }
-      if (side!=="bottom") resize(t,match("w",e.clientX-drag.x));
-      if (side!=="right") setHeight(t,match("h",e.clientY-drag.y));
+      if ((left || top) && !drag.reposition) {
+        if (e.clientX===drag.x && e.clientY===drag.y) return;
+        canvas??=model.camera();
+        model.freezeLayout(drag.all);
+        drag.reposition=true;
+      }
+      if (horizontal) resize(t,match("w",(left?-1:1)*(e.clientX-drag.x)));
+      if (vertical) setHeight(t,match("h",(top?-1:1)*(e.clientY-drag.y)));
+      const x=left?anchor.x+anchor.w-cardWidth(t,deck.clientWidth):anchor.x;
+      const y=top?anchor.y+anchor.h-cardHeight(t,deck.clientHeight):anchor.y;
+      if (drag.reposition) model.placeResizedCard({...anchor,x,y});
       edge.toggleAttribute("data-snapped",snap.h!=null || snap.w!=null);
-      if (canvas) model.resizeGuides(canvas,snap.w==null?null:anchor.x+snap.w,
-        snap.h==null?null:anchor.y+snap.h);
+      if (canvas) model.resizeGuides(canvas,snap.w==null?null:left?x:x+snap.w,
+        snap.h==null?null:top?y:y+snap.h);
     };
     edge.onlostpointercapture=endDrag;
   }
@@ -573,6 +609,7 @@
       if (drag.anchor) model.resizeGuides(null);
       drag.edge?.removeAttribute("data-snapped");
       model.saveWidth(drag.t);
+      if (drag.reposition && !model.group(drag.t)) model.save();
       schedule();
     }
     drag = null;
@@ -838,6 +875,20 @@
       !document.fullscreenElement && !document.documentElement.hasAttribute("inDOMFullscreen");
     const creating=show && model.fresh.delete(active);
     if (!show || (canvas && !model.activeSpace().free) || creating || (drag && !drag.right) || wheelFocus?.tab!==active) wheelFocus=null;
+    // Restore focus once the database has supplied the actual card dimensions.
+    // A panned or zoomed canvas is an independent view, not a focus request.
+    if (startup && model.storageReady && show && deck.clientHeight && !overview) {
+      startup=false;
+      const pos=model.coordinates.get(active);
+      const fitted=model.activeSpace().fittedPage;
+      // Free layout can already have synthesized a camera before storage is ready.
+      if (!fitRequest && !wheelFocus && fitted && fitted===model.identity(active)) {
+        fitRequest={tab:active,forceFit:true};
+      } else if (!fitRequest && !wheelFocus && (!canvas ||
+          (canvas.zoom===1 && pos && Math.abs(pos.x-canvas.x)<1 && Math.abs(pos.y-canvas.y)<1))) {
+        fitRequest={tab:active};
+      }
+    }
     // Evaluate once the native panel has woken and the dock has settled.
     // Never write window-specific dimensions into the shared board.
     if (show && fitRequest?.tab===active) {
@@ -1010,7 +1061,16 @@
       sleepers.delete(tab);
     }
     const noteView=show && !maximized && !overview ? canvas : null;
-    model.drawNotes(noteView);
+    // An aligned window-sized page can fill the deck without entering
+    // maximized mode. Keep even pre-existing overlaps behind that page.
+    const front=noteView && zoom===1 && !panning() && !drag && !model.movingNote && positions.get(active);
+    const covered=front && Math.abs(front.x-camera)<1 && Math.abs(front.y)<1 &&
+      front.w>=width-1 && cardHeight(active,height)>=height-1;
+    const pageView=maximized || !!covered;
+    deck.toggleAttribute("data-page-view",pageView);
+    deck.style.setProperty("--dot-x",Math.round(-camera*zoom)%20+"px");
+    deck.style.setProperty("--dot-y",Math.round(-(canvas?.y||0)*zoom)%20+"px");
+    model.drawNotes(covered?null:noteView);
     sleepLayer.style.removeProperty("translate");
     model.drawLines(!show || maximized ? [] : noteView ? boardRects.map(({t,x,y,w,h})=>
       [t,{x:(x-camera)*zoom,y:(y-canvas.y)*zoom,w:w*zoom,h:h*zoom}]) : logical.map(t=>{
@@ -1059,7 +1119,7 @@
       const secondary=!!group && (usable(group.active)?group.active:pages.find(usable))!==t;
       for (const edge of item.edges) {
         edge.toggleAttribute("hidden",secondary);
-        if (item.height!==h) edge.setAttribute("aria-valuenow",h);
+        if (item.height!==h && edge.hasAttribute("role")) edge.setAttribute("aria-valuenow",h);
       }
       item.height=h;
       const geometry=[p.w,h,zoom,window.devicePixelRatio,t.linkedBrowser.fullZoom,model.gap,count,end-left].join("/");
@@ -1103,6 +1163,15 @@
       if (moving) slide(item,dx,dy,0,0);
       else if (item.anim?.playState==="finished" || drag || hand || remote || overview) item.anim?.cancel();
     }
+    const current=panels.get(active);
+    const inline=current && target.has(active) && !current.bar.hidden && zoom===1 &&
+      Math.abs(current.x)<1 && Math.abs(current.box.y)<1;
+    viewSwitch.hidden=!show || !!overview || !!model.peek;
+    if (inline) {
+      if (viewSwitch.parentNode!==current.bar) current.close.before(viewSwitch);
+    } else if (viewSwitch.parentNode!==surface) surface.append(viewSwitch);
+    pageButton.setAttribute("aria-pressed",String(pageView));
+    canvasButton.setAttribute("aria-pressed",String(!pageView));
     if (keep.length) timer=setTimeout(()=>{
       gBrowser.cardBrowsers=[...target].map(t=>t.linkedBrowser);
       for (const t of keep) detach(t,panels.get(t));
@@ -1115,10 +1184,13 @@
         !nav && !drag && (lastWidth!==width || !prior || priorFlow!==flow);
       if (!preserve) model.remember(active,offset);
     }
-    if (!panning() && !drag && !overview && show) {
+    if (!startup && !panning() && !drag && !overview && show) {
       const w=model.activeSpace();
       const old=w.canvas;
-      if (old?.x!==canvas?.x || old?.y!==canvas?.y || old?.zoom!==canvas?.zoom) {
+      // Fit belongs to this window, even if the saved card fits at its natural size.
+      const fittedPage=maximized?model.identity(active):undefined;
+      if (w.fittedPage!==fittedPage || old?.x!==canvas?.x || old?.y!==canvas?.y || old?.zoom!==canvas?.zoom) {
+        w.fittedPage=fittedPage;
         w.canvas=canvas?{...canvas}:null;
         model.savePositions(true);
       }
@@ -1178,6 +1250,36 @@
   // Capture on a stable chrome element. The card under the initial press can
   // slide entirely out of view and be detached before the pointer is released.
   const surface=deck.parentElement;
+  const viewSwitch=model.el(surface,"div",null,"view-switch");
+  viewSwitch.hidden=true;
+  viewSwitch.setAttribute("role","group");
+  viewSwitch.setAttribute("aria-label","View");
+  let returnView;
+  function openPage(t) {
+    if (!available()) return;
+    endEditing();
+    const previous=canvas && canvas.zoom<1 ? {...canvas} : null;
+    align(t,true);
+    // Selecting another card clears the old return view during TabSelect.
+    if (previous) returnView={t,canvas:previous};
+  }
+  const pageButton=button(viewSwitch,"Page","Fit selected page",()=>openPage(gBrowser.selectedTab));
+  const canvasButton=button(viewSwitch,"Canvas","Show canvas",()=>{
+    if (!available() || canvas?.zoom<1) return;
+    endEditing();
+    const t=gBrowser.selectedTab;
+    const box=model.board().find(b=>b.t===t);
+    if (!box) return;
+    const zoom=.35;
+    const next=returnView?.t===t ? returnView.canvas : {
+      zoom,x:box.x+(box.w-deck.clientWidth/zoom)/2,
+      y:box.y+(box.h-deck.clientHeight/zoom)/2
+    };
+    returnView=null;
+    beginTransition();
+    model.restoreCamera(next);
+  });
+  gBrowser.tabContainer.addEventListener("TabSelect",()=>{returnView=null;});
   const sleepClip=model.el(surface,"div");
   sleepClip.id="sleep-clip";
   const sleepLayer=model.el(sleepClip,"div");
@@ -1209,7 +1311,7 @@
     if (!node?.classList.contains("map-tile") || (node.getAttribute("aria-label")!==label && drag?.t!==tab)) {
       node?.remove();
       if (node) hideCaption(node);
-      node=model.action(sleepLayer,"",()=>align(tab),"sleep-card map-tile");
+      node=model.action(sleepLayer,"",()=>openPage(tab),"sleep-card map-tile");
       node.setAttribute("aria-label",label);
       node.onpointerleave=()=>hideCaption(node);
       node.cardTab=tab;
@@ -1217,12 +1319,7 @@
       img.alt="";
       model.el(node,"strong",name);
       model.el(node,"small",flow.name+(asleep?" · Sleeping":""));
-      for (const side of ["right","bottom","corner"]) {
-        const edge=model.el(node,"span",null,"card-grip "+side+"-grip");
-        edge.title="Drag to resize · Hold Shift to ignore snapping";
-        edge.onclick=e=>e.stopPropagation();
-        wireResize(edge,tab,side);
-      }
+      addPreviewGrips(node,tab);
       sleepers.set(tab,node);
     }
     const src=tab.getAttribute("image")||"chrome://global/skin/icons/defaultFavicon.svg";
@@ -1252,16 +1349,25 @@
     Object.assign(node.style,{width:p.w*zoom+"px",height:h*zoom+"px",
       transform:"translate("+(p.x-camera)*zoom+"px,"+(p.y??0)*zoom+"px)"});
   }
+  function addPreviewGrips(node,tab) {
+    for (const side of resizeSides) {
+      const edge=model.el(node,"span",null,"card-grip "+side+"-grip");
+      edge.title="Drag to resize · Hold Shift to ignore snapping";
+      edge.onclick=e=>e.stopPropagation();
+      wireResize(edge,tab,side);
+    }
+  }
   function showSleeper(tab,p,zoom,h) {
     let node=sleepers.get(tab);
     const label=model.group(tab)?.name||tab.label;
     if (!node || node.classList.contains("map-tile") || node.title!==label) {
       node?.remove();
       if (node) hideCaption(node);
-      node=model.action(sleepLayer,"",()=>align(tab),"sleep-card");
+      node=model.action(sleepLayer,"",()=>openPage(tab),"sleep-card");
       node.title=label;
       node.cardTab=tab;
       model.sleepArt(tab,node);
+      addPreviewGrips(node,tab);
       sleepers.set(tab,node);
     }
     model.styleCard(node,tab);
@@ -1337,7 +1443,7 @@
     return document.elementFromPoint(x,y);
   }
   model.hoveredCard=()=>{
-    const hit=pointerHit()?.closest(".live-card,.sleep-card,#fly .tile,#pins-sidebar .tree-row,#pins-sidebar .tree-pane");
+    const hit=pointerHit()?.closest(".live-card,.sleep-card,#fly .tile,#pins-sidebar .pins-grid .nav-card,#pins-sidebar .tree-row,#pins-sidebar .tree-pane");
     if (hit?.cardTab) return hit.cardTab;
     if (hit?.tab) return hit.tab;
     for (const [t,item] of panels) if (item.panel===hit && !item.out) return t;
@@ -1653,7 +1759,7 @@
         document.querySelector("#card-options:popover-open,.card-popup:popover-open")) return;
     if (document.querySelector("#pinned-cards:popover-open,#card-destinations:popover-open,#card-group-menu:popover-open")) return;
     if (model.ready && model.shortcut(e)==="sleep" && !document.querySelector("#close-card[open],#fly .flow-editor,#kivo-tour[open]")) {
-      const row=pointerHit()?.closest("#pins-sidebar .tree-row,#pins-sidebar .tree-pane");
+      const row=pointerHit()?.closest("#pins-sidebar .pins-grid .nav-card,#pins-sidebar .tree-row,#pins-sidebar .tree-pane");
       if (row?.cardTab) {
         e.preventDefault();
         e.stopImmediatePropagation();

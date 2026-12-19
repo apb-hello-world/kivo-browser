@@ -1,8 +1,9 @@
 // Flows runs in the privileged Firefox window, never in page content.
 (() => {
-  // Extension dialogs own their initial tab. Joining the shared workspace
-  // here can replace the dialog with the regular browser's Flows view.
-  if (document.documentElement.hasAttribute("web-extension-popup-window")) return;
+  // Match Firefox SessionStore's popup test. An auth window can start
+  // blank and navigate several times before reporting back to its opener.
+  if (document.documentElement.hasAttribute("popup-window") ||
+      document.documentElement.hasAttribute("web-extension-popup-window")) return;
   const { PageThumbs } = ChromeUtils.importESModule("resource://gre/modules/PageThumbs.sys.mjs");
   const { PrivateBrowsingUtils: privacy } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
   const link = document.createElement("link");
@@ -33,6 +34,7 @@
   document.documentElement.append(settingsSheet);
   Services.scriptloader.loadSubScript("chrome://browser/content/connections.js",window);
   Services.scriptloader.loadSubScript("chrome://browser/content/navigation.js",window);
+  Services.scriptloader.loadSubScript("chrome://browser/content/extension-recovery.js",window);
   if (!privacy.isWindowPrivate(window)) {
     for (const file of ["kivo-storage","files","kivo-backup","kivo-sync"])
       Services.scriptloader.loadSubScript("chrome://browser/content/"+file+".js",window);

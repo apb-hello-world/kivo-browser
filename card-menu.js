@@ -137,8 +137,6 @@
       const asleep=whole?group.pages.every(t=>t.hasAttribute("pending")):tab.hasAttribute("pending");
       item("sleep",(asleep?"Wake ":"Sleep ")+(whole?"split card":group?"page":"card"),
         ()=>whole?m.toggleTileSleep(tab):m.togglePageSleep(tab),m.keyLabel("sleep"));
-      if (m.isPinned(tab)) item("favorite",m.isFavorite(tab)?"Remove from favorites":"Favorite",
-        ()=>m.toggleFavorite(tab),m.isFavorite(tab)?"Hide from toolbar":"Show on toolbar");
       item("pin",(m.isPinned(tab)?"Unpin ":"Pin ")+(group?"split card":"card"),()=>m.togglePin(tab));
       el(box,"hr");
       item("note","Add linked note",()=>m.newNote(null,tab));

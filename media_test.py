@@ -42,8 +42,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
           return [img.naturalWidth,[...ctx.getImageData(0,0,1,1).data]];
         })""")
         print(colors)
-        assert js("return m.files.commands(m.noteBoxes()[1])[4][0]==='Hide frame'")
-        js("m.files.commands(m.noteBoxes()[1])[4][1]()")
+        js("m.files.commands(m.noteBoxes()[1]).find(([label])=>label==='Hide frame')[1]()")
         wait(js,"!!document.querySelector('.canvas-file[data-kind=video][data-plain]')")
         assert colors[0][1][0]>200 and colors[0][1][1]<50 and colors[1][1][1]>100 and colors[2]=='blob:'
         for i in [0,1,2]:

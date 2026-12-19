@@ -10,7 +10,7 @@ Run **dist/KivoSetup.exe** on x64 Windows to install Kivo for the current user. 
 
 To handle web links, open **Settings → Apps → Default apps → Kivo → Set default**. The installer registers HTTP, HTTPS, .htm and .html and leaves the choice to you. To remove the preview, close Kivo and use **Settings → Apps → Installed apps → Kivo → Uninstall**. This preserves the Kivo profile.
 
-This local test build is unsigned and has no automatic browser security updates. Keep sensitive browsing in an updated browser. Install a new build manually with Kivo closed.
+Local builds default to unsigned. Use signed installers for GitHub releases. Neither build receives automatic browser security updates. Keep sensitive browsing in an updated browser. Install a new build manually with Kivo closed.
 
 ### Install scope and migration
 
@@ -20,7 +20,11 @@ For an existing per-user installation, run `./packaging/compile.cmd profile-id` 
 
 Launch the Program Files copy explicitly and check your workspaces and extensions. Only after checking, remove the old per-user installation with its own uninstaller to clear the overriding user registrations. Recheck default apps and recreate any pinned shortcuts pointing to the old path.
 
-### Optional Windows signing
+### Windows release signing
+
+Use `./packaging/build.ps1 -Machine` for routine local testing and `./packaging/build.ps1 -Machine -Sign` for an all-users release. Publish only the verified `dist/KivoSetup-AllUsers-Signed.exe` from a successful run. Packaging does not upload anything.
+
+Signed builds check the runtime against `packaging/signing-inputs.json` before branding. On Firefox updates, review the executable and DLL inventory against the corresponding Mozilla artifacts before updating the SHA-256 hashes. The entry for `Kivo.exe` uses the original `firefox.exe` hash. For Preview 32 the other binaries come from the Firefox target ZIP, except `bin/minidumpwriter.exe` from the common tests archive. Preserve valid vendor signatures. Unsigned helpers and libraries are signed only in staging, leaving the development runtime untouched.
 
 Add `-Sign` to either packaging command after configuring Azure Artifact Signing. Use Windows SDK 10.0.26100.0 x64 and .NET 10. Extract the verified Microsoft.ArtifactSigning.Client 1.0.151 NuGet package to `dist/sign-1.0.151` and NSIS 3.13 to `dist/nsis-3.13`. The NSIS version bundled with MozillaBuild lacks the uninstaller signing hook.
 
@@ -111,9 +115,9 @@ Hover a card in the canvas or Flows and press **Ctrl+W**. Empty space does nothi
 
 Kivo settings lets you turn automatic sleep off or choose 5, 15, 30 (default), 60 or 120 minutes. Firefox unloads one eligible offscreen page at a time during idle checks. **Sleep inactive cards now** skips the time limit in this window. Visible cards, pins, busy pages, detected playback and calls, and pages with unload handlers or saved form data are protected. Pin a card to keep a background task running.
 
-Sleeping pages keep their canvas positions. Panning and zooming past one leaves it asleep. Click it, choose it from search or Flows, or zoom one step past 100% to align and wake it. A dim preview appears when a recent image of that document is available. Firefox restores the tab with its history and container. Unsaved application state in JavaScript can be lost on reload.
+Sleeping pages have dimmed grayscale icons in the sidebar and pinned grid. Hover over a card to check its sleep status. Sleeping pages keep their canvas positions. Panning and zooming past one leaves it asleep. Click it, choose it from search or Flows, or zoom one step past 100% to align and wake it. A dim preview appears when a recent image of that document is available. Firefox restores the tab with its history and container. Unsaved application state in JavaScript can be lost on reload.
 
-**Settings → General → On startup** controls which pages load when a session is restored. **Active card only** is the default. Only the selected page in each window loads immediately, including when a split card is selected. Pins and favorites remain available. **Previous state** reloads pages that were awake and leaves the others asleep. **All cards** lets Firefox load the entire session. These settings take effect on restart. A profile from an older version has no saved sleep markers, so use Active card only for its first launch.
+**Settings → General → On startup** controls which pages load when a session is restored. **Active card only** is the default. Only the selected page in each window loads immediately, including when a split card is selected. Pins remain available. **Previous state** reloads pages that were awake and leaves the others asleep. **All cards** lets Firefox load the entire session. These settings take effect on restart. A profile from an older version has no saved sleep markers, so use Active card only for its first launch.
 
 In the zoomed-out canvas, drag the right edge, bottom edge or lower-right corner of a simplified card to resize it. Resize snaps to the edges of other cards across expanded flows. Hold Shift to bypass snapping. The maximized header hides the alignment and connection controls. Back and forward appear when the page has history in that direction.
 
@@ -170,11 +174,13 @@ Open **⚙ Kivo settings** beside the plus button to change the default width, s
 
 Right-click the sidebar background or choose **Sidebar settings** from a sidebar card menu to set the edge, opening behavior, active card tracking and header and sidebar colors. **Use matching accent** updates the default accent while preserving flow and workspace overrides. **Reset frame** restores the native header and default sidebar. Hover a sidebar row to use the sleep or wake shortcut (Alt+Shift+Z) or close shortcut (Ctrl+W). The sleep shortcut targets a whole split card on its parent row and an individual page on its child row.
 
-Click the pin beside a card address to pin it. Click the toolbar pin to see all pins. Right-click a pin and choose **Favorite** to show its icon on the toolbar. **Remove from favorites** keeps the pin in the grid. Unpinning also clears its favorite status. Closing a pinned card individually always asks for confirmation. You can also hold the pin button, drag onto an icon and release to jump there. Release outside the grid or press Escape to cancel. Drag pins within the grid to reorder them. Hold **Shift** while dragging favorites on the toolbar. The order is shared across navigation surfaces and saved per workspace. **Configure pins** lists pins by flow with an × to unpin without closing the card.
+Click the pin beside a card address to add it to **Pinned** at the top of the Cards sidebar. The grid wraps across rows. Drag icons to reorder them within the workspace. Right-click a pin for card options. With the sidebar closed, click the toolbar pin or hold it and drag onto an icon to jump there. Release outside the grid or press Escape to cancel. **Configure pins** lists pins by flow with an × to unpin without closing the card. Closing a pinned card individually always asks for confirmation.
 
 ### Connections and the Cards sidebar
 
-Press **Alt+Shift+B** for the sidebar. **Cards** lists the current workspace by flow, including unpinned cards. Expand a split card to focus one page. Drag the inner edge to resize the sidebar. Pinned cards stay in their branches and have a small pin beside their title.
+Press **Alt+Shift+B** for the sidebar. Choose **All flows** or a single flow beside the workspace name. Pins stay available across the workspace. Unpinned cards appear under their flows. When a pin has connected children, a branch such as **From Reddit** keeps those links together. Expand a split card to focus one page. Drag the inner edge to resize the sidebar. The footer lets you collapse or expand the visible flows and create a card in the filtered flow or, with All flows selected, the current flow.
+
+Choose **Page** to fit a web card to the available window or **Canvas** to see cards on the dotted background. Switching views keeps the card’s position on the canvas.
 
 - Open a link in a new card (for example, Ctrl+click). When Firefox identifies an opener, Kivo adds a solid parent connection. A fresh Ctrl+T starts independently.
 - Drag the chain icon on a header or zoomed-out tile onto another card for a dashed **Related** connection. Click the icon to connect by name, jump to a connected card or remove a link. Lines appear when both endpoints are on the canvas.
@@ -183,7 +189,7 @@ Press **Alt+Shift+B** for the sidebar. **Cards** lists the current workspace by 
 - Use **…** on a parent to select and frame, organize, sleep, wake or close its branch. Branch actions include descendants in other flows. Related links stay independent. Closing a branch asks for confirmation.
 - Settings include **Connect links opened in new cards**, **Show connections on canvas** and **Follow active card in sidebar**. Turning off automatic connections preserves existing ones.
 
-**Kivo settings → General → Navigation** controls sidebar behavior and edge. Favorites that do not fit remain accessible in the pin grid. Always open reserves a column beside both Canvas and Flows. Shortcut and Auto-hide overlay the current view. Click a curved branch line to collapse its parent and the small plus to expand it again. Auto-hide responds to hovering along the chosen edge. Shortcut mode hides the edge handle.
+**Kivo settings → General → Navigation** controls sidebar behavior and edge. Always open reserves a column beside both Canvas and Flows. Shortcut and Auto-hide overlay the current view. Click a curved branch line to collapse its parent and the small plus to expand it again. Auto-hide responds to hovering along the chosen edge. Shortcut mode hides the edge handle.
 
 | Shortcut | Action |
 | --- | --- |

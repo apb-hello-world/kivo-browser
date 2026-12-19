@@ -10,8 +10,8 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT, ignore_cleanup_errors=True) as t
         js("""m.closeOverview(); window.resizeTo(1350,850); m.organize();
             window.subject=m.flows[0].tabs[1];
             m.widths.set(subject,2100); m.heights.set(subject,1200);
-            m.togglePin(subject);m.toggleFavorite(subject);""")
-        wait(js, "document.querySelector('#card-shortcuts button') && gBrowser.tabpanels.clientWidth<window.innerWidth")
+            m.togglePin(subject);""")
+        wait(js, "document.querySelector('#pins-sidebar .pins-grid button') && gBrowser.tabpanels.clientWidth<window.innerWidth")
 
         def check():
             wait(js, "m.isFitted(subject) && m.mounted(subject)")
@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT, ignore_cleanup_errors=True) as t
                     r.height>d.height-100 && r.bottom<=d.bottom+1 &&
                     m.widths.get(subject)===2100 && m.heights.get(subject)===1200""")
 
-        js("document.querySelector('#card-shortcuts button').click()")
+        js("document.querySelector('#pins-sidebar .pins-grid button').click()")
         check()
         js("window.resizeTo(1060,720)")
         check()
@@ -31,10 +31,22 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT, ignore_cleanup_errors=True) as t
         js("document.querySelector('.live-card[data-current] .card-align').click()")
         check()
         js("m.jumpCard(m.flows[0].tabs[0]);m.togglePageSleep(subject)")
-        wait(js,"subject.hasAttribute('pending')")
+        js("""window.sleepLink=()=>[...document.querySelectorAll('#pins-sidebar .nav-card')].find(b=>b.cardTab===subject);
+            window.sleepStyle=()=>{const b=sleepLink(),img=b?.querySelector('img');
+                if(!img)return false;
+                const css=window.getComputedStyle(img);
+                return b.title.includes('Sleeping') && b.getAttribute('aria-label').includes('Sleeping') &&
+                  !b.querySelector('i') && css.filter.includes('grayscale') && Number(css.opacity)<1;
+            }""")
+        wait(js,"subject.hasAttribute('pending') && sleepStyle() && sleepLink().closest('.pins-grid')")
+        js("m.togglePin(subject)")
+        wait(js,"sleepStyle() && sleepLink().closest('.tree-row')")
+        js("m.togglePin(subject)")
+        wait(js,"sleepStyle() && sleepLink().closest('.pins-grid')")
         js("[...document.querySelectorAll('#pins-sidebar .nav-card')].find(b=>b.cardTab===subject).click()")
         check()
-        print("PASS favorite, resize, Align and sleeping sidebar card")
+        wait(js,"!sleepLink().title.includes('Sleeping') && window.getComputedStyle(sleepLink().querySelector('img')).filter==='none'")
+        print("PASS pinned grid, resize, Align and sleeping sidebar card")
 
         addon=path/'test-addon'
         addon.mkdir()

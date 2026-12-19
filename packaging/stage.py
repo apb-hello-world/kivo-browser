@@ -1,6 +1,6 @@
 """Stage the local Firefox artifact without changing the development runtime."""
 from pathlib import Path
-import shutil, tempfile, re, ctypes as c, struct, json
+import shutil, tempfile, re, ctypes as c, struct, json, sys
 from ctypes import wintypes as w
 
 root=Path(__file__).resolve().parents[1]
@@ -23,6 +23,18 @@ for f in source.iterdir():
         shutil.copyfile(f,runtime/f.name)
 exe=runtime/'Kivo.exe'
 shutil.copyfile(source/'firefox.exe',exe)
+
+if '--release' in sys.argv:
+    if '--startup-probe' in sys.argv:
+        raise ValueError('Local diagnostics cannot be released')
+    # Validate the original Firefox executable before replacing its resources.
+    import hashlib
+    approved=json.loads((root/'packaging/signing-inputs.json').read_text())
+    actual={p.relative_to(runtime).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in runtime.rglob('*') if p.suffix.lower() in ('.exe','.dll')}
+    if actual != approved:
+        changes=sorted(k for k in actual.keys() | approved.keys() if actual.get(k)!=approved.get(k))
+        raise ValueError(f'Review changed Firefox signing inputs: {changes}')
 
 # Only update Windows branding resources on the unsigned development artifact.
 k=c.WinDLL("kernel32",use_last_error=True)
@@ -88,12 +100,16 @@ for i in range(icons):
     length,offset=struct.unpack_from('<II',ico,p+8)
     if ico[p] in [16,32,48,64,128]:
         (art/('icon%d.png'%ico[p])).write_bytes(ico[offset:offset+length])
+if '--startup-probe' in sys.argv:
+    from startup_probe import stage_probe
+    stage_probe(runtime)
 prefs=browser/'defaults/preferences/firefox-branding.js'
 with prefs.open('a',encoding='utf8') as out:
     for name,value in {'cardbrowser.flyMode':True,'ui.key.menuAccessKeyFocuses':False,
         'browser.privateWindowSeparation.enabled':False,'browser.firefoxbridge.enabled':False,'browser.shell.checkDefaultBrowser':False,'browser.aboutwelcome.enabled':False,
         'browser.startup.homepage_override.mstone':'ignore','browser.startup.firstrunSkipsHomepage':True,
         'browser.startup.page':3,'browser.tabs.hoverPreview.showThumbnails':True,
+        'browser.startup.preXulSkeletonUI':False,'browser.startup.blankWindow':False,
         'browser.newtabpage.activity-stream.asrouter.userprefs.cfr.features':False,
         'app.update.auto':False,'app.update.background.enabled':False,'app.update.url.manual':'about:blank',
         'app.update.url.details':'about:blank','browser.shell.defaultBrowserAgent.enabled':False,

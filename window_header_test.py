@@ -17,14 +17,14 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
                 const q=s=>w.document.querySelector(s), rect=s=>q(s).getBoundingClientRect();
                 return {width:w.innerWidth, height:rect('#navigator-toolbox').height,
                     back:rect('#back-button').width,url:w.getComputedStyle(q('#urlbar-container')).opacity,
-                    favorite:rect('#card-shortcuts button').width,
+                    pins:rect('#pins-button').width,
                     nav:rect('#nav-bar').top,flow:rect('#flow-dock').top};
             })""")
         def check():
             a,b=headers()
             print(a,b)
             assert b['width']>=850 and a['height']==b['height']
-            assert b['url']=='0' and b['back']==0 and b['favorite']>0
+            assert b['url']=='0' and b['back']==0 and b['pins']>0
             assert abs(b['nav']-b['flow'])<15
         check()
         js("window.two.document.querySelector('#fly .tile').click()")

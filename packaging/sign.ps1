@@ -20,6 +20,9 @@ if ($settings.Endpoint -notmatch '^https://[a-z0-9-]+\.codesigning\.azure\.net/?
 }
 if ($Check) { return }
 $file = (Resolve-Path -LiteralPath $Path).Path
+if ((Get-AuthenticodeSignature -LiteralPath $file).Status -ne 'NotSigned') {
+    throw "Refusing to overwrite an existing or invalid signature: $file"
+}
 & $sdk sign /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 /dlib $client /dmdf $metadata $file
 if ($LASTEXITCODE) { throw "Signing failed for $file" }
 & $sdk verify /pa /all /tw $file

@@ -26,12 +26,14 @@ user_pref("browser.newtabpage.activity-stream.asrouter.userprefs.cfr.features", 
 user_pref("browser.sessionstore.resume_from_crash", false);
 """
 
-def launch(profile, testing=False, desktop=False):
+def launch(profile, testing=False, desktop=False, *, purge=True):
     profile.mkdir(exist_ok=True)
     seed = not (profile / "prefs.js").exists()
     prefs = PREFS + 'user_pref("cardbrowser.seedDemo", '+str(seed).lower()+');\n'
     # Frontend-only builds can reuse the same Firefox build ID.
-    args = [str(EXE), "-purgecaches", "-no-remote", "-profile", str(profile)]
+    args = [str(EXE), "-no-remote", "-profile", str(profile)]
+    if purge:
+        args.append("-purgecaches")
     if testing:
         prefs += 'user_pref("marionette.port", 0);\n'
         if not desktop:

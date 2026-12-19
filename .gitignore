@@ -3,6 +3,9 @@
 /*
 !/.gitignore
 !/README.md
+!/mockups/
+/mockups/*
+!/mockups/pins.html
 !/PREVIEW-*.md
 !/FIREFOX-SPATIAL-NAVIGATION.md
 !/INVESTIGATION.md
@@ -27,6 +30,7 @@
 !/packaging/*.py
 !/packaging/build.ps1
 !/packaging/sign.ps1
+!/packaging/signing-inputs.json
 !/packaging/compile.cmd
 !/packaging/kivo.cpp
 !/packaging/kivo.rc

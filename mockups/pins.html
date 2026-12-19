@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kivo · Sidebar lab</title>
+<style>
+*{box-sizing:border-box} :root{color-scheme:dark;--mint:#75efd3;--line:#ffffff16;--dim:#a2afc3;--bg:#0d1320;--flow:#ff917d}
+body{margin:0;background:var(--bg);color:#edf1fb;font:14px/1.45 "Segoe UI",system-ui,sans-serif;overflow:hidden}
+button,select,input{font:inherit;color:inherit}button,select{cursor:pointer;border:1px solid transparent;background:none;border-radius:8px;padding:0}button:hover,select:hover{background-color:#ffffff0e}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--mint);outline-offset:1px}button:disabled{opacity:.36;cursor:default}svg{display:block;flex-shrink:0}.ic{width:17px;height:17px}.logo{width:20px;height:20px;display:inline-grid;flex:none;place-items:center}.logo svg{width:100%;height:100%}
+.flex,.btn,.group,.bar,.center{display:flex;align-items:center}.center,.btn{justify-content:center}.flex{gap:8px}.sp{flex:1;min-width:0}.cut{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}.btn{height:32px;min-width:32px;padding:0 8px;gap:7px;font-size:13px;font-weight:500}.round{border-radius:24px}.group{padding:3px;background:#080e19aa;border:1px solid var(--line);border-radius:10px;gap:2px}.group button{border-radius:7px;color:#b4bfd0;padding:0 13px}.group button[aria-pressed=true]{background:#2c3648;color:white;box-shadow:0 1px 5px #06091566;border-color:#ffffff10}
+.bar{height:66px;gap:16px;padding:0 22px;background:#161e2d;border-bottom:1px solid var(--line)}.brand{gap:11px;font-size:17px;font-weight:650;letter-spacing:-.4px}.brand svg{width:30px;height:30px}.sep{height:21px;width:1px;background:var(--line);margin:0 5px}.lab{color:var(--dim);font-size:14px;letter-spacing:0;font-weight:500}.bar .group{position:absolute;left:50%;transform:translateX(-50%)}.bar .group button{height:34px}.bar .group button[aria-pressed=true]{background:#21423f;color:#8cf6d9;border-color:#5cd1b745}.bar .group .ic{width:16px}.ghost{color:#c4cfdf}.help{background:#ffffff08;border-color:var(--line)}
+main{height:calc(100dvh - 66px);display:grid;grid-template-columns:var(--side,304px) minmax(0,1fr)}
+aside{display:flex;flex-direction:column;min-height:0;min-width:0;background:linear-gradient(165deg,#20293e 0%,#141e31 52%,#131d2e);position:relative;border-right:1px solid var(--line)}
+#sizer{position:absolute;right:-4px;top:0;bottom:0;width:8px;cursor:col-resize;z-index:9;touch-action:none}#sizer:hover{background:#77ebcf66}
+.home{padding:16px 16px 14px;gap:10px;font-size:16px;font-weight:600}.home>.ic{color:var(--mint);width:20px;height:20px}
+.filter{position:relative;display:flex;align-items:center;font-size:13px;min-width:0;max-width:64%;background:#ffffff07;border:1px solid #ffffff1a;border-radius:8px;gap:7px;padding:6px 9px;font-weight:500}.filter .ic{width:15px}.filter select{position:absolute;inset:0;width:100%;opacity:0}.filter:focus-within{outline:1px solid var(--mint)}option{background:#172132}
+#pins{padding:0 14px;overflow:auto;max-height:43%;flex-shrink:0}#pins:not(:empty){padding-bottom:13px;border-bottom:1px solid var(--line)}.cap{font-size:11px;letter-spacing:1.25px;color:var(--dim);font-weight:650;text-transform:uppercase;margin:0 2px 8px}.cap .ic{width:14px}.cap button{font-size:11px;min-width:22px;height:22px;padding:1px 4px}.tiles{display:grid;gap:6px;grid-template-columns:repeat(auto-fill,minmax(44px,1fr))}.tile{height:39px;display:grid;place-items:center;position:relative;background:linear-gradient(140deg,#ffffff0e,#ffffff06);border-color:#ffffff0d;border-radius:9px;transition:background-color .13s}.tile:hover{background-color:#ffffff14;border-color:#ffffff21}.tile.current{border-color:var(--c);background:color-mix(in srgb,var(--c) 14%,#172034);box-shadow:inset 0 0 0 .5px var(--c)}.tile .logo{width:21px;height:21px}.tile i{position:absolute;background:var(--c);width:5px;height:5px;bottom:4px;right:5px;border-radius:50%}
+#tree{padding:8px 12px 18px;overflow:auto;flex:1;min-height:0;scrollbar-gutter:stable}*{scrollbar-width:thin;scrollbar-color:#ffffff28 transparent}
+.flow{color:var(--c);font-weight:600;width:100%;height:35px;padding:0 5px;gap:7px;font-size:13px}.flow .ic{width:15px}.flow small{font-weight:500;margin-left:auto}.flow .act{width:6px;height:6px;border-radius:50%;background:currentColor}.section+.section{margin-top:6px}.section .tiles{margin:3px 3px 7px 7px}.row{display:flex;align-items:center;border-radius:7px;min-width:0;height:32px;color:#d0dbec;border:1px solid transparent}.row .btn{justify-content:start;flex:1;min-width:0;height:100%;font-weight:400;gap:9px}.row .logo{height:16px;width:16px}.row:hover{background:#ffffff0b}.row button:hover{background:transparent}.row.current{border-color:var(--c);color:white;background:color-mix(in srgb,var(--c) 10%,transparent)}.row .x{flex:0 0 25px;opacity:0;min-width:0;padding:3px}.x .ic{width:14px}.row:hover .x,.x:focus-visible{opacity:1}.x:hover{color:var(--mint)}.branch{position:relative;padding-left:19px;margin-left:12px}.branch:before{content:"";position:absolute;left:0;width:15px;height:50%;top:0;border-left:1px solid var(--c);border-bottom:1px solid var(--c);border-radius:0 0 0 7px}.branch:after{content:"";position:absolute;left:0;top:50%;height:50%;border-left:1px solid var(--c)}.branch:last-child:after{display:none}.origin{font-size:12px;color:var(--dim);padding:4px 7px;gap:7px}.origin .ic{width:14px;color:var(--c)}.origin.current{color:var(--c)}.muted{color:var(--dim);font-size:12px}.empty{padding:5px 10px 7px}.foot{padding:10px 13px;border-top:1px solid var(--line)}.foot .btn{font-size:13px;flex:1;justify-content:flex-start}.foot .btn:last-child{flex:0}.drawerBtn{width:100%;background:#ffffff09;border-color:var(--line);justify-content:start;height:40px}.drawerBtn b{color:var(--mint)}#drawer{position:absolute;z-index:7;background:#1a2538;box-shadow:0 16px 48px #0008;border:1px solid #ffffff26;border-radius:14px;left:10px;right:10px;top:113px;padding:14px;max-height:calc(100% - 126px);overflow:auto}
+#right{min-width:0;min-height:0;display:flex;flex-direction:column}.toolbar{background:#111928;padding:10px 16px;gap:9px;border-bottom:1px solid var(--line)}.toolbar .group{flex-shrink:0}.toolbar .group .btn{height:28px;font-size:12px;padding:0 10px}.address{height:34px;font-size:13px;color:#b9c6dc;background:#ffffff07;border:1px solid #ffffff0e;border-radius:8px;padding:0 10px;min-width:0;gap:10px}.address .logo{width:17px;height:17px}.address .btn{min-width:27px;height:27px;padding:4px}.on{color:var(--mint)}.address .on svg{fill:#75efd344}.toolbar>.btn{padding:5px}
+#view{position:relative;flex:1;min-height:0;overflow:auto;background:#0c121d}.page{max-width:1080px;margin:0 auto;padding:22px clamp(18px,4vw,62px) 50px}.sitehead{padding-bottom:15px;border-bottom:1px solid var(--line);margin-bottom:21px;gap:9px}.sitehead .logo{height:31px;width:31px}.sitename{letter-spacing:-.9px;font-size:23px;font-weight:680}.sub{font-size:13px;font-weight:600}.sub .logo{height:26px;width:26px}.sub .muted{font-weight:400}.sub .btn{margin-left:auto}.pill{border:1px solid var(--line);background:#ffffff06;color:#c0cce0;font-size:12px;padding:5px 10px;border-radius:22px}.pill .ic{width:14px;height:14px}.hero{border-radius:15px;overflow:hidden;position:relative;background:#233551}.hero>svg{width:100%;height:auto;max-height:47vh;min-height:180px;object-fit:cover}.hero .tag{position:absolute;bottom:14px;right:15px;background:#08131ec9;color:#fff;border-radius:20px;font-size:12px;padding:5px 11px;gap:5px}.tag .ic{width:14px}
+h1{font-size:clamp(21px,2vw,30px);line-height:1.22;margin:12px 0 17px;font-weight:650;letter-spacing:-.65px}.links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px}.link{border-radius:11px;border:1px solid var(--line);background:#ffffff05;padding:12px;gap:12px;text-align:left;min-width:0}.link .logo{width:27px;height:27px}.link span{display:block}.link .ic{color:var(--dim);width:16px}.link b{font-size:14px;font-weight:550}.link:hover{border-color:var(--mint)}.link:hover .ic{color:var(--mint)}.hint{color:#9eafc7;font-size:12px;margin-top:14px;gap:7px}.hint .ic{width:15px}.other{border-radius:14px;border:1px solid var(--line);margin-top:22px;padding:clamp(20px,4vw,50px);background:radial-gradient(ellipse at right top,color-mix(in srgb,var(--flow) 19%,transparent),transparent 70%),#141e2d}.other .logo{height:52px;width:52px}.other p{color:#b4bfd2}.other h1{margin-top:24px}.other .btn{border-color:#ffffff20}.backlink{font-size:13px;color:var(--flow);margin:2px 0 20px}
+#view.canvas{overflow:hidden;background:radial-gradient(#293245 1px,transparent 1px) 0 0/19px 19px,#0b111c}.canvasControls{position:absolute;z-index:2;left:16px;right:16px;top:14px;gap:10px;flex-wrap:wrap}.canvasControls .group{background:#161e2e}.canvasControls .btn{font-size:12px;padding:0 9px;height:28px}.canvasControls .muted{padding:0 8px}.desk{overflow:auto;position:absolute;inset:65px 0 0;touch-action:pan-x pan-y;cursor:grab}.desk:active{cursor:grabbing}.world{position:relative;transform-origin:0 0}.cluster{position:absolute;left:24px}.cluster h3{margin:0 0 10px;color:var(--c);font-size:16px}.card{width:172px;height:108px;background:linear-gradient(135deg,color-mix(in srgb,var(--c) 11%,#182130),#111a29);border:1px solid color-mix(in srgb,var(--c) 58%,transparent);position:absolute;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:9px;padding:10px;color:white;border-radius:11px}.card:hover,.card.current{outline:2px solid var(--c);outline-offset:2px}.card .logo{height:27px;width:27px}.card .cut{max-width:100%;font-size:13px}.card .ic{color:var(--c);position:absolute;top:7px;right:7px;width:14px}.card.tiny{width:52px;height:52px;transform:translate(60px,28px)}.card.tiny .cut,.card.tiny .ic{display:none}.cluster .muted{font-size:13px}
+#tip,#toast{pointer-events:none;position:fixed;z-index:20;background:#273448;border:1px solid #ffffff25;box-shadow:0 6px 25px #0006;border-radius:8px;padding:6px 10px;font-size:12px}#toast{bottom:24px;left:50%;transform:translateX(-50%);font-size:13px;padding:10px 18px}
+dialog{width:min(480px,92vw);background:#192336;color:white;border:1px solid #ffffff20;border-radius:18px;padding:24px;box-shadow:0 20px 70px #0009}dialog::backdrop{background:#050914b8;backdrop-filter:blur(4px)}dialog h2{font-size:20px;letter-spacing:-.4px;margin:0 0 12px}dialog p{color:#c1cde0}dialog .btn{background:var(--mint);color:#0a2930;font-weight:650;margin-left:auto;padding:0 16px}dialog input{border:1px solid var(--line);border-radius:8px;padding:11px;background:#101928;width:100%;margin:8px 0 16px}
+[hidden]{display:none!important}
+@media(max-width:1000px){.lab,.sep,.wide{display:none}.bar{padding:0 12px;gap:10px}.bar .group{position:static;transform:none}.bar .group button{padding:0 8px}.bar .sp{flex:1}.page{padding:20px}.toolbar{padding:10px;gap:4px}.link{gap:7px}.link .logo{width:20px;height:20px}main{grid-template-columns:var(--side,266px) minmax(0,1fr)}}
+@media(max-width:780px){.links{grid-template-columns:1fr}.toolbar .group .btn{padding:0 6px}.toolbar .group .ic,.bar .group .ic,.brand span,.toolbar>.btn{display:none}.brand svg{width:22px}.bar .group button{font-size:12px}.bar{gap:5px}.page{padding:14px}.canvasControls{left:6px;right:6px}.canvasControls .group{margin-bottom:0}.desk{top:94px}}
+@media(max-width:620px){main{display:block;overflow:auto;scroll-snap-type:y proximity}aside,#right{height:100%;scroll-snap-align:start}.bar .group button{padding:0 5px;font-size:11px}.bar{padding:0 6px}.bar>.btn{padding:3px;min-width:24px}.brand,#sizer{display:none}.home{padding:12px}.tiles{grid-template-columns:repeat(auto-fill,minmax(49px,1fr))}#toTree{display:flex!important}.toolbar{position:sticky;top:0}.address{padding:0 5px}.bar .group{flex:auto}.bar .group button{flex:1;white-space:nowrap}}
+.tiles{grid-template-columns:repeat(auto-fill,minmax(40px,1fr))}
+@media(max-height:800px){.tile{height:34px}.tiles{gap:5px}}
+@media(hover:none){.row .x{opacity:.7}}
+.logo svg{overflow:visible}
+</style></head>
+<body><header class="bar"><div class="brand flex"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 336 336" width="336" height="336" role="img" aria-label="Kivo">
+  <defs>
+    <linearGradient id="mint" x1="0.19" y1="0" x2="0.79" y2="1">
+      <stop stop-color="#a1fcda"/>
+      <stop offset=".38" stop-color="#75f9ca"/>
+      <stop offset=".65" stop-color="#4df1c0"/>
+      <stop offset="1" stop-color="#00c39c"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#mint)" fill-rule="evenodd" d="
+    M2 36 Q2 3 37 3 H88 Q125 3 125 39 V90
+    L198 17 Q213 3 234 3 H304 C331 3 341 29 323 51
+    L231 164 L325 280 C344 303 334 333 305 333
+    H231 Q211 333 197 318 L125 245 V297 Q125 333 89 333
+    H37 Q2 333 2 298 Z
+    M123 108 C126 141 145 161 179 164 C145 167 126 187 123 220
+    C120 187 101 167 67 164 C101 161 120 141 123 108 Z"/>
+</svg>
+<span>Kivo</span><div class="sep"></div><span class="lab">Sidebar lab</span></div>
+<div id="choices" class="group"></div><div class="sp"></div><button class="btn ghost" data-act="reset" aria-label="Reset demo" title="Reset demo"></button><button class="btn help" data-act="help" aria-label="How to try it"></button></header>
+<main><aside><div id="home" class="home flex"></div><div id="pins"></div><div id="tree"></div><div id="foot" class="foot flex"></div><div id="drawer" hidden></div><div id="sizer" title="Drag to resize sidebar"></div></aside>
+<section id="right"><div class="toolbar flex" id="tools"></div><div id="view"></div></section></main>
+<dialog id="modal"></dialog><div id="tip" hidden></div><div id="toast" hidden></div>
+<script>
+const $=s=>document.querySelector(s),icons={
+grid:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+rows:'M4 4h16M4 9h6v4H4zM14 9h6v4h-6zM4 18h16',
+drawer:'M3 4h18v16H3zM10 4v16M6 9h1M6 13h1',
+pin:'M15 3l6 6-3 1-4 5v4l-9-9h4l5-4zM10 14l-7 7',
+home:'M3 10l9-7 9 7v10h-7v-6h-4v6H3z',back:'M20 12H4m7-7-7 7 7 7',next:'M4 12h16m-7-7 7 7-7 7',
+plus:'M5 12h14M12 5v14',x:'M6 6l12 12M6 18 18 6',down:'M6 9l6 6 6-6',right:'M9 6l6 6-6 6',
+page:'M3 4h18v16H3zM3 9h18',flow:'M3 6h18M3 12h12M3 18h7',
+out:'M6 18 18 6M7 6h11v11',reset:'M4 10a8 8 0 1 1 1 7M4 4v6h6',
+help:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M9 9a3 3 0 1 1 4 3c-1 0-1 1-1 2M12 17h.01',
+branch:'M6 4v8q0 4 4 4h9m-4-4 4 4-4 4',minus:'M5 12h14',arrows:'M7 3l5 5 5-5M7 21l5-5 5 5',
+map:'M19 10q0 5-7 12-7-7-7-12a7 7 0 1 1 14 0M14 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
+canvas:'M3 4h7v9H3zM14 4h7v5h-7zM14 13h7v7h-7zM3 17h7v3H3z',circle:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 8v.2m0 3v5'}
+const ic=n=>`<svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[n]}"/></svg>`
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;').replaceAll('>','&gt;')
+const marks={
+Web:'<g stroke="#aabbd5" fill="none" stroke-width="1.7"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.6" ry="10"/><path d="M2 12h20"/></g>',
+Linear:'<circle cx="12" cy="12" r="11" fill="#8a8dfa"/><path d="M1 7l16 16M1 13l10 10M2 2l20 20" fill="none" stroke="#242d41" stroke-width="2"/>',
+Seerr:'<circle cx="12" cy="12" r="11" fill="#8272e4"/><circle cx="12" cy="12" r="7.5" fill="#29283d"/><path d="M5 12a7 7 0 1 0 7-7" stroke="#cec5ff" stroke-width="2" fill="none"/>',
+Steam:'<circle cx="12" cy="12" r="12" fill="#215785"/><g fill="none" stroke="white"><circle cx="16" cy="8" r="4" stroke-width="2"/><circle cx="9" cy="16" r="3"/><path d="M1 13l8 3 5-6" stroke-width="3"/></g>',
+Reddit:'<circle cx="12" cy="12" r="12" fill="#ff510d"/><path d="M12 11l2-6 5 1" stroke="white" stroke-width="1.4" fill="none"/><g fill="#fff"><circle cx="19" cy="6" r="1.6"/><circle cx="5" cy="12" r="2.1"/><circle cx="19" cy="12" r="2.1"/><ellipse cx="12" cy="14" rx="8" ry="5.6"/></g><path d="M8.6 13h.2m6.4 0h.2" stroke="#fd4900" stroke-width="2.7" stroke-linecap="round"/><path d="M9 16q3 2.5 6 0" fill="none" stroke="#fd4900"/>',
+YouTube:'<rect y="4" width="24" height="16" rx="5" fill="#ff1634"/><path d="M10 8v8l7-4z" fill="white"/>',
+'Proton Mail':'<path fill="#aa91ff" d="M1 4l11 8L23 4v15H1z"/><path fill="#7154ea" d="M1 4l11 8v7H1z"/><path fill="#ece6ff" d="M1 4l11 8 11-8v4l-11 8L1 8z"/>',
+ChatGPT:Array.from({length:6},(_,i)=>`<path transform="rotate(${60*i} 12 12)" d="M8 12V7a5 5 0 0 1 9-3" stroke="#f1f5f9" stroke-width="1.65" fill="none"/>`).join('')+'<path d="M8 10l4-2 4 2v4l-4 2-4-2z" fill="none" stroke="white" stroke-width="1.5"/>',
+Spotify:'<circle cx="12" cy="12" r="11.6" fill="#1ed760"/><path d="M5 8q7-2 14 1.4M6 12q6-2 12 1M7 15.5q5-1.4 10 1" stroke="#071f16" stroke-linecap="round" stroke-width="2" fill="none"/>',
+'Plex':'<rect width="24" height="24" rx="5" fill="#14151b"/><path d="M8 3h5l6 9-6 9H8l6-9z" fill="#ffc040"/>',
+Tailscale:Array.from({length:9},(_,i)=>`<circle cx="${5+i%3*7}" cy="${5+Math.floor(i/3)*7}" r="2.65" fill="white" opacity="${[3,4,5,7].includes(i)?1:.33}"/>`).join(''),
+Figma:'<rect x="5" y="1" width="14" height="7" rx="3.5" fill="#ff7865"/><path d="M12 1v7H8.5a3.5 3.5 0 0 1 0-7" fill="#f24e1e"/><circle cx="15.5" cy="11.5" r="3.5" fill="#1abcfe"/><rect x="5" y="8" width="7" height="7" rx="3" fill="#a259ff"/><circle cx="8.5" cy="18.5" r="3.5" fill="#0acf83"/>',
+Drive:'<path fill="#46b777" d="M9 2h6L6 18H0z"/><path fill="#ffcf42" d="M9 2h6l9 16h-6z"/><path fill="#5097ff" d="M3 15h18l3 3-2 3H2l-2-3z"/>',
+GitHub:'<circle cx="12" cy="12" r="11.6" fill="white"/><path d="M8 23v-3q-4 1-5-4 3 3 5 2l1-1Q3 16 5 9L5 5l4 2q3-1 6 0l4-2v4q2 7-5 8l1 2v4" fill="#171c28"/>',
+Immich:['#f55775','#f5b24a','#75c95b','#26a3de','#776afa'].map((c,i)=>`<ellipse cx="12" cy="6" rx="3.5" ry="6" transform="rotate(${72*i} 12 12)" fill="${c}"/>`).join(''),
+AllTrails:'<rect width="24" height="24" rx="7" fill="#b8f263"/><path d="M3 18l7-13 4 8 3-5 5 10z" fill="#174e39"/>',
+Maps:'<path d="M12 23Q3 13 3 9a9 9 0 0 1 18 0q0 4-9 14" fill="#56c28e"/><path d="M3 9a9 9 0 0 1 14-7L5 14" fill="#538dff"/><circle cx="12" cy="9" r="4" fill="#fff"/>',
+Memos:'<circle cx="12" cy="12" r="11" fill="#f7f8fb"/><path fill="#222a3e" d="M4 16V7l5 4 3-5 3 5 5-4v9h-3v-4l-3 3-2-4-2 4-3-3v4z"/>',
+'Plex Dash':'<rect width="24" height="24" rx="6" fill="#0c111b"/><path d="M1 13h6l2-6 4 11 2-7 2 2h6" stroke="#ffba44" stroke-width="2" fill="none"/>'}
+function logo(k){let col=({Calendar:'#507ff0',Seerr:'#7562cc',NAS:'#5581a0',Audiobookshelf:'#bf8552',Tautulli:'#db714c',Notion:'#e6e9ef',Linear:'#696bed',MDN:'#167fba',Booking:'#2356b0',Steam:'#466999',Strava:'#eb5b1b',Letterboxd:'#279b9e'})[k]||'#465b7a'
+let text=({Calendar:'19',NAS:'NAS',Audiobookshelf:'♫',Tautulli:'◈',Linear:'◒',Seerr:'◕',MDN:'M',Strava:'▲'})[k]||k[0]
+return `<span class="logo"><svg viewBox="0 0 24 24" aria-hidden="true">${marks[k]||`<rect width="24" height="24" rx="6" fill="${col}"/><text x="12" y="17" font-weight="750" font-size="${text.length>2?9:14}" fill="${k==='Notion'?'black':'white'}" text-anchor="middle">${text}</text>`}</svg></span>`}
+
+const flows=[
+['Default','#70eed2','Proton Mail|ChatGPT|Memos','Browser design ideas|Local weather'],
+['Entertainment','#ff9088','YouTube|Reddit|Spotify','Watch later'],
+['ATD','#ffbc72','Seerr|Plex|Plex Dash|Immich|NAS|Tailscale|Audiobookshelf|Tautulli','Server documentation|Deployment checklist'],
+['Design','#c6a2ff','Figma','Icon references|Layout inspiration'],
+['Development','#82baff','GitHub|Linear','Release notes|Pull requests'],
+['Travel','#61dcca','Maps','Weekend itinerary'],
+['Work','#fac387','Drive|Calendar','Team updates|Quarterly report'],
+['Outdoors','#b7da7b','AllTrails','Day hikes|Packing list'],
+['Reading','#ea99c6','Notion','Saved articles'],
+['Games','#abb3ff','Steam','Community guides']]
+const layouts=['One grid','Flow grids','Pin drawer']
+let data,layout,filter,collapsed,active,hist,pos,canvas,pinMode,open,drawer,zoom,serial,notice,order
+function reset(){
+ $('#toast').hidden=true
+ data=[];serial=0;filter=-1;collapsed=new Set();layout=0;canvas=false;pinMode=0;drawer=false;open=true;zoom=.86
+ flows.forEach(([n,c,p,t],f)=>{for(let k of p.split('|'))add(k,f,true,k);for(let k of t.split('|'))add(k,f,false,'Web')})
+ order=data.filter(x=>x.pin).map(x=>x.id)
+ active=data.find(x=>x.k==='Reddit');hist=[active.id];pos=0
+ add('Canadian Rockies photo guide',1,false,'Maps',active.id)
+ document.documentElement.style.removeProperty('--side');render();$('#tree').scrollTop=0;$('#pins').scrollTop=0
+}
+function add(name,f,pin,k,parent=null){const x={id:++serial,name,f,pin,k,parent};data.push(x);return x}
+const get=id=>data.find(x=>x.id===+id), kids=x=>data.filter(y=>y.parent===x.id&&!y.pin)
+const pins=()=>order.map(get).filter(x=>x?.pin)
+const color=x=>flows[x.f][1]
+function btn(a,i,t='',label='',cls=''){return `<button data-act="${a}" class="btn ${cls}" ${label?`title="${esc(label)}" aria-label="${esc(label)}"`:''}>${ic(i)}${t}</button>`}
+function group(a,items,pick){return items.map(([i,n],j)=>`<button class="btn" data-act="${a}:${j}" aria-pressed="${pick===j}">${i?ic(i):''}${n}</button>`).join('')}
+function tiles(items){return `<div class="tiles">${items.map(x=>`<button aria-label="${esc(x.name)}" draggable="true" data-pin="${x.id}" data-act="go:${x.id}" style="--c:${color(x)}" class="tile ${active===x?'current':''}">${logo(x.k)}${kids(x).length?'<i></i>':''}</button>`).join('')}</div>`}
+function row(x){return `<div class="row ${x===active?'current':''}"><button data-act="go:${x.id}" class="btn" title="${esc(x.name)}">${logo(x.k)}<span class="cut">${esc(x.name)}</span></button>${btn('pin:'+x.id,'pin','','Pin '+x.name,'x')}${btn('close:'+x.id,'x','','Close '+x.name,'x')}</div>${branches(x)}`}
+function branches(x){return kids(x).map(y=>`<div class="branch">${row(y)}</div>`).join('')}
+function renderTree(){
+ let all=pins(),global=layout!==1
+ const cap=`<div class="flex cap">${ic('pin')}Pinned <span>${all.length}</span><div class="sp"></div>${btn(layout===2?'drawer':'fold',layout===2?'x':open?'down':'right','',layout===2?'Close drawer':'Toggle pins')}</div>`
+ $('#pins').innerHTML=layout===2?`<button class="btn drawerBtn" data-act="drawer">${ic('grid')}Pinned cards<div class="sp"></div><b>${all.length}</b>${ic('right')}</button>`:global?cap+(open?tiles(all):''):''
+ $('#drawer').hidden=!drawer;$('#drawer').innerHTML=drawer?cap+tiles(all):''
+ $('#tree').innerHTML=flows.map(([name,c],f)=>{
+ if(filter!==-1&&f!==filter)return ''
+ const own=all.filter(x=>x.f===f),un=data.filter(x=>x.f===f&&!x.pin),fold=collapsed.has(f)
+ const parents=own.filter(x=>kids(x).length).map(x=>`<div><button class="origin flex ${x===active?'current':''}" data-act="go:${x.id}">${ic('branch')}<span class="cut">From ${esc(x.name)}</span></button>${branches(x)}</div>`).join('')
+ return `<div class="section" style="--c:${c}"><button class="flex flow" data-act="toggle:${f}" aria-expanded="${!fold}">${ic(fold?'right':'down')}${name}${active.f===f?'<i class="act"></i>':''}<small>${global?un.length:own.length+un.length}</small></button>${fold?'':(!global?tiles(own):'')+parents+un.filter(x=>!get(x.parent)).map(row).join('')+(!un.length&&global?'<div class="empty muted">No open links</div>':'')}</div>`}).join('')
+}
+function render(){
+ $('#tip').hidden=true
+ document.documentElement.style.setProperty('--flow',color(active))
+ $('#choices').innerHTML=group('layout',layouts.map((n,i)=>[['grid','rows','drawer'][i],n]),layout)
+ $('[data-act=reset]').innerHTML=ic('reset')+'<span class="wide">Reset</span>'
+ $('[data-act=help]').innerHTML=ic('help')+'<span class="wide">How to try it</span>'
+ $('#home').innerHTML=ic('home')+`Home<div class="sp"></div><label class="filter">${ic('flow')}<span class="cut">${filter<0?'All flows':flows[filter][0]}</span>${ic('down')}<select aria-label="Filter by flow" id="filter">${['All flows',...flows.map(f=>f[0])].map((n,i)=>`<option value="${i-1}" ${i-1===filter?'selected':''}>${n}</option>`).join('')}</select></label>`
+ renderTree()
+ $('#foot').innerHTML=btn('new','plus','New card')+btn('collapse','arrows','',collapsed.size?'Expand all flows':'Collapse all flows')
+ $('#tools').innerHTML=`<button class="btn" style="display:none" id="toTree" data-act="tree">${ic('drawer')}</button><button class="btn" title="Back" data-act="back" ${pos?'':'disabled'}>${ic('back')}</button><button class="btn" title="Forward" data-act="next" ${pos===hist.length-1?'disabled':''}>${ic('next')}</button><div class="address flex sp">${logo(active.k)}<span class="cut sp">${esc(active.name)}</span><span class="wide" style="color:var(--flow);font-size:12px">${flows[active.f][0]}</span>${btn('pin:'+active.id,'pin','',active.pin?'Unpin card':'Pin card',active.pin?'on':'')}</div><div class="group">${group('view',[['page','Page'],['canvas','Canvas']],+canvas)}</div>`
+ const v=$('#view');v.className=canvas?'canvas':'';v.innerHTML=canvas?board():page();v.scrollTop=0
+ if(canvas){const desk=$('.desk');desk.scrollTop=0;desk.scrollLeft=0}
+}
+const rock='Last light over the Canadian Rockies'
+function link(k,title,desc,i){return `<button class="link flex" data-act="link:${i}">${logo(k)}<span class="sp"><b class="cut" style="display:block">${title}</b><span class="muted cut">${desc}</span></span>${ic('out')}</button>`}
+function links(){return active.k==='Reddit'?[['AllTrails','Lake Agnes trail map','AllTrails'],['Maps','Moraine Lake viewpoint','Maps']]:[['Memos','Field notes','Reading list'],['Drive','Reference photos','Shared folder']]}
+function page(){
+ let x=active,parent=get(x.parent),reddit=x.k==='Reddit'
+ return `<div class="page"><div class="sitehead flex">${logo(x.k)}<span class="sitename cut">${reddit?'reddit':esc(x.name)}</span><div class="sp"></div><span class="pill flex">${ic('flow')}${flows[x.f][0]}</span></div>
+ ${parent?btn('go:'+parent.id,'back','Back to '+esc(parent.name),'','backlink'):''}
+ ${reddit?`<div class="sub flex">${logo('AllTrails')}r/EarthPorn <span class="muted">· &nbsp; u/northlight &nbsp; · &nbsp; 3h ago</span></div><h1>${rock}</h1><div class="hero">${art}<span class="tag flex">${ic('map')} Banff, Alberta</span></div>`:
+ `<div class="other">${logo(x.k)}<h1>${esc(x.name)}</h1><p>${x.pin?'Pinned in':'Browsing in'} ${flows[x.f][0]}${filter>=0&&filter!==x.f?' · Sidebar stays on '+flows[filter][0]:''}</p>${btn('pin:'+x.id,'pin',x.pin?'Unpin this card':'Pin this card')}</div>`}
+ <div class="links">${links().map((a,i)=>link(...a,i)).join('')}</div>
+ <div class="hint flex">${ic('branch')}Open a link to add a child card under ${esc(x.name)}.</div></div>`
+}
+function board(){
+ let y=0,cols=Math.max(2,Math.floor(($('#right').clientWidth/zoom-44)/188))
+ let html=flows.map(([name,c],f)=>{
+ let cards=data.filter(x=>x.f===f),h=y;y+=Math.ceil(cards.length/cols)*122+64
+ return `<div class="cluster" style="top:${h}px;--c:${c}"><h3>${name} <span class="muted"> · ${cards.filter(x=>!x.pin||pinMode!==2).length}</span></h3>${cards.map((x,i)=>x.pin&&pinMode===2?'':`<button title="${esc(x.name)}" data-act="go:${x.id}" class="card ${x===active?'current':''} ${x.pin&&pinMode===1?'tiny':''}" style="left:${i%cols*188}px;top:${35+Math.floor(i/cols)*122}px">${logo(x.k)}<span class="cut">${esc(x.name)}</span>${x.pin?ic('pin'):''}</button>`).join('')}</div>`}).join('')
+ return `<div class="canvasControls flex"><div class="group"><span class="muted">Pins</span>${group('mode',[[null,'Cards'],[null,'Icons'],[null,'Hidden']],pinMode)}</div><div class="sp"></div><div class="group">${btn('minus','minus','','Zoom out')}<span class="muted">${Math.round(zoom*100)}%</span>${btn('plus','plus','','Zoom in')}</div></div><div class="desk"><div class="world" style="zoom:${zoom};height:${y}px;width:${cols*188+40}px">${html}</div></div>`
+}
+
+function toast(t){clearTimeout(notice);$('#toast').textContent=t;$('#toast').hidden=false;notice=setTimeout(()=>$('#toast').hidden=true,2200)}
+function go(x,push=true){
+ if(push){hist.splice(pos+1);hist.push(x.id);pos++}
+ active=x;canvas=false;drawer=false;render()
+ if(matchMedia('(max-width:620px)').matches)$('#right').scrollIntoView()
+}
+function pin(x){
+ x.pin=!x.pin;order=order.filter(i=>i!==x.id);if(x.pin)order.push(x.id)
+ toast((x.pin?'Pinned ':'Unpinned ')+x.name+' · '+flows[x.f][0]);render()
+}
+function showModal(make){
+ const m=$('#modal');m.innerHTML=make?`<form><h2>New card in ${flows[filter<0?active.f:filter][0]}</h2><label>Card title<input maxlength="60" autofocus required placeholder="Weekend research"></label><div class="flex"><button type="button" data-act="dismiss">Cancel</button><button class="btn">Create card</button></div></form>`:
+ `<h2>Try the same pins three ways</h2><p><b>One grid</b> keeps every pin above your flows. <b>Flow grids</b> puts each pin only in its own flow. <b>Pin drawer</b> gives you a single collection you can put away.</p><p>Choose a flow beside Home. Try opening a pin from another flow. Your sidebar stays put.</p><p>Open Reddit and try the trail map. Its link appears under Entertainment. Close the child with × to remove it.</p><p>Drag pins to reorder them. Use the pin in the page bar to pin or unpin. Drag the sidebar edge to try different widths.</p><p>Switch to Canvas to compare full cards, icons and hidden pins. The flow filter applies only to the sidebar.</p><p class="muted">Illustrative data only. Changes last until you reset or reload.</p><button class="btn" data-act="dismiss">Got it</button>`
+ m.showModal()
+ if(make)m.querySelector('form').onsubmit=e=>{e.preventDefault();let val=m.querySelector('input').value.trim();if(!val)return;m.close();let f=filter<0?active.f:filter;collapsed.delete(f);go(add(val,f,false,'Web'))}
+}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('[data-act]')
+ if(!b){if(drawer&&!e.target.closest('#drawer')){drawer=false;renderTree()}return}
+ let [a,j]=b.dataset.act.split(':');j=+j;const x=get(j)
+ let d=$('.desk'),scroll=d?.scrollTop||0
+ if(a==='layout'){layout=j;drawer=layout===2;open=true;$('#tree').scrollTop=0}
+ if(a==='view')canvas=!!j
+ if(a==='mode')pinMode=j
+ if(a==='plus'||a==='minus')zoom=Math.min(1.4,Math.max(.36,zoom+(a==='minus'?-.1:.1)))
+ if(a==='help'||a==='new')return showModal(a==='new')
+ if(a==='dismiss')return $('#modal').close()
+ if(a==='reset')return reset()
+ if(a==='tree')return $('aside').scrollIntoView()
+ if(a==='drawer'){drawer=!drawer;return renderTree()}
+ if(a==='fold'){open=!open;return renderTree()}
+ if(a==='toggle'){collapsed.has(j)?collapsed.delete(j):collapsed.add(j);return renderTree()}
+ if(a==='collapse'){collapsed=collapsed.size?new Set():new Set(flows.map((_,i)=>i));return render()}
+ if(a==='go')return go(x)
+ if(a==='next'||a==='back')return go(get(hist[pos+=a==='next'?1:-1]),false)
+ if(a==='pin'){pin(x);if(canvas)$('.desk').scrollTop=scroll;return}
+ if(a==='link'){
+ let [k,n]=links()[j],p=active,child=kids(p).find(x=>x.name===n)||add(n,p.f,false,k,p.id)
+ collapsed.delete(p.f);go(child)
+ if(filter!==-1&&p.f!==filter)toast('Child added in '+flows[p.f][0])
+ else $('#tree .row.current')?.scrollIntoView({block:'nearest'})
+ return
+ }
+ if(a==='close'){
+ let p=get(x.parent)
+ data.filter(y=>y.parent===x.id).forEach(y=>y.parent=x.parent)
+ data=data.filter(y=>y!==x)
+ let before=hist.slice(0,pos+1).filter(id=>id!==x.id);hist=hist.filter(id=>id!==x.id);pos=before.length-1
+ if(active===x)return go(p||data[0])
+ return renderTree()
+ }
+ render()
+ if(canvas&&d)$('.desk').scrollTop=scroll
+})
+document.onchange=e=>{if(e.target.id==='filter'){filter=+e.target.value;drawer=false;collapsed.delete(filter);render();$('#tree').scrollTop=0}}
+document.onkeydown=e=>{if(e.key==='Escape'&&drawer){drawer=false;renderTree()}}
+let dragged
+document.ondragstart=e=>{let b=e.target.closest('.tile');if(b){dragged=get(b.dataset.pin);e.dataTransfer.setData('text/plain',dragged.name);$('#tip').hidden=true}}
+document.ondragover=e=>{let t=e.target.closest('.tile');if(t&&dragged&&(layout!==1||get(t.dataset.pin).f===dragged.f))e.preventDefault()}
+document.ondrop=e=>{let t=e.target.closest('.tile');if(!t||!dragged)return;e.preventDefault();let i=order.indexOf(+t.dataset.pin);order.splice(order.indexOf(dragged.id),1);order.splice(i,0,dragged.id);renderTree()}
+document.ondragend=()=>dragged=null
+document.onmouseover=e=>{let b=e.target.closest('.tile'),t=$('#tip');if(!b||dragged){t.hidden=true;return}
+ let x=get(b.dataset.pin),r=b.getBoundingClientRect();t.textContent=x.name+' · '+flows[x.f][0];t.hidden=false;t.style.top=Math.min(innerHeight-42,r.bottom+6)+'px';t.style.left=Math.max(5,Math.min(innerWidth-t.offsetWidth-5,r.left+r.width/2-t.offsetWidth/2))+'px'}
+document.addEventListener('scroll',()=>$('#tip').hidden=true,true)
+$('#sizer').onpointerdown=e=>{e.preventDefault();const el=e.target;el.setPointerCapture(e.pointerId);el.onpointermove=e=>document.documentElement.style.setProperty('--side',Math.min(innerWidth*.48,Math.max(235,e.clientX))+'px');el.onlostpointercapture=()=>{el.onpointermove=null;if(canvas)render()}}
+$('#view').onpointerdown=e=>{let d=e.target.closest('.desk');if(!d||e.target.closest('button'))return;let {clientX:x,clientY:y}=e,l=d.scrollLeft,t=d.scrollTop;d.setPointerCapture(e.pointerId);d.onpointermove=e=>{d.scrollLeft=l+x-e.clientX;d.scrollTop=t+y-e.clientY};d.onlostpointercapture=()=>d.onpointermove=null}
+function scene(){
+ let seed=47,r=()=>((seed=seed*16807%2147483647)/2147483647)
+ const trees=(x,y,n,dir)=>Array.from({length:n},(_,i)=>{
+ let t=i/n,h=8+Math.pow(1-t,2)*(55+100*r()),u=x+dir*420*t,v=y+Math.sin(t*2)*10
+ return `<use href="#fir" transform="translate(${u} ${v}) scale(${h/100})"/>`}).join('')
+ const glints=Array.from({length:350},()=>{let y=r()*150;return `<path d="M${r()*1000} ${300+y}h${r()*75}" stroke="${r()>.5?'#fed593':'#63d8d7'}" opacity="${r()*.28}"/>`}).join('')
+ return `<svg viewBox="0 0 1000 450" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Illustrated alpine lake at sunset">
+ <defs>
+ <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#5269a0"/><stop offset=".26" stop-color="#eb918b"/><stop offset=".49" stop-color="#ffcc91"/><stop offset=".8" stop-color="#f7ae73"/></linearGradient>
+ <linearGradient id="water" x2="0" y2="1"><stop stop-color="#f6b181"/><stop offset=".5" stop-color="#679aa6"/><stop offset="1" stop-color="#12455a"/></linearGradient>
+ <linearGradient id="rock" x2=".35" y2="1"><stop stop-color="#914c5c"/><stop offset="1" stop-color="#343456"/></linearGradient>
+ <path id="fir" d="M0 0v-100L-8-71l5-2-11 23 6-3-10 20 8-4-13 24 10-4-13 16h50L11-18l9 3-13-25 9 5-12-20 8 4-10-24 6 4L0-100"/>
+ <filter id="grain"><feTurbulence baseFrequency=".68" numOctaves="3" stitchTiles="stitch"/></filter>
+ <g id="ridge">
+ <path fill="#bb7180" d="M0 210L120 100 210 190 356 112 423 183 470 152 562 214 686 129 811 212 980 88 1000 300H0Z"/>
+ <path fill="url(#rock)" d="M0 56l60 30 45-24 24 22 22-4 34 47 30 4 94 82 47 7 60 53 124 22H0z"/>
+ <path fill="#fa9c78" d="M0 55L59 81 106 56 132 78 155 74 189 121 218 127 312 213 261 188 202 143 220 166 169 136 143 99 149 128 100 79 69 107 77 87 50 108Z"/>
+ <path fill="#784d69" d="M258 261L367 173 408 151 456 104 480 121 489 111 553 189 576 181 665 255 554 295Z"/>
+ <path fill="#ffbe95" d="M313 220L402 153 456 102 480 118 489 111 558 191 501 150 486 134 478 166 460 129 440 163 447 134 396 186 401 169Z"/>
+ <path fill="#573e5e" d="M452 296L646 126 667 122 706 72 734 84 764 42 784 57 807 49 870 114 902 116 1000 205V300Z"/>
+ <path fill="#ffaf84" d="M526 233L639 129 665 120 705 70 733 83 765 40 782 57 807 48 871 114 809 78 789 84 770 61 747 105 756 74 694 155 702 113 675 136 669 129Z"/>
+ <path fill="#393959" d="M540 285L672 196 687 202 751 135 784 121 817 90 933 174 1000 169V300Z"/>
+ <path fill="#263451" d="M0 119Q131 168 262 243L469 297H0ZM1000 69L893 156 864 161 807 201 690 246 526 297H1000Z"/>
+ <g fill="#122b40">${trees(0,283,175,1)}${trees(1000,284,179,-1)}</g></g></defs>
+ <path fill="url(#sky)" d="M0 0h1000v450H0z"/><circle cx="563" cy="143" r="48" fill="#ffdda3" opacity=".25"/><circle cx="563" cy="143" r="35" fill="#fff1bf"/>
+ <g fill="#ffc69e" opacity=".66"><path d="M204 60l103-11 67 2 68-5 46 3-131 11zM549 85l111-9 22 4-89 7zM224 103l166-13 33 5-110 7zM0 14L163 22 119 25 0 22Z"/></g>
+ <use href="#ridge"/><path fill="url(#water)" d="M0 294h1000v156H0z"/><use href="#ridge" transform="translate(0 498) scale(1 -.69)" opacity=".6"/>
+ ${glints}<g fill="#091e31">${trees(-40,380,67,.6)}${trees(1040,398,72,-.47)}<path d="M0 361l238 27-195 11-43 16ZM1000 370l-179 37-73 4 252 34Z"/></g>
+ <path fill="#fc7547" d="M484 360q35 5 70-2l-10 8h-51z"/><path stroke="#1d1d31" stroke-width="5" d="M522 361v-9"/><circle cx="522" cy="349" r="3" fill="#1d1d31"/>
+ <path filter="url(#grain)" opacity=".085" d="M0 0h1000v450H0z"/></svg>`
+}
+const art=scene();reset()
+</script></body></html>

@@ -27,7 +27,34 @@
 .canvas-note header strong::before {content:"";display:inline-block;width:10px;height:12px;border:1.5px solid var(--card-text);border-radius:2px;margin-right:9px;}
 :is(.canvas-note,#note-editor) button {font:500 13px system-ui;color:inherit;background:#ffffff0c;cursor:pointer;border:0;border-radius:7px;padding:7px 10px;}
 :is(.canvas-note,#note-editor) button:is(:hover,[data-current]) {background:#ffffff1c;color:var(--card-text);}
-.note-grip {position:absolute;right:5px;bottom:5px;width:16px;height:16px;border:solid #91a8ca;border-width:0 2px 2px 0;border-radius:0 0 7px;cursor:nwse-resize;touch-action:none;}
+.note-grip {
+  --corner:min(25%,calc(15px * var(--media-scale)));
+  --edge:min(18%,calc(7px * var(--media-scale)));
+  position:absolute;touch-action:none;display:grid;place-items:center;
+  width:var(--corner);height:var(--corner);cursor:nwse-resize;
+}
+.note-grip[data-side*="n"] {top:0;}
+.note-grip[data-side*="s"] {bottom:0;}
+.note-grip[data-side*="w"] {left:0;}
+.note-grip[data-side*="e"] {right:0;}
+.note-grip:is([data-side="sw"],[data-side="ne"]) {cursor:nesw-resize;}
+.note-grip:is([data-side="n"],[data-side="s"]) {
+  left:var(--corner);right:var(--corner);width:auto;height:var(--edge);cursor:ns-resize;
+}
+.note-grip:is([data-side="e"],[data-side="w"]) {
+  top:var(--corner);bottom:var(--corner);height:auto;width:var(--edge);cursor:ew-resize;
+}
+.note-grip:is(:hover,:active)::after,.note-grip[data-side="se"]::after {
+  content:"";box-sizing:border-box;width:65%;height:65%;color:var(--card-accent);
+  border:solid currentColor;border-width:0 var(--note-focus) var(--note-focus) 0;border-radius:0 0 45%;
+}
+.note-grip[data-side="se"]:not(:hover,:active)::after {color:#91a8ca;}
+.note-grip[data-side="sw"]::after {rotate:90deg;}
+.note-grip[data-side="nw"]::after {rotate:180deg;}
+.note-grip[data-side="ne"]::after {rotate:-90deg;}
+.note-grip:is([data-side="n"],[data-side="s"],[data-side="e"],[data-side="w"])::after {
+  border:0;border-radius:3px;background:currentColor;max-width:44px;max-height:44px;
+}
 #note-editor {position:fixed;inset:0;margin:auto;width:min(1020px,94vw);height:min(680px,90vh);padding:0;box-shadow:0 18px 80px #0008;}
 #note-editor[open] {display:flex;flex-direction:column;}
 #note-editor::backdrop {background:#050a16b5;}

@@ -241,7 +241,6 @@
   }
   function icon(tab) {
     const b=m.pinLink(tab);
-    if (m.isFavorite(tab)) b.dataset.favorite="";
     b.className="nav-card";
     b.title=m.find(tab).name+" · "+b.getAttribute("aria-label");
     mark(b);
@@ -250,7 +249,7 @@
   function grid(parent) {
     const box=el(parent,"div",null,"pins-grid");
     m.wirePins(box);
-    const description=el(parent,"small","Drag to reorder · Right-click to favorite","pin-caption");
+    const description=el(parent,"small","Drag to reorder · Right-click for options","pin-caption");
     for (const t of m.workspacePins()) {
       const b=icon(t);
       b.onmouseenter=b.onfocus=()=>description.textContent=b.title;
@@ -371,15 +370,79 @@
     resize.style.right=get("side")==="Right"?sidebar.offsetWidth-4+"px":"auto";
   }
   new ResizeObserver(syncWidth).observe(sidebar);
+  // Filtering and folding the shelf belong to this window, not synced flow data.
+  const filters=new Map(),foldedPins=new Set();
+  function renderCards(head) {
+    const id=m.activeSpace().id;
+    const filter=m.flows.find(f=>f.id===filters.get(id));
+    const pick=action(head,"",()=>{
+      const box=m.popup("side-flow-menu",pick);
+      box.setAttribute("aria-label","Filter cards by flow");
+      for (const flow of [null,...m.flows]) {
+        const item=action(box,flow?.name??"All flows",()=>{
+          box.hidePopover();
+          filters.set(id,flow?.id);
+          if (flow) m.expandSideFlow(flow.id);
+          renderSide();
+          sidebar.querySelector(".side-list").scrollTop=0;
+          sidebar.querySelector(".side-filter").focus();
+        });
+        item.setAttribute("aria-pressed",String(flow=== (filter??null)));
+        if (flow) m.styleFlow(item,flow);
+      }
+      box.querySelector("[aria-pressed=true]").focus();
+    },"side-filter");
+    pick.setAttribute("aria-haspopup","dialog");
+    el(pick,"span",filter?.name??"All flows");
+    const pins=m.workspacePins();
+    if (pins.length) {
+      const folded=foldedPins.has(id);
+      const top=action(sidebar,"",()=>{
+        if (folded) foldedPins.delete(id);else foldedPins.add(id);
+        renderSide();
+      },"side-pins-heading");
+      el(top,"span","Pinned");
+      el(top,"small",pins.length);
+      top.setAttribute("aria-expanded",String(!folded));
+      if (!folded) {
+        const tiles=el(sidebar,"div",null,"pins-grid");
+        m.wirePins(tiles);
+        for (const t of pins) {
+          const b=icon(t);
+          m.styleFlow(b,m.find(t));
+          tiles.append(b);
+        }
+      }
+    }
+    const list=el(sidebar,"div",null,"side-list");
+    m.renderTree(list,filter);
+    const footer=el(sidebar,"div",null,"side-footer");
+    action(footer,"＋  New card",()=>m.newCard(filter||m.current()));
+    const visible=filter?[filter]:m.flows;
+    const expand=visible.every(f=>m.activeSpace().folded?.includes(f.id));
+    const toggle=action(footer,"",()=>m.foldSideFlows(visible,expand),"side-toggle");
+    toggle.title=(expand?"Expand ":"Collapse ")+(filter?filter.name:"all flows");
+    toggle.setAttribute("aria-label",toggle.title);
+    toggle.toggleAttribute("data-expand",expand);
+  }
   function renderSide() {
     syncWidth();
-    if (sidebar.hidden) return;
+    if (sidebar.hidden || m.draggingPin?.()) return;
     const scroll=sidebar.scrollTop;
+    const listScroll=sidebar.querySelector(".side-list")?.scrollTop||0;
+    const pinScroll=sidebar.querySelector(".pins-grid")?.scrollTop||0;
     sidebar.replaceChildren();
     const head=el(sidebar,"div",null,"side-heading");
     el(head,"strong",m.activeSpace().name);
+    const cards=m.noteSidebar(sidebar);
+    sidebar.toggleAttribute("data-cards-view",cards);
+    if (cards && m.ready) {
+      renderCards(head);
+      sidebar.querySelector(".side-list").scrollTop=listScroll;
+      const tiles=sidebar.querySelector(".pins-grid");
+      if (tiles) tiles.scrollTop=pinScroll;
+    }
     if (!permanent()) action(head,"Close",()=>{manual=false;showSide(false);});
-    if (m.noteSidebar(sidebar)) m.renderTree(sidebar);
     sidebar.scrollTop=scroll;
   }
   m.refreshSidebar=renderSide;
@@ -404,36 +467,19 @@
   sidebar.onpointerenter=()=>clearTimeout(hideTimer);
   sidebar.onpointerleave=()=>{
     if (auto() && !manual) hideTimer=setTimeout(()=>{
-      if (!sidebar.matches(":hover") && !by("card-menu") && !by("connections-menu") && !by("sidebar-options") && !resize.matches(":active")) showSide(false);
+      if (!sidebar.matches(":hover") && !by("card-menu") && !by("connections-menu") && !by("sidebar-options") && !by("side-flow-menu") && !resize.matches(":active")) showSide(false);
     },350);
   };
-  let fitFrame;
-  function fit() {
-    if (button.hidden || !m.ready) return;
-    const start=button.getBoundingClientRect().right;
-    // Leave the Firefox tools and a draggable title-bar region clear.
-    const stop=innerWidth>=850?by("nav-bar").getBoundingClientRect().left:innerWidth-155;
-    const room=Math.max(0,Math.floor((stop-start-24)/35));
-    for (const [i,b] of [...strip.children].entries()) b.hidden=i>=room;
-    const extra=Math.max(0,strip.childElementCount-room);
-    button.title=extra?"Pinned cards · "+extra+" more favorites":"Pinned cards · Click or drag to a pin";
-  }
-  window.addEventListener("resize",fit);
-  new ResizeObserver(fit).observe(by("nav-bar"));
+  // Keep legacy favorite metadata intact for existing profiles and older clients.
+  strip.hidden=true;
+  button.title="Pinned cards · Click or drag to a pin";
   m.updateNavigation=()=>{
-    strip.replaceChildren(...m.workspacePins().filter(m.isFavorite).map(tab=>{
-      const b=icon(tab);
-      b.title+="\nShift + drag to reorder";
-      return b;
-    }));
     sidebar.dataset.side=edge.dataset.side=get("side");
 
     if (!manual && get("behavior")==="Shortcut") sidebar.hidden=true;
     else if (get("behavior")==="Always open" && !manual) sidebar.hidden=false;
     syncEdge();
     renderSide();
-    cancelAnimationFrame(fitFrame);
-    fitFrame=requestAnimationFrame(fit);
   };
   window.addEventListener("CardFlowsChanged",renderSide);
   m.jumpCard=tab=>{

@@ -6,10 +6,10 @@ import demo
 demo.SITES = ["https://example.invalid/one","https://example.invalid/one","https://example.invalid/three"]
 demo.PREFS += 'user_pref("network.dns.localDomains", "example.invalid");\n'
 @contextmanager
-def browser(profile, legacy=False, failed=False):
+def browser(profile, legacy=False, failed=False, *, purge=True):
     port=profile/"MarionetteActivePort"
     port.unlink(missing_ok=True)
-    process=demo.launch(profile,True)
+    process=demo.launch(profile,True,purge=purge)
     try:
         for _ in range(220):
             if port.exists() and port.stat().st_size: break

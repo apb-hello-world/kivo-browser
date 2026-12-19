@@ -79,6 +79,16 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
   for(auto name:{L"XUL_APP_FILE",L"XRE_PROFILE_PATH",L"XRE_PROFILE_LOCAL_PATH",L"MOZ_APP_REMOTINGNAME"})
     SetEnvironmentVariableW(name,nullptr);
   if(!SetEnvironmentVariableW(L"XUL_APP_FILE",ini.c_str())) return 1;
+  // On upgrade, Gecko reads the previous installation's per-executable
+  // skeleton flag before it can read our new default preferences.
+  const auto key=L"Software\\Mozilla\\Firefox\\PreXULSkeletonUISettings";
+  const auto flag=exe+L"|Enabled";
+  DWORD enabled=0, type=0, size=sizeof(enabled);
+  if(SHGetValueW(HKEY_CURRENT_USER,key,flag.c_str(),&type,&enabled,&size)==ERROR_SUCCESS &&
+     type==REG_DWORD && enabled) {
+    enabled=0;
+    SHSetValueW(HKEY_CURRENT_USER,key,flag.c_str(),REG_DWORD,&enabled,sizeof(enabled));
+  }
   STARTUPINFOW startup{sizeof(startup)};
   PROCESS_INFORMATION process{};
   if(!CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,dir.c_str(),&startup,&process)) {

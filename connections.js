@@ -661,13 +661,29 @@
     m.savePositions();
     m.refreshSidebar();
   }
-  m.renderTree=sidebar=>{
+  m.expandSideFlow=id=>{
+    if (!collapsed().includes(id)) return;
+    expand(id);
+    m.savePositions();
+  };
+  m.foldSideFlows=(flows,open)=>{
+    for (const f of flows) {
+      if (open) expand(f.id);
+      else if (!collapsed().includes(f.id)) collapsed().push(f.id);
+    }
+    m.savePositions();
+    m.refreshSidebar();
+  };
+  m.renderTree=(sidebar,filter)=>{
     if (!m.ready) return;
     const g=graph(),home=new Map();
     function card(t,parent,reference=null) {
       const f=m.find(t),id=key(t),bundle=m.group(t);
-      const children=g.children.get(t)||[],related=g.related.get(t)||[];
+      // A pinned child has its own grid entry and its own branch at flow level.
+      const children=(g.children.get(t)||[]).filter(c=>!m.isPinned(c)),related=g.related.get(t)||[];
+      const originOnly=!reference && m.isPinned(t);
       const expandable=!reference && (children.length||related.length||bundle);
+      if (originOnly && !expandable) return;
       if (expandable) parent=el(parent,"div",null,"tree-branch");
       const row=el(parent,"div",null,"tree-row");
       row.cardTab=t;
@@ -682,14 +698,15 @@
       }
       const link=m.pinLink(t,true);
       link.className="nav-card side-link";
-      if (!reference && m.isPinned(t)) link.dataset.pinned="";
+      if (originOnly) {
+        row.classList.add("pin-origin");
+        link.replaceChildren();
+        el(link,"span","From "+name(t));
+        link.setAttribute("aria-label","From "+name(t));
+      }
       if (!reference) link.title+="\nDrag to a row center to set a parent, an edge to reorder, or a flow to move";
       link.setAttribute("aria-current",String(t===gBrowser.selectedTab));
       row.append(link);
-      if (m.members(t).every(page=>page.hasAttribute("pending"))) {
-        el(link,"i","☾").title="Sleeping";
-        row.classList.add("dormant");
-      }
       if (reference) {
         row.classList.add("reference");
         link.reference=reference;
@@ -698,7 +715,7 @@
         link.onmouseleave=()=>home.get(t)?.classList.remove("referred");
       } else {
         row.classList.add("home-card");
-        if (!bundle) m.pageCloseButton(row,t);
+        if (!bundle && !originOnly) m.pageCloseButton(row,t);
         const origin=g.parent.get(t);
         if (origin && m.find(origin)!==f) {
           const incoming=el(link,"i","↙");
@@ -731,7 +748,8 @@
         el(pane,"span",page.label);
         m.pageCloseButton(wrap,page);
         pane.cardTab=page;
-        pane.title=page.label;
+        pane.title=page.label+(page.hasAttribute("pending")?" · Sleeping":"");
+        pane.setAttribute("aria-label",pane.title);
       }
       for (const child of children) {
         card(child,limb(),m.find(child)===f?null:g.incident(child).find(e=>e.branch&&e.to===child));
@@ -753,14 +771,17 @@
       }
     }
     for (const {flow,tabs} of g.rows) {
+      if (filter && flow!==filter) continue;
       const head=action(sidebar,"",()=>toggle(flow.id),"side-flow");
+      head.flow=flow;
+      head.toggleAttribute("data-active",flow===m.current());
       m.styleFlow(head,flow);
       head.setAttribute("aria-expanded",String(!collapsed().includes(flow.id)));
       el(head,"span",flow.name);
-      el(head,"small",tabs.length);
+      el(head,"small",tabs.filter(t=>!m.isPinned(t)).length);
       destination(head,flow);
       if (collapsed().includes(flow.id)) continue;
-      for (const t of tabs) if (m.find(g.parent.get(t))!==flow) card(t,sidebar);
+      for (const t of tabs) if (m.isPinned(t) || m.find(g.parent.get(t))!==flow) card(t,sidebar);
     }
     if (lastActive!==gBrowser.selectedTab) m.followCard();
   };
@@ -768,7 +789,9 @@
     const t=gBrowser.selectedTab,sidebar=side("pins-sidebar");
     if (!t || !m.ready || sidebar.hidden || !m.flows.includes(m.find(t))) return;
     lastActive=t;
-    if (!prefs.getBoolPref("cardbrowser.followCard",true)) return;
+    for (const h of sidebar.querySelectorAll(".side-flow")) h.toggleAttribute("data-active",h.flow===m.find(t));
+    if (m.isPinned(t) || !prefs.getBoolPref("cardbrowser.followCard",true) ||
+        !Array.from(sidebar.querySelectorAll(".side-flow")).some(h=>h.flow===m.find(t))) return;
     const n=collapsed().length;
     expand(m.find(t).id);
     for (let p=graph().parent.get(t);p && m.find(p)===m.find(t);p=graph().parent.get(p)) expand(key(p));
