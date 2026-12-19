@@ -12,6 +12,20 @@ To handle web links, open **Settings → Apps → Default apps → Kivo → Set 
 
 This local test build is unsigned and has no automatic browser security updates. Keep sensitive browsing in an updated browser. Install a new build manually with Kivo closed.
 
+### Install scope and migration
+
+The standard installer targets the current Windows user. After building Firefox, run `./packaging/build.ps1 -Machine` to build `dist/KivoSetup-AllUsers.exe`. This installer requires elevation, registers Kivo for all users and installs in Program Files. Profiles remain per user. The machine installer does not start the browser.
+
+For an existing per-user installation, run `./packaging/compile.cmd profile-id` and `python packaging/machine_profile.py` from the project root as the original user to check the current mapping. Close Kivo, back up the Kivo profile directory and install the all-users build without opening it. Run `python packaging/machine_profile.py --apply` as the original user before first launch. This adds an installation mapping to the same profile and saves the original indexes under `%APPDATA%\Kivo\BeforeMachineInstall`. It refuses to replace a preexisting machine mapping. Use `--rollback` with Kivo closed to revert unchanged indexes. It cannot undo changes to profile contents.
+
+Launch the Program Files copy explicitly and check your workspaces and extensions. Only after checking, remove the old per-user installation with its own uninstaller to clear the overriding user registrations. Recheck default apps and recreate any pinned shortcuts pointing to the old path.
+
+### Optional Windows signing
+
+Add `-Sign` to either packaging command after configuring Azure Artifact Signing. Use Windows SDK 10.0.26100.0 x64 and .NET 10. Extract the verified Microsoft.ArtifactSigning.Client 1.0.151 NuGet package to `dist/sign-1.0.151` and NSIS 3.13 to `dist/nsis-3.13`. The NSIS version bundled with MozillaBuild lacks the uninstaller signing hook.
+
+Set `ATD_SIGN_METADATA` to an absolute path outside the checkout containing Microsoft's signing metadata JSON with the region endpoint, account name and certificate profile. Use a verified Public Trust profile, grant the signing principal the certificate profile signer role and authenticate with Azure CLI. See [Microsoft's signing integration instructions](https://learn.microsoft.com/en-us/azure/artifact-signing/how-to-signing-integrations) for credential exclusions. Keep credentials outside the metadata. Run `./packaging/sign.ps1 -Check` to validate local tools and configuration without requesting a signature. This does not check Azure permissions. Signed builds verify the runtime, launcher, embedded uninstaller and final installer, and produce a separate `-Signed.exe` output.
+
 ### Import a development session
 
 After opening installed Kivo once, close it and the development build normally. From the project root, run `python packaging/migrate.py` with Python 3.12 or later. This one-time Windows import creates **Kivo Development Import** from `flows-profile` and selects it on the next launch. It leaves both earlier profiles intact. It requires one registered Kivo installation and a clean saved development session.
