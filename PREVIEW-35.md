@@ -12,7 +12,7 @@ Under **Kivo Settings → Sync → Sync providers**, Kivo settings default to **
 
 Sidebar mode and edge, frame and Flows appearance, shortcuts, Peek, snapping, connections and canvas controls travel with you. Sidebar width, window geometry, startup, sleep timers, Trash retention, snapshot counts, automatic unlock and provider choices stay local.
 
-Small embedded raster icons can travel inside the encrypted replica. A sleeping card can also use its local browsing history's favicon cache. A generic icon remains when neither profile has a usable icon. No background requests to the original website are needed.
+Small embedded raster icons can travel inside the encrypted replica. Kivo renders cached SVGs and oversized icons as 32-pixel PNGs before sharing them. A sleeping card can also use its local browsing history's favicon cache. A generic icon remains when neither profile has a usable icon. No background requests to the original website are needed.
 
 ## Extensions
 

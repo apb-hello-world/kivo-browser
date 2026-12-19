@@ -115,7 +115,7 @@
 }
 #fly .label button:is(.flow-grip,.fold-flow) {background:transparent;border-color:transparent;width:22px;color:#b5c3da;}
 #fly .label button.flow-grip {cursor:grab;touch-action:none;color:#95a6c1;}
-#fly .label svg,#fly .section-add svg {display:block;width:16px;height:16px;fill:none;stroke:currentColor;
+#fly .label svg,#fly .section-add svg,#card-menu .device-visit button+button svg {display:block;width:16px;height:16px;fill:none;stroke:currentColor;
   stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;pointer-events:none;}
 #fly .label .flow-grip svg {stroke-width:2.8;}
 #fly .label .flow-settings::before {content:"";width:16px;height:16px;background:currentColor;

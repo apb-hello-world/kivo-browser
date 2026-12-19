@@ -147,7 +147,8 @@
           el(button,"div",v.title||v.url);
           const when=v.at?new Date(v.at).toLocaleString(undefined,{dateStyle:"short",timeStyle:"short"}):"Earlier visit";
           el(button,"div",new URL(v.url).hostname+" · "+when);
-          const add=action(row,"＋",()=>{hide();if(valid()) open(true);});
+          const add=action(row,"",()=>{hide();if(valid()) open(true);});
+          m.plusIcon(add);
           add.title="Open in a new card";
           add.setAttribute("aria-label","Open from "+v.name+" in a new card");
         }

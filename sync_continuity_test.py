@@ -108,6 +108,9 @@ with ThreadingHTTPServer(("127.0.0.1",0),Page) as server, tempfile.TemporaryDire
         sync(b)
         assert page(b,first)["home"]["url"]==base+"new-home" and page(b,first)["url"]==base+"laptop"
         menu(a,"continue")
+        assert a("""const icon=document.querySelector('#card-menu .device-visit button+button svg');
+            const b=icon.parentElement.getBoundingClientRect(),r=icon.getBoundingClientRect();
+            return r.width===16 && Math.abs(r.x+r.width/2-b.x-b.width/2)<1 && Math.abs(r.y+r.height/2-b.y-b.height/2)<1""")
         a("document.querySelector('#card-menu .device-visit [aria-label]').click()")
         wait(a,"gBrowser.selectedTab!==window.subject && gBrowser.selectedBrowser.currentURI.spec.endsWith('/laptop')")
         assert a("return m.find(gBrowser.selectedTab)===m.find(window.subject)")

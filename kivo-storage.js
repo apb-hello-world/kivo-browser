@@ -70,25 +70,56 @@
   // Only sync small embedded raster icons. Never fetch a remote favicon on wake or import.
   m.safeIcon=value=>typeof value==="string" && value.length<=32768 &&
     /^data:image\/(?:png|jpeg|webp|gif|x-icon|vnd\.microsoft\.icon);base64,[a-z0-9+/]+=*$/i.test(value);
-  const checkedIcons=new WeakSet();
-  async function cachedIcon(t,address){
-    if(checkedIcons.has(t) || !portableURL(address) || !t.hasAttribute("pending") || t.getAttribute("image")) return;
-    checkedIcons.add(t);
+  const iconCache=new WeakMap();
+  async function smallIcon(src){
+    if(m.safeIcon(src)) return src;
+    // Decode locally as an image only. Never put SVG markup in the document or vault.
+    if(!src || src.length>1048576 || !/^data:image\/(?:svg\+xml|png|jpeg|webp|gif|x-icon|vnd\.microsoft\.icon)[;,]/i.test(src)) return;
+    const image=new Image(32,32);
+    image.src=src;
+    await image.decode();
+    const canvas=document.createElementNS("http://www.w3.org/1999/xhtml","canvas");
+    canvas.width=canvas.height=32;
+    canvas.getContext("2d").drawImage(image,0,0,32,32);
+    const png=canvas.toDataURL();
+    if(m.safeIcon(png)) return png;
+  }
+  async function cachedIcon(t,address,image){
+    if(!portableURL(address)) return;
+    const entry={address,image};
+    iconCache.set(t,entry);
     try{
-      const {PlacesUtils}=ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs");
-      const icon=await PlacesUtils.favicons.getFaviconForPage(Services.io.newURI(address),32);
-      const src=icon?.dataURI?.spec;
-      if(!window.closed && t.isConnected && t.hasAttribute("pending") && !t.getAttribute("image") &&
-          latest.get(t)?.url===address && m.safeIcon(src)) gBrowser.setIcon(t,src);
-    }catch{} // No cached icon. Do not contact the site.
+      const embedded=image && (image.startsWith("data:")?image:gBrowser.getIcon(t));
+      let src=await smallIcon(embedded);
+      if(!src && t.hasAttribute("pending")){
+        const {PlacesUtils}=ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs");
+        const root=new URL(address).origin+"/";
+        for(const page of new Set([address,root])){
+          const icon=await PlacesUtils.favicons.getFaviconForPage(Services.io.newURI(page),32);
+          src=await smallIcon(icon?.dataURI?.spec);
+          if(src) break;
+        }
+      }
+      if(!src || window.closed || !t.isConnected || iconCache.get(t)!==entry ||
+          latest.get(t)?.url!==address || t.getAttribute("image")!==image) return;
+      entry.src=src;
+      if(!image && t.hasAttribute("pending")) gBrowser.setIcon(t,src);
+      m.storageChanged();
+    }catch{} // Never fetch an icon from the site.
   }
   function page(t) {
     const g=m.group(t), current=url(t);
     if(!seen.has(t)) seen.set(t,current);
     if(!latest.has(t)) latest.set(t,{url:current,title:t.label||current,
       home:destination(current,t.label),visitedAt:connected?Date.now():0});
-    const icon=t.getAttribute("image");
-    return {id:m.identity(t),...latest.get(t),icon:m.safeIcon(icon)?icon:undefined,
+    const image=t.getAttribute("image"),address=latest.get(t).url;
+    let icon=m.safeIcon(image)?image:undefined;
+    if(connected && !icon && (image || t.hasAttribute("pending"))){
+      const cached=iconCache.get(t);
+      if(cached?.address===address && cached.image===image) icon=cached.src;
+      else cachedIcon(t,address,image);
+    }
+    return {id:m.identity(t),...latest.get(t),icon,
       context:t.userContextId||0,xy:m.coordinates.get(t),links:m.links.get(t),
       width:m.widths.get(t),height:m.heights.get(t),
       group:g?[g.id,g.name,g.width,g.weights?.get(t),g.height]:null,
@@ -166,7 +197,6 @@
             latest.set(t,{url:live,title:t.label||live,home:p.home||destination(live,t.label),visitedAt:p.visitedAt??0});
           } else latest.set(t,{url:p.url,title:p.title,home:p.home||destination(p.url,p.title),
             visitedAt:p.visitedAt===undefined?0:p.visitedAt});
-          if(first || !old || initialize) cachedIcon(t,p.url);
           if(!old || first || initialize) seen.set(t,t.hasAttribute("pending")?p.url:latest.get(t).url);
           for(const [map,v] of [[m.links,p.links],[m.coordinates,p.xy],[m.widths,p.width],[m.heights,p.height]]) {
             if(v!=null) map.set(t,v); else map.delete(t);

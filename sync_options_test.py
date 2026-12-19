@@ -25,9 +25,18 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         Services.prefs.setIntPref('cardbrowser.sleepMinutes',19);
         Services.prefs.setBoolPref('cardbrowser.gridSnap',false);
         const c=document.createElementNS('http://www.w3.org/1999/xhtml','canvas');
-        c.width=c.height=16;c.getContext('2d').fillRect(0,0,16,16);
-        gBrowser.setIcon(m.flows[0].tabs[0],c.toDataURL());m.storageChanged()""")
+        c.width=c.height=128;
+        const ctx=c.getContext('2d'), pixels=ctx.createImageData(128,128);
+        crypto.getRandomValues(pixels.data);
+        ctx.putImageData(pixels,0,0);
+        if(c.toDataURL().length<=32768) throw Error('Expected large test icon');
+        gBrowser.setIcon(m.flows[0].tabs[1],c.toDataURL());
+        const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="red"/></svg>';
+        gBrowser.setIcon(m.flows[0].tabs[0],"data:image/svg+xml;base64,"+btoa(svg));
+        m.storageChanged()""")
         first=a('return m.identity(m.flows[0].tabs[0])')
+        wait(a,"JSON.parse(m.database.data).spaces[0].flows[0].pages[0].icon?.startsWith('data:image/png')")
+        wait(a,"m.safeIcon(JSON.parse(m.database.data).spaces[0].flows[0].pages[1].icon)")
         if xpi:
             a.call('Addon:Install',path=str(Path(xpi).resolve()),temporary=False)
             if ublock: a.call('Addon:Install',path=str(Path(ublock).resolve()),temporary=False)
@@ -38,7 +47,11 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         b("window.peer=m.spaces.flatMap(w=>w.flows.flatMap(f=>f.tabs)).find(t=>m.identity(t)==="+json.dumps(first)+")")
         assert b("return window.peer.hasAttribute('pending') && window.peer.getAttribute('image')?.startsWith('data:image/png')"),b("return [window.peer.hasAttribute('pending'),window.peer.getAttribute('image')?.slice(0,40)]")
         assert b("return !Services.prefs.getBoolPref('cardbrowser.gridSnap',true) && document.querySelector('#pins-sidebar').hidden && Services.prefs.getIntPref('cardbrowser.sleepMinutes',30)!==19")
-        print("PASS default sidebar, imported settings and sleeping favicon")
+        assert b("""const s=document.querySelector('.sync-activity summary');
+          s.click();
+          return s.parentNode.open && Number(s.querySelector('span').textContent)>0 &&
+            parseFloat(getComputedStyle(document.querySelector('.sync-providers label')).paddingLeft)>=8""")
+        print("PASS sidebar, activity disclosure, settings padding and sleeping SVG converted to PNG")
         b("Services.prefs.setCharPref('cardbrowser.navigation.behavior','Always open')")
         sync(b)
         sync(a)

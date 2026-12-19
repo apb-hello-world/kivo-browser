@@ -670,6 +670,7 @@
       const row=el(ui.log,"div",null,"sync-row");
       el(row,"span",event.message);el(row,"small",event.time);
     }
+    ui.count.textContent=String(activity.length);
     ui.recent.hidden=!activity.length;
   }
   async function job(fn){
@@ -1037,10 +1038,11 @@
     el(manage,"h3","Automatic unlock");
     const memory=el(manage,"small");
     const access=el(manage,"div",null,"sync-controls");
-    const recent=el(manage,"details");
-    el(recent,"summary","Recent activity");
+    const recent=el(manage,"details",null,"sync-activity");
+    const summary=el(recent,"summary","Recent activity");
+    const count=el(summary,"span");
     const log=el(recent,"div");
-    ui={section,conflicts,badge,status,path,detail,name,manage,memory,peers,last,size,recent,log,
+    ui={section,conflicts,badge,status,path,detail,name,manage,memory,peers,last,size,recent,log,count,
       compare:button("Review changes",()=>reviewChange(review)),
       connect:button("Choose sync folder…",configure),
       resume:button("Resume sync",resume),unlock:button("Use passphrase…",configure),

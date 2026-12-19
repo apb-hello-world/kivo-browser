@@ -179,7 +179,17 @@
 #settings-sync .sync-metrics {display:grid;grid-template-columns:1fr 1fr;padding:10px 5px;}
 #settings-sync .sync-metrics b {font-size:13px;}
 #card-options #settings-sync input {background:#0e1626;border:1px solid #465670;color:inherit;border-radius:7px;padding:6px 9px;width:min(210px,92%);font:inherit;}
-#settings-sync summary {cursor:pointer;color:var(--card-text);padding:14px 0 5px;}
+#card-options #settings-sync label.sync-row {padding:7px 8px;border-radius:8px;box-sizing:border-box;}
+#settings-sync .sync-activity {margin-top:12px;border-radius:11px;border:1px solid #879eca33;background:#111c2c66;overflow:hidden;}
+#settings-sync .sync-activity summary {display:flex;align-items:center;gap:9px;cursor:pointer;color:var(--card-text);font-weight:600;padding:11px 13px;list-style:none;}
+#settings-sync .sync-activity summary:hover {background:#ffffff0d;}
+#settings-sync .sync-activity summary:focus-visible {outline:2px solid var(--card-accent);outline-offset:-3px;}
+#settings-sync .sync-activity summary::before {content:"";width:6px;height:6px;border:solid currentColor;border-width:1.5px 1.5px 0 0;transform:rotate(45deg);}
+#settings-sync .sync-activity[open] summary::before {transform:translateY(-2px) rotate(135deg);}
+#settings-sync .sync-activity summary span {margin-left:auto;border-radius:12px;padding:1px 8px;background:#ffffff10;color:#d2def1;font:12px/1.5 system-ui;}
+#settings-sync .sync-activity > div {max-height:190px;overflow:auto;scrollbar-width:thin;}
+#settings-sync .sync-activity .sync-row {display:grid;grid-template-columns:minmax(0,1fr) auto;padding:9px 13px;border-top:1px solid #ffffff10;}
+#card-options #settings-sync .sync-activity small {margin:0;padding:0;color:#aabbd5;font-variant-numeric:tabular-nums;}
 #settings-sync .sync-row small {margin:0;}
 #sync-password .remember-device {display:flex;align-items:center;gap:9px;margin:16px 0 4px;}
 #sync-password .remember-device input {margin:0;padding:0;width:16px;height:16px;accent-color:var(--card-accent);}

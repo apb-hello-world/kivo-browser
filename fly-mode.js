@@ -393,7 +393,7 @@
     svg.append(path);
     button.replaceChildren(svg);
   }
-  const plusIcon="M3 8h10M8 3v10";
+  model.plusIcon=button=>flowIcon(button,"M3 8h10M8 3v10");
   function addContent(v,flow,kind){
     clear(v,false);
     if(kind==="Web pages") model.newCard(flow);
@@ -405,7 +405,7 @@
     const head=el(parent,"div","section-head");
     const toggle=el(head,"button",kind==="Web pages"?"web-toggle":"item-toggle",kind+" · "+count);
     const add=el(head,"button","section-add");
-    flowIcon(add,plusIcon);
+    model.plusIcon(add);
     add.setAttribute("aria-label",add.title=kind==="Files"?"Add file":kind==="Notes"?"New note":"New card");
     add.onclick=()=>addContent(v,flow,kind);
     function update(){
@@ -503,7 +503,7 @@
       const tools=el(label,"div","flow-tools");
       model.flyGear(tools,flow).replaceChildren();
       const plus=el(tools,"button","add-card");
-      flowIcon(plus,plusIcon);
+      model.plusIcon(plus);
       plus.setAttribute("aria-label",plus.title="Add to "+flow.name);
       plus.onclick=()=>{
         const box=model.popup("add-flow-content",plus);
