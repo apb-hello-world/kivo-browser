@@ -19,7 +19,7 @@
   const key="cardbrowser.navigation.";
   const get=id=>{
     const values=choices[id][1],v=prefs.getCharPref(key+id,"");
-    return values.includes(v)?v:values[0];
+    return values.includes(v)?v:id==="behavior"?"Always open":values[0];
   };
   let manual=false,config=false,hideTimer,openTimer;
 

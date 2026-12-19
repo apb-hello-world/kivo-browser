@@ -1,4 +1,4 @@
-// Preview 34, compatible with Preview 31 vaults. Each independent profile owns one encrypted replica. The folder
+// Preview 35, compatible with Preview 31 vaults. Each independent profile owns one encrypted replica. The folder
 // never contains a live SQLite database, Firefox session or plaintext manifest.
 (()=>{
   const m=window.CardFlows,db=m.database,{el,action}=m;
@@ -128,7 +128,7 @@
     return {url:p.url,title:p.url};
   }
   function sharedPage(p){
-    const {home,visitedAt,url,title,...layout}=p;
+    const {home,visitedAt,url,title,icon,...layout}=p;
     return {...layout,...homeOf(home||p)};
   }
   function visit(p){
@@ -152,6 +152,17 @@
     })).sort((a,b)=>b.at-a.at||a.device.localeCompare(b.device));
   }
   function localPage(item,scope){
+    const page=localAddress(item,scope);
+    const here=scope.pages.get(item.id);
+    if(here?.icon) page.icon=here.icon;
+    else if(m.portableURL(page.url)){
+      const origin=new URL(page.url).origin;
+      const icon=scope.icons.get(origin);
+      if(icon) page.icon=icon;
+    }
+    return page;
+  }
+  function localAddress(item,scope){
     const home=m.portableURL(item.url)?homeOf(item):null,here=scope.pages.get(item.id);
     const awaitingHome=home && here?.visitedAt===null && here.url==="about:blank" &&
       m.spaces.some(w=>w.flows.some(f=>f.tabs.some(t=>m.identity(t)===item.id && t.hasAttribute("pending"))));
@@ -479,9 +490,13 @@
     const device=prior?.device||s.device;
     const {names,stats,tags,entries}=await inventory(folder);
     const label=deviceName(device);
+    const options=m.syncOptions;
+    const enabled=options.enabled();
+    const extensions=await options.inventory().catch(()=>undefined);
+    const profileTag=json([enabled,extensions]);
     if(!automatic) s.verified.clear();
     for(const name of s.verified) if(!entries.has(name)) s.verified.delete(name);
-    if(automatic && s.stable===original && s.label===label && s.verified.size===s.assets &&
+    if(automatic && s.profileTag===profileTag && s.stable===original && s.label===label && s.verified.size===s.assets &&
         s.cache.size===names.length && names.every((n,i)=>s.cache.get(n)?.tag===tags[i])){
       s.last=Date.now();
       return;
@@ -501,7 +516,7 @@
         catch{fail("A profile file could not be verified. Wait for the folder to finish updating or restore a known good copy.");}
         if(data.version!==1 || data.device+".replica"!==name || !Array.isArray(data.rows))
           fail("Unsupported sync data. No changes applied.");
-        cached={tag,rows:data.rows,legacy:!data.visits,visits:readVisits(data),
+        cached={tag,preferences:data.preferences,extensions:data.extensions,icons:data.icons,rows:data.rows,legacy:!data.visits,visits:readVisits(data),
           platform:typeof data.platform==="string"?data.platform.slice(0,24):"",label:typeof data.label==="string"?data.label.slice(0,40):""};
         s.cache.set(name,cached);
       }
@@ -510,6 +525,15 @@
       replicas.push(cached);
     }
     scope.peers=peers;
+    const preferences=options.preferences(state,prior,replicas,device);
+    scope.icons=new Map();
+    const icons=new Map();
+    for(const p of scope.pages.values()) if(m.portableURL(p.url) && m.safeIcon(p.icon))
+      icons.set(new URL(p.url).origin,p.icon);
+    for(const r of replicas) if(Array.isArray(r.icons)) for(const pair of r.icons)
+      if(Array.isArray(pair) && m.safeIcon(pair[1])) scope.icons.set(pair[0],pair[1]);
+    for(const [origin,icon] of icons) scope.icons.set(origin,icon);
+    const iconList=[...icons].sort(([a],[b])=>a.localeCompare(b)).slice(0,300);
     const upgrade=upgradeNavigation(prior,replicas,scope);
     const base=prior?.rows||[];
     const rows=localChanges(prior?.navigation===34?base:upgrade(base),scope.records,device);
@@ -552,13 +576,16 @@
       if(v && rows.get("page/"+key)?.data) visits.push([key,v]);
     }
     visits.sort(([a],[b])=>a.localeCompare(b));
-    const update=!same(list,own?.rows)||own?.label!==label||own?.legacy||
+    const published=extensions===undefined?own?.extensions:extensions;
+    const update=!same(preferences,own?.preferences)||!same(published,own?.extensions)||!same(iconList,own?.icons)||!same(list,own?.rows)||own?.label!==label||own?.legacy||
       own?.platform!==platform||!same(visits,[...own.visits]);
-    const bytes=update?encode.encode(json({version:1,device,label,platform,visits,rows:list})):null;
+    const bytes=update?encode.encode(json({version:1,device,label,platform,visits,preferences,extensions:published,icons:iconList,rows:list})):null;
     if(bytes && bytes.length+28>metaLimit) fail("Workspace exceeds the metadata limit. Sync paused.");
     const nextState=same(next,state)?original:json(next);
-    const saved=json({folder,vault,device,navigation:34,rows:list});
+    const saved=json({folder,vault,device,navigation:34,preferences,rows:list});
+    if(!same(enabled,options.enabled())) fail(retry);
     if(saved!==db.syncState || original!==nextState) await db.applySync(original,nextState,saved);
+    options.apply(state.settings,preferences);
     if(update){
       const encrypted=await crypt(key,vault+"/"+target,bytes,true);
       await verifyFolder(s);
@@ -568,6 +595,8 @@
       await put(path,encrypted,!own);
       s.cache.delete(target);
     }
+    await options.scan(replicas.filter(r=>r!==own)).catch(()=>{});
+    s.profileTag=profileTag;
     s.stable=nextState;
     s.last=Date.now();
     s.assets=s.verified.size;
@@ -628,6 +657,7 @@
     ui.memory.textContent=auto?"Remembered on this Windows account":"Passphrase required after restart";
     ui.compare.hidden=!review;
     for(const b of ui.section.querySelectorAll("button")) b.disabled=busy || (b===ui.now && !!review);
+    m.syncOptions.render(running,busy || !!other());
     ui.name.disabled=!!other();
     if(saved && document.activeElement!==ui.name) ui.name.value=deviceName(saved.device);
     ui.peers.replaceChildren();
@@ -908,6 +938,7 @@
         option("home","Saved home pages","Start each new card at its home address.");
         el(dialog,"p","One-time choice for imported cards. Missing destinations use the latest visit, then home. Your open pages stay here.");
       }
+      if(m.syncOptions.enabled()[0]) el(dialog,"p","Kivo settings are shared. Existing shared preferences take priority on this device.");
       el(dialog,"p","Attachments, Trash and Card History are included. Edits and closures sync both ways.");
     });
     return approved && start;
@@ -1025,8 +1056,9 @@
         prefs.clearUserPref(pref+"last");
         if(db.syncOwner===window) db.syncOwner=null;
       }))};
+    m.syncOptions.setup(section,confirmation,sync,()=>!!session && !other() && !window.closed);
     el(section,"h3","What gets shared");
-    el(section,"small","Workspaces, flows, cards, pins, connections, notes, files, Trash and Card History. Recovery copies, device settings and sign-ins stay here.");
+    el(section,"small","Workspaces, flows, cards, pins, connections, notes, files, Trash and Card History. Saved website icons can appear without waking cards. Recovery copies and sign-ins stay here.");
     el(section,"small","Browsing stays independent. Each profile shares its latest eligible web address per card. Right-click a card and choose Continue from to switch destinations.");
     el(section,"small","Checks every 10 seconds while unlocked. All attachments download in full. Deleted files can still occupy encrypted storage.");
     document.getElementById("card-options").addEventListener("beforetoggle",render);

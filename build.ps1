@@ -60,7 +60,7 @@ try {
     Copy-Item "$PSScriptRoot/$file" "browser/base/content/$file"
     Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' "        content/browser/$file (content/$file)"
   }
-  foreach ($actor in "CardInputChild.sys.mjs","CardInputParent.sys.mjs","KivoStore.sys.mjs","kivo-storage.js","kivo-backup.js","files.js","kivo-sync.js") {
+  foreach ($actor in "CardInputChild.sys.mjs","CardInputParent.sys.mjs","KivoStore.sys.mjs","kivo-storage.js","kivo-backup.js","files.js","sync-options.js","kivo-sync.js") {
     Copy-Item "$PSScriptRoot/$actor" "browser/base/content/$actor"
     Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' "        content/browser/$actor (content/$actor)"
   }

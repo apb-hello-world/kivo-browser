@@ -36,7 +36,7 @@
   Services.scriptloader.loadSubScript("chrome://browser/content/navigation.js",window);
   Services.scriptloader.loadSubScript("chrome://browser/content/extension-recovery.js",window);
   if (!privacy.isWindowPrivate(window)) {
-    for (const file of ["kivo-storage","files","kivo-backup","kivo-sync"])
+    for (const file of ["kivo-storage","files","kivo-backup","sync-options","kivo-sync"])
       Services.scriptloader.loadSubScript("chrome://browser/content/"+file+".js",window);
   }
   model.buildSettings();

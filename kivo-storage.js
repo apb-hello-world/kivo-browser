@@ -67,12 +67,28 @@
       t.linkedBrowser.loadURI(Services.io.newURI(address),{triggeringPrincipal});
     }
   };
+  // Only sync small embedded raster icons. Never fetch a remote favicon on wake or import.
+  m.safeIcon=value=>typeof value==="string" && value.length<=32768 &&
+    /^data:image\/(?:png|jpeg|webp|gif|x-icon|vnd\.microsoft\.icon);base64,[a-z0-9+/]+=*$/i.test(value);
+  const checkedIcons=new WeakSet();
+  async function cachedIcon(t,address){
+    if(checkedIcons.has(t) || !portableURL(address) || !t.hasAttribute("pending") || t.getAttribute("image")) return;
+    checkedIcons.add(t);
+    try{
+      const {PlacesUtils}=ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs");
+      const icon=await PlacesUtils.favicons.getFaviconForPage(Services.io.newURI(address),32);
+      const src=icon?.dataURI?.spec;
+      if(!window.closed && t.isConnected && t.hasAttribute("pending") && !t.getAttribute("image") &&
+          latest.get(t)?.url===address && m.safeIcon(src)) gBrowser.setIcon(t,src);
+    }catch{} // No cached icon. Do not contact the site.
+  }
   function page(t) {
     const g=m.group(t), current=url(t);
     if(!seen.has(t)) seen.set(t,current);
     if(!latest.has(t)) latest.set(t,{url:current,title:t.label||current,
       home:destination(current,t.label),visitedAt:connected?Date.now():0});
-    return {id:m.identity(t),...latest.get(t),
+    const icon=t.getAttribute("image");
+    return {id:m.identity(t),...latest.get(t),icon:m.safeIcon(icon)?icon:undefined,
       context:t.userContextId||0,xy:m.coordinates.get(t),links:m.links.get(t),
       width:m.widths.get(t),height:m.heights.get(t),
       group:g?[g.id,g.name,g.width,g.weights?.get(t),g.height]:null,
@@ -142,12 +158,15 @@
             priorPage.url==="about:blank" && portableURL(p.url);
           const t=initialize?lazy(p):old??lazy(p);
           if(!initialize) tabs.delete(p.id);
+          if(t.hasAttribute("pending") && !t.getAttribute("image") && m.safeIcon(p.icon))
+            gBrowser.setIcon(t,p.icon);
           // A first-run URL can finish loading while the database is staged.
           const live=url(t);
           if(first && seen.has(t) && !blank(live) && (blank(p.url) || seen.get(t)!==live)) {
             latest.set(t,{url:live,title:t.label||live,home:p.home||destination(live,t.label),visitedAt:p.visitedAt??0});
           } else latest.set(t,{url:p.url,title:p.title,home:p.home||destination(p.url,p.title),
             visitedAt:p.visitedAt===undefined?0:p.visitedAt});
+          if(first || !old || initialize) cachedIcon(t,p.url);
           if(!old || first || initialize) seen.set(t,t.hasAttribute("pending")?p.url:latest.get(t).url);
           for(const [map,v] of [[m.links,p.links],[m.coordinates,p.xy],[m.widths,p.width],[m.heights,p.height]]) {
             if(v!=null) map.set(t,v); else map.delete(t);
@@ -260,8 +279,9 @@
     m.storageChanged();
   }};
   gBrowser.tabContainer.addEventListener("TabAttrModified",e=>{
-    if(!connected || m.applyingStorage || !e.detail.changed.includes("label")) return;
+    if(!connected || m.applyingStorage || !e.detail.changed.some(k=>k==="label" || k==="image")) return;
     const t=e.target, p=latest.get(t);
+    if(e.detail.changed.includes("image")) m.storageChanged();
     if(p && !t.hasAttribute("pending") && p.url===url(t) && t.label) {
       p.title=t.label;
       m.storageChanged();

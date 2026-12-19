@@ -185,3 +185,7 @@
 #sync-password .remember-device input {margin:0;padding:0;width:16px;height:16px;accent-color:var(--card-accent);}
 #sync-password .sync-info {font-size:12px;margin-top:4px;}
 #sync-password form > small:first-of-type {color:#bcc9dd;}
+#settings-sync .sync-providers {margin-top:14px;padding:4px 14px 14px;border-radius:12px;background:#111c2c66;border:1px solid #879eca33;}
+#settings-sync .sync-providers select {font:inherit;color:inherit;background:#202d42;border:1px solid #465670;border-radius:7px;padding:6px 10px;min-width:135px;}
+#settings-sync .sync-providers button {margin-top:8px;}
+#sync-review p {overflow-wrap:anywhere;}
