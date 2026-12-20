@@ -337,6 +337,7 @@
       // Only windows that joined the profile database are interchangeable views.
       ss.setCustomWindowValue(window,"kivo-shared-view","1");
       m.storageReady=true;
+      if(window.kivoOpenExternal)m.library.openStartupLinks();
       window.setTimeout(()=>m.folderSync?.start(),0);
       m.collectTrash?.();
       gBrowser.addTabsProgressListener(progress);

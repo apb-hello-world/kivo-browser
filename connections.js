@@ -772,7 +772,9 @@
     }
     for (const {flow,tabs} of g.rows) {
       if (filter && flow!==filter) continue;
-      const head=action(sidebar,"",()=>toggle(flow.id),"side-flow");
+      const heading=el(sidebar,"div",null,"side-flow-heading");
+      m.styleFlow(heading,flow);
+      const head=action(heading,"",()=>toggle(flow.id),"side-flow");
       head.flow=flow;
       head.toggleAttribute("data-active",flow===m.current());
       m.styleFlow(head,flow);
@@ -780,6 +782,9 @@
       el(head,"span",flow.name);
       el(head,"small",tabs.filter(t=>!m.isPinned(t)).length);
       destination(head,flow);
+      const plus=action(heading,"",()=>{m.expandSideFlow(flow.id);m.newCard(flow);},"side-flow-add");
+      plus.title="New card in "+flow.name;
+      plus.setAttribute("aria-label",plus.title);
       if (collapsed().includes(flow.id)) continue;
       for (const t of tabs) if (m.isPinned(t) || m.find(g.parent.get(t))!==flow) card(t,sidebar);
     }

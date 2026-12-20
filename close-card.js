@@ -100,7 +100,7 @@
       e.preventDefault();
       e.stopImmediatePropagation();
       if (!e.repeat && m.ready) {
-        if (binding==="create") m.newCard(m.current());
+        if (binding==="create") m.newCard();
         else undo(false);
       }
     } else if (dialog.open) {

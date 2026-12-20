@@ -26,7 +26,7 @@ user_pref("browser.newtabpage.activity-stream.asrouter.userprefs.cfr.features", 
 user_pref("browser.sessionstore.resume_from_crash", false);
 """
 
-def launch(profile, testing=False, desktop=False, *, purge=True):
+def launch(profile, testing=False, desktop=False, *, purge=True, urls=None):
     profile.mkdir(exist_ok=True)
     seed = not (profile / "prefs.js").exists()
     prefs = PREFS + 'user_pref("cardbrowser.seedDemo", '+str(seed).lower()+');\n'
@@ -40,7 +40,7 @@ def launch(profile, testing=False, desktop=False, *, purge=True):
             args.append("-headless")
         args.append("-marionette")
     (profile / "user.js").write_text(prefs, encoding="utf8")
-    for site in SITES if seed else []:
+    for site in urls if urls is not None else SITES if seed else []:
         args += ["-url", site]
     return subprocess.Popen(args, cwd=EXE.parent, env=dict(os.environ, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS="1") if testing else None)
 

@@ -89,7 +89,7 @@
     return [
       ...(m.library?[["Open Library","Ctrl+B",()=>m.library.open("Bookmarks"),"bookmarks downloads read later saved flows collections"]]:[]),
       ["New note","Markdown",()=>m.newNote(),"create write canvas notes"],
-      ["New card",m.keyLabel("create"),()=>m.newCard(m.current()),"tab create"],
+      ["New card",m.keyLabel("create"),()=>m.newCard(),"tab create"],
       ["Show pinned cards",m.keyLabel("pins"),m.navigationActions.pins,"pins favorites grid"],
       ["Toggle Cards sidebar",m.keyLabel("sidebar"),m.navigationActions.sidebar,"edge navigation"],
       ["Last active card",m.keyLabel("previous"),m.navigationActions.previous,"previous switch back"],
@@ -143,7 +143,9 @@
   function visit(spec,postData) {
     const uri=Services.io.newURI(spec);
     if (!["https","http"].includes(uri.scheme)) return;
-    const t=gBrowser.addWebTab(uri.spec,{userContextId:m.newContext(),postData});
+    const options={postData};
+    m.prepareNewCard(options);
+    const t=gBrowser.addWebTab(uri.spec,options);
     gBrowser.selectedTab=t;
     t.linkedBrowser.focus();
   }

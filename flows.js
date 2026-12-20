@@ -475,13 +475,23 @@
     renderPins();
     save();
   }
-  function newCard(f) {
+  const defaultKey="cardbrowser.defaultFlow";
+  function defaultFlow() {
+    const id=persist && Services.prefs.getStringPref(defaultKey,"");
+    return id && allFlows().find(f=>f.id===id) || null;
+  }
+  function prepareNewCard(options) {
+    const flow=destination || defaultFlow() || current();
+    options.userContextId=newContext(flow);
+    options.eventDetail={...options.eventDetail,kivoFlow:flow.id};
+  }
+  function newCard(f=defaultFlow()||current()) {
     destination=f;
     window.CardFlows.expectCard();
     try { window.BrowserCommands.openTab(); }
     finally { destination=null; }
   }
-  add.onclick=()=>newCard(current());
+  add.onclick=()=>newCard();
   function selectSpace(next) {
     if (!next || next===space) return;
     window.CardFlows.closeOverview?.();
@@ -748,6 +758,7 @@
     return next;
   }
   window.CardFlows={get flows(){return flows;},spaces,makeSpace,activeSpace,switchSpace,newContext,owner,heights,
+    defaultFlow,defaultKey,prepareNewCard,
     links,coordinates,wakePage:t=>store.wakeKivoPage(t),wirePins,pageIcon,pinLink,configurePins,reorderPins,workspacePins:()=>[...pins].filter(t=>flows.includes(find(t))),identity,applySelection,savePositions,renderPins,reopen,planDelete,moveCard,moveFlow,moveAllCards,rows,find,current,neighbor,make,save,insert,newCard,picker,
     widths,saveWidth,remember,fresh,togglePin,isFavorite,toggleFavorite,isPinned:tab=>!!pinFor(tab),group,members,representative,join,ungroup,renameGroup,
     draggingPin:()=>!!pinDrag,get ready(){return ready;}};

@@ -423,7 +423,7 @@
     m.renderTree(list,filter);
     m.library?.mountNotices(sidebar);
     const footer=el(sidebar,"div",null,"side-footer");
-    action(footer,"＋  New card",()=>m.newCard(filter||m.current()));
+    action(footer,"＋  New card",()=>m.newCard(m.defaultFlow()||filter||m.current()));
     const visible=filter?[filter]:m.flows;
     const expand=visible.every(f=>m.activeSpace().folded?.includes(f.id));
     const toggle=action(footer,"",()=>m.foldSideFlows(visible,expand),"side-toggle");

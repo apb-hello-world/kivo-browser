@@ -656,7 +656,7 @@ def test(profile, process, restore=False):
                     run("window.dragTest(1,2,.1)")
                     time.sleep(.25)
                     assert run("return m.graph().parent.size===0")
-                    run("window.dragTest(2,'.side-flow:nth-last-of-type(2)')")
+                    run("window.dragTest(2,'.side-flow-heading:nth-last-child(2 of .side-flow-heading) .side-flow')")
                     time.sleep(.25)
                     assert run("return m.flows[0].tabs.length===3")
                     print("PASS sidebar drag handlers for reparent, reorder and move")

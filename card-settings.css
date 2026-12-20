@@ -196,7 +196,9 @@
 #sync-password .sync-info {font-size:12px;margin-top:4px;}
 #sync-password form > small:first-of-type {color:#bcc9dd;}
 #settings-sync .sync-providers {margin-top:14px;padding:4px 14px 14px;border-radius:12px;background:#111c2c66;border:1px solid #879eca33;}
-#settings-sync .sync-providers select {font:inherit;color:inherit;background:#202d42;border:1px solid #465670;border-radius:7px;padding:6px 10px;min-width:135px;}
+#card-options label:has(#default-card-flow) {flex-direction:row;flex-wrap:wrap;}
+#default-card-flow {max-width:100%;min-width:0;text-overflow:ellipsis;}
+#default-card-flow,#settings-sync .sync-providers select {font:inherit;color:inherit;background:#202d42;border:1px solid #465670;border-radius:7px;padding:6px 10px;min-width:135px;}
 #settings-sync .sync-providers button {margin-top:8px;}
 #sync-review p {overflow-wrap:anywhere;}
 #sync-review.extension-review {width:min(560px,92vw);display:flex;flex-direction:column;gap:12px;}

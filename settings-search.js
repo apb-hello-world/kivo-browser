@@ -38,10 +38,11 @@
       }
       for (const label of section.querySelectorAll("label")) {
         register(label.querySelector("select")?label.firstChild.textContent:label.textContent,tab,label.querySelector("input,select"),({
+          "default-card-flow":"workspace routing external links new tab destination",
           "confirm-close-cards":"warning prompt confirmation delete",
           "snap-cards":"snap align panning",
           "zoom-to-flows":"minimum zoom scroll wheel navigation"
-        })[label.firstChild.id]||"");
+        })[label.querySelector("input,select")?.id]||"");
       }
       for (const line of section.querySelectorAll(".nav-choice")) {
         register(line.getAttribute("aria-label"),tab,line,"navigation "+line.textContent.replace(/\s+/g," "));

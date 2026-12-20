@@ -2,6 +2,12 @@
 
 Open **Library** next to **Cards** in a regular window. Select **Show canvas** to browse in the sidebar, then **Expand Library** to go back. Use the section picker to change tools or collections. Escape steps back to the canvas and then to Cards.
 
+## Where new cards open
+
+Use **+** beside a flow in Cards to expand it and open a card there. In **Settings → General → Default flow for new cards**, choose a workspace and flow together or keep **Current flow**. The choice stays on this profile and follows the flow through renames. If the destination is missing, Kivo falls back to the current selection.
+
+The default applies to **New card**, Ctrl+T, Library page opens and external web links. A matching external routing rule takes priority. Choosing a particular flow or dropping an item onto the canvas still targets that location. Links from inside a page keep their existing behavior.
+
 ## Try it
 
 1. Visit a web page and press **Ctrl+D**. Give it a personal note, create a collection and check **Read later**.

@@ -61,10 +61,12 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
           window.dest=f.value;
           q('#library-form .kl-primary').click()""")
         wait(js,"q('.kl-box strong')?.textContent==='*.route.invalid'")
-        js("""window.browserDOMWindow.openURI(Services.io.newURI('https://test.route.invalid/'),null,
+        js("""Services.prefs.setStringPref(m.defaultKey,m.flows.find(f=>f.id!==dest).id);
+          window.browserDOMWindow.openURI(Services.io.newURI('https://test.route.invalid/'),null,
             Ci.nsIBrowserDOMWindow.OPEN_NEWTAB,Ci.nsIBrowserDOMWindow.OPEN_EXTERNAL,
             Services.scriptSecurityManager.getSystemPrincipal(),null)""")
         wait(js,"m.flows.find(f=>f.id===dest).tabs.some(t=>t.linkedBrowser.currentURI.spec.includes('test.route.invalid'))")
+        js("Services.prefs.clearUserPref(m.defaultKey)")
         js("m.library.open('Downloads')")
         run(js,"""const {Downloads}=ChromeUtils.importESModule('resource://gre/modules/Downloads.sys.mjs');
           const d=await Downloads.createDownload({source:'data:text/plain,library',

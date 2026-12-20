@@ -231,6 +231,25 @@
     const take=id=>general.querySelector("#"+id);
     const startup=take("session-startup");
     general.prepend(startup);
+    const target=el(general,"label","Default flow for new cards","setting-line");
+    const flowPicker=el(target,"select");
+    flowPicker.id="default-card-flow";
+    const hint=el(general,"small","External links use this destination unless a routing rule matches. A flow’s + button always opens there.");
+    startup.after(target,hint);
+    function refreshDestinations() {
+      flowPicker.replaceChildren();
+      el(flowPicker,"option","Current flow").value="";
+      for(const w of m.spaces) {
+        for(const f of w.flows) el(flowPicker,"option",w.name+" › "+f.name).value=f.id;
+      }
+      flowPicker.value=m.defaultFlow()?.id||"";
+      flowPicker.disabled=PrivateBrowsingUtils.isWindowPrivate(window);
+    }
+    flowPicker.onchange=()=>{
+      if(flowPicker.disabled)return;
+      if(flowPicker.value)prefs.setStringPref(m.defaultKey,flowPicker.value);
+      else prefs.clearUserPref(m.defaultKey);
+    };
     const tools=document.createElement("h3");
     tools.textContent="Tools";
     take("organize-canvas").before(tools);
@@ -380,6 +399,7 @@
       finish();
       if (e.newState==="open") {
         scope="Defaults";
+        refreshDestinations();
         search.clear();
         switchTo("General");
         render();

@@ -55,7 +55,7 @@ try {
     Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' "        content/browser/$asset (content/$asset)"
   }
   Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' '        content/browser/kivo-star.svg (content/kivo-star.svg)'
-  Add-FlyHook 'browser/base/content/browser-commands.js' '          openTrustedLinkIn(url, where, options);' '          if (!werePassedURL && window.CardFlows?.ready && where === "tab") options.userContextId = window.CardFlows.newContext();'
+  Add-FlyHook 'browser/base/content/browser-commands.js' '          openTrustedLinkIn(url, where, options);' '          if (!werePassedURL && window.CardFlows?.ready && where === "tab") window.CardFlows.prepareNewCard(options);'
   foreach ($file in "library.js","library.css","LibraryStore.sys.mjs","notes.js","notes.css","peek.js","canvas-layout.js","connections.js","navigation.js","extension-recovery.js","workspaces.js","card-history.js","fly-settings.js","settings-search.js","card-settings.js","card-settings.css","card-menu.js","card-tools.js","card-tools.css","close-card.js","sleep.js","palette.js","palette.css","card-diagnostics.js","card-diagnostics.xhtml","card-diagnostics.css") {
     Copy-Item "$PSScriptRoot/$file" "browser/base/content/$file"
     Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' "        content/browser/$file (content/$file)"
@@ -134,6 +134,28 @@ try {
   # noopener links and confirmation buttons that call window.open().
   # Set the container before Gecko creates an external tab. Keep Gecko's
   # original principal, load flags and policy container intact.
+  # Command-line URL lists arrive before the workspace database opens. Defer
+  # plain web links only, leaving explicit window parameters to Gecko.
+  Add-FlyHook 'browser/base/content/browser-init.js' '      if (Array.isArray(uriToLoad)) {' '      if (Array.isArray(uriToLoad) && window.arguments.length === 1 &&
+          uriToLoad.length && uriToLoad.every(url => /^https?:\/\//i.test(url)) &&
+          Services.prefs.getBoolPref("cardbrowser.flyMode", false) &&
+          Services.prefs.getStringPref("cardbrowser.defaultFlow", "") &&
+          !PrivateBrowsingUtils.isWindowPrivate(window) && window.toolbar.visible) {
+        const open = () => {
+          if (window.closed || window.kivoOpenExternal !== open) return;
+          delete window.kivoOpenExternal;
+          for (const url of uriToLoad) {
+            try {
+              window.browserDOMWindow.openURI(Services.io.newURI(url), null,
+                Ci.nsIBrowserDOMWindow.OPEN_NEWTAB, Ci.nsIBrowserDOMWindow.OPEN_EXTERNAL,
+                Services.scriptSecurityManager.getSystemPrincipal(), null);
+            } catch (error) { console.error(error); }
+          }
+        };
+        window.kivoOpenExternal = open;
+        window.setTimeout(open, 30000);
+        return;
+      }'
   Add-FlyHook 'browser/modules/BrowserDOMWindow.sys.mjs' '    if (aWhere == Ci.nsIBrowserDOMWindow.OPEN_NEWTAB_AFTER_CURRENT) {' '    if (aIsExternal && !aIsPrivate && !aOpenWindowInfo && !aSkipLoad && !aUserContextId) {
       win.CardFlows?.library?.route(uriString, tabOptions);
     }'

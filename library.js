@@ -142,9 +142,9 @@ function collectionForm(){
     });
   });
 }
-function openPage(url,f=m.current(),background=false){
+function openPage(url,f=m.defaultFlow()||m.current(),background=false){
   const href=web(url);
-  if(!href||!m.flows.includes(f))throw Error("Page or flow unavailable.");
+  if(!href||!m.owner(f))throw Error("Page or flow unavailable.");
   const tab=gBrowser.addWebTab(href,{userContextId:m.newContext(f),eventDetail:{kivoFlow:f.id}});
   if(m.find(tab)!==f)m.insert(tab,f);
   if(!background){close();m.refreshSidebar();m.jumpCard(tab);}
@@ -225,10 +225,13 @@ function resolve(rule){
   return {f,context,label:[w.name,f.name,m.contextName(context)].join(" › ")};
 }
 function matchRoute(url){
-  if(!state||!m.ready||!web(url))return null;
+  if(!m.ready||!web(url))return null;
   const host=new URL(url).hostname;
-  const rule=state.rules.find(r=>r.enabled&&(r.pattern.startsWith("*.")?host.endsWith(r.pattern.slice(1)):host===r.pattern));
-  return rule&&resolve(rule);
+  const rule=state?.rules.find(r=>r.enabled&&(r.pattern.startsWith("*.")?host.endsWith(r.pattern.slice(1)):host===r.pattern));
+  const matched=rule&&resolve(rule);
+  if(matched)return matched;
+  const f=m.defaultFlow();
+  return f&&resolve({workspace:m.owner(f).id,flow:f.id,context:-1});
 }
 function ruleForm(rule){
   dialog(rule?"Edit routing rule":"New routing rule",(box,submit)=>{
@@ -724,6 +727,9 @@ function reuse(parent){
   return true;
 }
 m.library={mountNotices,bookmarkCard,canBookmark:t=>!!spec(t),render,reuse,open,close,minimize,get active(){return active;},get expanded(){return active&&expanded;},
+  openStartupLinks(){
+    libraryReady.then(window.kivoOpenExternal,window.kivoOpenExternal);
+  },
   route(url,options){
     const result=matchRoute(url);if(!result)return;
     options.eventDetail={kivoFlow:result.f.id};options.userContextId=result.context;
