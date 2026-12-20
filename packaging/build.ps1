@@ -1,8 +1,9 @@
 param([switch]$Machine,[switch]$Sign,[switch]$StartupProbe,[string]$PreviousStage,
-      [switch]$Install)
+      [switch]$Install,[switch]$StageUpdate)
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
+    if($Install -and $StageUpdate){throw 'Choose either Install or StageUpdate.'}
     New-Item -ItemType Directory -Force dist | Out-Null
     if (!$PreviousStage -and (Test-Path dist/stage.txt)) {
         $PreviousStage = Get-Content dist/stage.txt -First 1
@@ -40,6 +41,8 @@ try {
     python packaging/stage.py @stageArgs
     if ($LASTEXITCODE) { throw "Kivo staging failed" }
     $stage = Get-Content dist/stage.txt
+    $updateArgs=@{Stage=$stage;Machine=$Machine;Sign=$Sign}
+    & .\packaging\update.ps1 @updateArgs
     if ($Sign) {
         $inputs = Get-Content "$PSScriptRoot\signing-inputs.json" -Raw | ConvertFrom-Json
         $pending = foreach ($item in $inputs.PSObject.Properties) {
@@ -79,6 +82,7 @@ try {
     if ($LASTEXITCODE) { throw "Kivo installer build failed" }
     if ($Sign) { & .\packaging\sign.ps1 -Path $candidate }
     Move-Item -LiteralPath $candidate -Destination $output -Force
+    & .\packaging\update.ps1 @updateArgs -Installer $output -StageUpdate:$StageUpdate
     Get-FileHash $output
     if ($Install) {
         $installed = Join-Path $env:ProgramFiles 'Kivo'

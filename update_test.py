@@ -1,0 +1,40 @@
+"""Use a disposable profile, local test bytes and the real update verification code."""
+import json
+import tempfile
+import subprocess
+import sys
+from pathlib import Path
+from storage_test import demo, browser, run, wait
+from first_launch_test import select_runtime
+
+stage=Path(sys.argv[1]).resolve()
+select_runtime(stage)
+demo.SITES=[]
+demo.PREFS+='user_pref("cardbrowser.firstFlight.v1",true);\n'
+with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tmp:
+    root=Path(tmp)
+    installer=root/'fixture.txt'
+    installer.write_bytes(b'test-data')
+    script=demo.ROOT/'packaging/update.ps1'
+    subprocess.run(['pwsh','-NoProfile','-File',str(script),'-Machine','-Stage',str(stage),
+                    '-Installer',str(installer)],check=True,creationflags=subprocess.CREATE_NO_WINDOW)
+    text=installer.with_suffix('.txt.manifest').read_text()
+    config=(stage/'update.conf').read_text()
+    old=config.split('|')
+    old[3]='20000101000000'
+    with browser(root/'profile') as js:
+        js("""window.up=ChromeUtils.importESModule("chrome://browser/content/KivoUpdate.sys.mjs");
+            window.fixture="""+json.dumps([config,'|'.join(old),text,str(root/'updates')]))
+        assert run(js,"""const [config,old,text,folder]=fixture;
+            const verify=t=>up.verifyManifest(window.crypto,old,t);
+            if(!await verify(text)||await up.verifyManifest(window.crypto,config,text)||
+               await verify(text.replace("machine","user"))||await verify(text.replace("|9|","|8|")))return false;
+            const get=async url=>new Response(url.endsWith(".manifest")?text:"test-data");
+            await up.download(old,folder,get);
+            return await IOUtils.readUTF8(PathUtils.join(folder,"pending"))===text""")
+        print("PASS signature, replay, scope, modified manifest and streamed download")
+        assert run(js,"""const [,old,text,folder]=fixture;
+            try{await up.download(old,folder+"-bad",async url=>new Response(url.endsWith(".manifest")?text:"otherdata"));}
+            catch(e){return !await IOUtils.exists(PathUtils.join(folder+"-bad","pending"));}
+            return false""")
+        print("PASS invalid package did not publish a restart marker")

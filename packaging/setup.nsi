@@ -86,7 +86,55 @@ FunctionEnd
 !macroend
 Section
   SetOutPath "$INSTDIR"
+  ; Unpack before switching. The old launcher may be waiting for us.
+  GetTempFileName $R8 "$INSTDIR"
+  IfErrors swapFailed
+  Delete "$R8"
+  CreateDirectory "$R8"
+  IfErrors swapFailed
+  SetOutPath "$R8"
   File /r "${STAGE}\*"
+  IfErrors swapFailed
+  SetOutPath "$INSTDIR"
+  IfFileExists "$INSTDIR\previous-runtime\*.*" swapFailed
+  Delete "$INSTDIR\previous-launcher.exe"
+  Delete "$INSTDIR\previous-update.conf"
+  ClearErrors
+  IfFileExists "$INSTDIR\runtime\Kivo.exe" 0 +2
+  Rename "$INSTDIR\runtime" "$INSTDIR\previous-runtime"
+  IfErrors swapFailed
+  IfFileExists "$INSTDIR\Kivo.exe" 0 +2
+  Rename "$INSTDIR\Kivo.exe" "$INSTDIR\previous-launcher.exe"
+  IfErrors restoreRuntime
+  IfFileExists "$INSTDIR\update.conf" 0 +2
+  Rename "$INSTDIR\update.conf" "$INSTDIR\previous-update.conf"
+  IfErrors restoreLauncher
+  Rename "$R8\runtime" "$INSTDIR\runtime"
+  IfErrors restoreConfig
+  Rename "$R8\update.conf" "$INSTDIR\update.conf"
+  IfErrors undoRuntime
+  Rename "$R8\Kivo.exe" "$INSTDIR\Kivo.exe"
+  IfErrors undoConfig
+  RMDir "$R8"
+  IfFileExists "$INSTDIR\previous-runtime\Kivo.exe" 0 +2
+  RMDir /r "$INSTDIR\previous-runtime"
+  Delete "$INSTDIR\previous-launcher.exe"
+  Delete "$INSTDIR\previous-update.conf"
+  Goto swapped
+  undoConfig:
+  Delete "$INSTDIR\update.conf"
+  undoRuntime:
+  Rename "$INSTDIR\runtime" "$R8\runtime"
+  restoreConfig:
+  Rename "$INSTDIR\previous-update.conf" "$INSTDIR\update.conf"
+  restoreLauncher:
+  Rename "$INSTDIR\previous-launcher.exe" "$INSTDIR\Kivo.exe"
+  restoreRuntime:
+  Rename "$INSTDIR\previous-runtime" "$INSTDIR\runtime"
+  swapFailed:
+  SetErrorLevel 2
+  Abort
+  swapped:
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr ${ROOTKEY} "${UN}" "InstallLocation" "$INSTDIR"
   WriteRegStr ${ROOTKEY} "${UN}" "DisplayName" "Kivo"
@@ -119,6 +167,8 @@ Section
   System::Call 'shell32::SHChangeNotify(i 0x08000000,i 0,p 0,p 0)'
 SectionEnd
 Section "Uninstall"
+  Delete "$INSTDIR\update.conf"
+  Delete "$INSTDIR\previous-launcher.exe"
   Delete "$SMPROGRAMS\Kivo.lnk"
   DeleteRegValue ${ROOTKEY} "Software\RegisteredApplications" "Kivo"
   DeleteRegValue ${ROOTKEY} "${TASK}" "$INSTDIR\runtime"

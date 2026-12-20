@@ -22,7 +22,7 @@ Run **dist/KivoSetup.exe** on x64 Windows to install Kivo for the current user. 
 
 To handle web links, open **Settings → Apps → Default apps → Kivo → Set default**. The installer registers HTTP, HTTPS, .htm and .html and leaves the choice to you. To remove the preview, close Kivo and use **Settings → Apps → Installed apps → Kivo → Uninstall**. This preserves the Kivo profile.
 
-Local builds default to unsigned. Use signed installers for GitHub releases. Neither build receives automatic browser security updates. Keep sensitive browsing in an updated browser. Install a new build manually with Kivo closed.
+Local builds default to unsigned Windows executables. Use signed installers for GitHub releases. See [staged Windows updates](PREVIEW-40-UPDATES.md) for local testing and GitHub release requirements. Kivo does not receive upstream Firefox security updates automatically.
 
 ### Install scope and migration
 
@@ -34,7 +34,7 @@ Launch the Program Files copy explicitly and check your workspaces and extension
 
 ### Windows release signing
 
-Use `./packaging/build.ps1 -Machine` for routine local testing and `./packaging/build.ps1 -Machine -Sign` for an all-users release. Publish only the verified `dist/KivoSetup-AllUsers-Signed.exe` from a successful run. Packaging does not upload anything.
+Use `./packaging/build.ps1 -Machine -StageUpdate` for routine local testing after bootstrap and `./packaging/build.ps1 -Machine -Sign` for an all-users release. Publish the verified `dist/KivoSetup-AllUsers-Signed.exe` and its matching `.exe.manifest` from the same successful run. Packaging does not upload anything.
 
 Signed builds check the runtime against `packaging/signing-inputs.json` before branding. On Firefox updates, review the executable and DLL inventory against the corresponding Mozilla artifacts before updating the SHA-256 hashes. The entry for `Kivo.exe` uses the original `firefox.exe` hash. For Preview 32 the other binaries come from the Firefox target ZIP, except `bin/minidumpwriter.exe` from the common tests archive. Preserve valid vendor signatures. Unsigned helpers and libraries are signed only in staging, leaving the development runtime untouched.
 

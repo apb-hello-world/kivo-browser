@@ -581,6 +581,20 @@ function notice(label,description,go){
   stack.prepend(row);
   return {row,title};
 }
+if(!PrivateBrowsingUtils.isWindowPrivate(window)){
+  let updateRow;
+  const updates=ChromeUtils.importESModule("chrome://browser/content/KivoUpdate.sys.mjs");
+  updates.observeUpdates(window,(info,restart,dismiss)=>{
+    updateRow?.remove();
+    if(!info)return;
+    const {row}=notice("Kivo update ready","Installs the next time you start Kivo.",restart);
+    updateRow=row;
+    row.classList.add("kl-delivery","kl-update");
+    const actions=el(row,"div",null,"kl-row");
+    button(actions,"reset","Restart now",restart);
+    button(actions,"x","Dismiss",dismiss);
+  });
+}
 function expire(row){
   row.classList.add("kl-timed");
   button(row,"x","",()=>row.remove(),"","Dismiss");

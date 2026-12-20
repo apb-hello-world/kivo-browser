@@ -9,6 +9,7 @@
 #include <string>
 using Microsoft::WRL::ComPtr;
 using std::wstring;
+#include "update.h"
 
 // Quote each argument separately, including trailing backslashes.
 static wstring quote(const wstring& s) {
@@ -97,7 +98,11 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
   if(argc==2 && !wcscmp(argv[1],L"--default-settings"))
     return (INT_PTR)ShellExecuteW(nullptr,L"open",L"ms-settings:defaultapps?registeredAppUser=Kivo",nullptr,nullptr,SW_SHOWNORMAL)>32?0:1;
   wstring command=quote(exe);
-  if(argc>1 && !wcscmp(argv[1],L"--open")) {
+  if(argc==4 && !wcscmp(argv[1],L"--restart-update")){
+    updates::Handle parent(OpenProcess(SYNCHRONIZE,FALSE,wcstoul(argv[2],nullptr,10)));
+    if(parent.h && WaitForSingleObject(parent.h,120000)!=WAIT_OBJECT_0)return 1;
+    command+=L" -profile "+quote(argv[3]);
+  } else if(argc>1 && !wcscmp(argv[1],L"--open")) {
     if(argc!=3) return 2;
     wstring target=argv[2];
     if(target.find_first_of(L"\"\n\r")!=wstring::npos) return 2;
@@ -114,6 +119,10 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
     for(int i=1;i<argc;i++) command+=L" "+quote(argv[i]);
   }
   LocalFree(argv);
+  const auto root=wstring(self).substr(0,wstring(self).find_last_of(L'\\')+1);
+  // A restart can inherit runtime as its working directory, blocking the swap.
+  SetCurrentDirectoryW(root.c_str());
+  updates::apply(root,exe);
   for(auto name:{L"XUL_APP_FILE",L"XRE_PROFILE_PATH",L"XRE_PROFILE_LOCAL_PATH",L"MOZ_APP_REMOTINGNAME"})
     SetEnvironmentVariableW(name,nullptr);
   if(!SetEnvironmentVariableW(L"XUL_APP_FILE",ini.c_str())) return 1;

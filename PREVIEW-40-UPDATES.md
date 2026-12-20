@@ -1,0 +1,35 @@
+# Staged Windows updates
+
+Install the bootstrap version once with Kivo closed. Launch from Start, the desktop shortcut or the registered browser handler. Directly starting runtime/Kivo.exe bypasses the launcher.
+
+## Local developer workflow
+
+From this checkout, run the following in PowerShell with Kivo open.
+
+```powershell
+.\build.ps1 -Fast
+.\packaging\build.ps1 -Machine -StageUpdate
+```
+
+Use the same Windows account that built the bootstrap. Leave off -Machine for a per-user installation. The staging switch runs the normal packaging checks and queues the installer for the matching local installation. It does not close a window or run Setup. Use -Install only for a bootstrap or manual repair.
+
+Within about 15 seconds a regular browser window should show an update in Cards sidebar activity. Dismiss hides the notice for this session. The installer stays queued. Restart now requests a normal quit of the profile and reopens it through the launcher. Finish work in any other running profiles before updating. Launching another link or profile while Kivo is still running defers installation.
+
+Windows requests elevation for a machine install. Canceling elevation leaves the package queued. Setup extracts to a temporary directory first and attempts to restore the previous files on a swap failure. Profiles are outside the install directory. A power interruption during the swap may require rerunning Setup.
+
+## GitHub release workflow
+
+Use -Sign for the GitHub channel and publish the exact matching pair produced by packaging as assets of a public latest release on apb-hello-world/kivo-browser.
+
+- All users use KivoSetup-AllUsers-Signed.exe and KivoSetup-AllUsers-Signed.exe.manifest.
+- Current user uses KivoSetup-Signed.exe and KivoSetup-Signed.exe.manifest.
+
+Release builds check anonymously at startup and about every four hours while running. A private repository needs a separate public distribution location or a future authenticated provider. Local builds do not contact GitHub. No GitHub token ships in Kivo.
+
+The build account's Windows key store holds separate nonexportable P-256 keys for local and GitHub manifests. Keep the signing account and machine stable. Migrating builders or replacing a lost key requires a trusted manual bootstrap. Do not publish a release from a fresh builder without checking the pinned public key against the previous release. These keys are independent of Windows Authenticode. Each signature covers the channel, scope, UTC package timestamp, file size and SHA-256 of the final installer. The installed update.conf pins the verification key. The launcher verifies the manifest and hashes the installer again before requesting Windows installation. Keep the build clock accurate. Older and equal timestamps are ignored.
+
+Staged files reside under %LOCALAPPDATA%\Kivo\Updates in a scope and channel subdirectory. To abandon a bad queue, remove its pending marker while Kivo is closed. Never use a downloaded update.conf as a trust source.
+
+## Tests
+
+Run `python update_test.py <local-machine-stage>` on the build host to exercise the real module with fixture bytes. The test checks tampering, version ordering, installation scope, download validation and marker publication without running the fixture. A live release test additionally requires a publicly accessible release and a matching signed bootstrap.

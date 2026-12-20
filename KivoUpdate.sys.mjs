@@ -1,0 +1,122 @@
+// Windows installations only. Local previews make no network requests.
+const feed="https://github.com/apb-hello-world/kivo-browser/releases/latest/download/";
+const hex=s=>Uint8Array.from(s.match(/../g),v=>parseInt(v,16));
+const windows=new Map();
+let current=null, dismissed="", timer, checking=false, nextFetch=0, verified="";
+const read=path=>IOUtils.readUTF8(path,{maxBytes:513});
+function changed(value){
+  current=value;
+  for(const show of windows.values())show(value?.version===dismissed?null:value);
+}
+export async function verifyManifest(crypto,config,text){
+  const [format,scope,channel,installed,publicKey]=config.split("|");
+  const [v,s,c,version,length,hash,signature,...extra]=text.split("|");
+  if(extra.length||v!==format||s!==scope||c!==channel||!/^\d{14}$/.test(version)||version<=installed||
+     !/^[1-9]\d{0,9}$/.test(length)||Number(length)>1073741824||
+     !/^[A-F0-9]{64}$/.test(hash)||!/^[A-F0-9]{128}$/.test(signature))return null;
+  // Windows ECCPUBLICBLOB has an eight-byte header, followed by X and Y.
+  const key=await crypto.subtle.importKey("raw",hex("04"+publicKey.slice(16)),
+    {name:"ECDSA",namedCurve:"P-256"},false,["verify"]);
+  const data=new TextEncoder().encode(text.slice(0,text.lastIndexOf("|")));
+  if(!await crypto.subtle.verify({name:"ECDSA",hash:"SHA-256"},key,hex(signature),data))return null;
+  return {version,size:Number(length),hash};
+}
+async function valid(path,info,cache=true){
+  const file=await IOUtils.stat(path);
+  if(file.size!==info.size||file.type!=="regular")return false;
+  const tag=info.hash+":"+file.lastModified;
+  if(cache&&tag===verified)return true;
+  if((await IOUtils.computeHexDigest(path,"sha256")).toUpperCase()!==info.hash)return false;
+  verified=tag;
+  return true;
+}
+export async function download(config,folder,get){
+  const asset=config.split("|")[1]==="machine"?"KivoSetup-AllUsers-Signed.exe":"KivoSetup-Signed.exe";
+  const meta=await get(feed+asset+".manifest");
+  if(!meta.ok||Number(meta.headers.get("content-length"))>512)return;
+  const text=await meta.text();
+  const info=await verifyManifest(crypto,config,text);
+  if(!info)return;
+  await IOUtils.makeDirectory(folder);
+  const target=PathUtils.join(folder,info.hash+".exe");
+  const tmp=target+"."+Services.uuid.generateUUID().toString()+".part";
+  const marker=PathUtils.join(folder,"pending");
+  try{
+    const res=await get(feed+asset);
+    if(!res.ok)return;
+    const reader=res.body.getReader();
+    let size=0;
+    try{
+      for(;;){
+        const {done,value}=await reader.read();
+        if(done)break;
+        size+=value.length;
+        if(size>info.size)throw Error("Update too large");
+        await IOUtils.write(tmp,value,{mode:size===value.length?"create":"append"});
+      }
+    }finally{await reader.cancel().catch(()=>{});}
+    if(size!==info.size||!await valid(tmp,info,false))throw Error("Incomplete update");
+    await IOUtils.move(tmp,target);
+    await IOUtils.writeUTF8(marker,text,{tmpPath:tmp,flush:true});
+  }finally{await IOUtils.remove(tmp,{ignoreAbsent:true});}
+}
+async function check(){
+  if(checking||!windows.size)return;
+  checking=true;
+  try{
+    const exe=Services.dirsvc.get("XREExeF",Ci.nsIFile);
+    const root=exe.parent.parent.path;
+    const config=await read(PathUtils.join(root,"update.conf"));
+    if(!/^KIVO1\|(machine|user)\|(github|local)\|\d{14}\|[0-9A-F]{144}$/.test(config))return;
+    const [,scope,channel]=config.split("|");
+    const local=Services.dirsvc.get("LocalAppData",Ci.nsIFile).path;
+    const folder=PathUtils.join(local,"Kivo","Updates",scope+"-"+channel);
+    const file=PathUtils.join(folder,"pending");
+    const info=await IOUtils.exists(file)?await verifyManifest(crypto,config,await read(file)).catch(()=>null):null;
+    if(info&&await valid(PathUtils.join(folder,info.hash+".exe"),info).catch(()=>false)){
+      if(current?.version!==info.version)changed(info);
+      return;
+    }
+    if(current)changed(null);
+    if(channel==="github"&&Date.now()>=nextFetch){
+      nextFetch=Date.now()+4*3600000;
+      await download(config,folder,url=>fetch(url,{credentials:"omit",cache:"no-store",signal:AbortSignal.timeout(600000)}));
+    }
+  }catch(e){
+    if(current)changed(null);
+    console.warn("Kivo update check deferred",e.name);
+  }finally{checking=false;}
+}
+function restart(){
+  if(!current)return;
+  const cancel=Cc["@mozilla.org/supports-PRBool;1"].createInstance(Ci.nsISupportsPRBool);
+  Services.obs.notifyObservers(cancel,"quit-application-requested","restart");
+  if(cancel.data)return;
+  const launch=()=>{
+    const file=Services.dirsvc.get("XREExeF",Ci.nsIFile).parent.parent;
+    file.append("Kivo.exe");
+    const proc=Cc["@mozilla.org/process/util;1"].createInstance(Ci.nsIProcess);
+    proc.init(file);
+    proc.runw(false,["--restart-update",String(Services.appinfo.processID),Services.dirsvc.get("ProfD",Ci.nsIFile).path],3);
+  };
+  Services.obs.addObserver(launch,"quit-application-granted");
+  try{Services.startup.quit(Ci.nsIAppStartup.eAttemptQuit);}
+  finally{Services.obs.removeObserver(launch,"quit-application-granted");}
+}
+export function observeUpdates(w,show){
+  const exe=Services.dirsvc.get("XREExeF",Ci.nsIFile);
+  if(exe.leafName!=="Kivo.exe"||exe.parent.leafName!=="runtime")return;
+  const test=Services.prefs.getBoolPref("cardbrowser.update.test",false);
+  if(!test&&!/\\Kivo\\runtime\\Kivo\.exe$/i.test(exe.path))return;
+  windows.set(w,info=>show(info,restart,()=>{dismissed=info.version;changed(info);}));
+  if(current&&current.version!==dismissed)windows.get(w)(current);
+  if(!timer){
+    timer=Cc["@mozilla.org/timer;1"].createInstance(Ci.nsITimer);
+    timer.initWithCallback(check,test?500:15000,Ci.nsITimer.TYPE_REPEATING_SLACK);
+    check();
+  }
+  w.addEventListener("unload",()=>{
+    windows.delete(w);
+    if(!windows.size){timer.cancel();timer=null;}
+  },{once:true});
+}

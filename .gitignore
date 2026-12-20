@@ -32,6 +32,8 @@
 /packaging/*
 !/packaging/*.py
 !/packaging/build.ps1
+!/packaging/update.ps1
+!/packaging/update.h
 !/packaging/sign.ps1
 !/packaging/signing-inputs.json
 !/packaging/compile.cmd
