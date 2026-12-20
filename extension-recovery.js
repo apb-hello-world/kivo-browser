@@ -26,7 +26,7 @@
     dialog.setAttribute("aria-labelledby","extension-recovery-title");
     m.el(dialog,"h2","Restart "+addon.name+"?").id="extension-recovery-title";
     const details=m.el(dialog,"p",failed?
-      "No panel opened after repeated clicks. Restarting turns this extension off and back on in all windows of this profile. Save any unfinished work in the extension first.":
+      "No panel opened. Restarting turns this extension off and back on in all windows of this profile. Save any unfinished work in the extension first.":
       "This turns the extension off and back on in all windows of this profile. Save any unfinished work in the extension first.");
     const status=m.el(dialog,"small");
     status.textContent="Background: "+(state.extension.backgroundState||"none")+" · Toolbar: "+
@@ -121,7 +121,15 @@
     if(!state?.enabled || state.popup) return;
     attempt=state;
     if(previous?.tab!==state.tab || previous.extension!==state.extension){
-      timer=setTimeout(reset,15000);
+      const upgrade=Services.appinfo.lastAppBuildID &&
+        Services.appinfo.lastAppBuildID!==Services.appinfo.appBuildID &&
+        state.extension.startupReason==="APP_STARTUP";
+      // A slow popup, tab switch or user interaction cancels this check.
+      // Re-check the actual extension before offering recovery. Never reload silently.
+      timer=setTimeout(()=>{
+        reset();
+        if(upgrade)offer(passwordManager,state).catch(Cu.reportError);
+      },upgrade?5000:15000);
       return;
     }
     timer=setTimeout(()=>{

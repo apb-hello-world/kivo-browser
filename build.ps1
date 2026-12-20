@@ -202,9 +202,13 @@ try {
       where = "tab";
     }'
   Add-FlyHook 'browser/components/sessionstore/SessionStore.sys.mjs' '      if (tab == aWindow.FirefoxViewHandler.tab) {' '      if (tab.kivoTemporary) continue;'
-  Add-FlyHook 'browser/components/sessionstore/SessionStore.sys.mjs' '    winData.selected = selectedIndex;' '    if (aWindow.CardFlows?.peek) {
+  $sessionPath=(Resolve-Path 'browser/components/sessionstore/SessionStore.sys.mjs').Path
+  $session=[IO.File]::ReadAllText($sessionPath)
+  $session=$session.Replace('if (aWindow.CardFlows?.peek) {','if (aWindow.CardFlows?.hasPeeks?.()) {').Replace('selected.kivoTemporary ? aWindow.CardFlows.peek.source : selected','selected.kivoTemporary ? aWindow.CardFlows.peek?.source : selected')
+  [IO.File]::WriteAllText($sessionPath,$session)
+  Add-FlyHook 'browser/components/sessionstore/SessionStore.sys.mjs' '    winData.selected = selectedIndex;' '    if (aWindow.CardFlows?.hasPeeks?.()) {
       const selected = tabbrowser.selectedTab;
-      const actual = selected.kivoTemporary ? aWindow.CardFlows.peek.source : selected;
+      const actual = selected.kivoTemporary ? aWindow.CardFlows.peek?.source : selected;
       selectedIndex = Math.max(1, [...tabMap.keys()].indexOf(actual) + 1);
     }'
   # Apply before SessionStore chooses eager or lazy browsers, including

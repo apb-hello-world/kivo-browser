@@ -757,6 +757,12 @@
 }
 #pins-sidebar .pins-grid button>* {pointer-events:none;}
 #pins-sidebar .pins-grid button>img {width:19px;height:19px;}
+:is(#pins-sidebar,#pinned-cards) button:has(> .peek-badge) {position:relative;}
+:is(#pins-sidebar,#pinned-cards) button>img.peek-badge {
+  position:absolute;top:2px;right:3px;width:12px;height:12px;padding:2px;box-sizing:content-box;
+  border-radius:50%;background:#132037;box-shadow:0 0 0 1px var(--card-accent,#7af2db);pointer-events:none;
+}
+#pins-sidebar .side-link>img.peek-badge {left:16px;right:auto;width:10px;height:10px;padding:1px;}
 /* Dim monochrome favicons too, without muting labels or selection outlines. */
 :is(#pins-sidebar,#pinned-cards,#flow-dock) img[data-sleeping] {filter:grayscale(1);opacity:.55;}
 #pins-sidebar .pins-grid button[data-insert=before] {box-shadow:-3px 0 var(--card-accent);}

@@ -7,6 +7,7 @@
 #include <propvarutil.h>
 #include <wrl/client.h>
 #include <string>
+#include <filesystem>
 using Microsoft::WRL::ComPtr;
 using std::wstring;
 #include "update.h"
@@ -22,6 +23,54 @@ static wstring quote(const wstring& s) {
     out+=ch;
   }
   return out.append(slashes*2,L'\\')+L"\"";
+}
+
+// Run the newly installed Gecko once without loading a user's profile, sites,
+// extensions or remote debugging. Only the unelevated launcher runs this step.
+static void prepareRuntime(const wstring& exe) {
+  namespace fs=std::filesystem;
+  wchar_t local[MAX_PATH],id[40];
+  GUID guid;
+  if(FAILED(SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,0,local)) ||
+     FAILED(CoCreateGuid(&guid)) || !StringFromGUID2(guid,id,40))return;
+  const auto profile=fs::path(local)/L"Kivo"/L"Updates"/id;
+  if(!CreateDirectoryW(profile.c_str(),nullptr))return;
+  std::ofstream prefs(profile/L"user.js");
+  prefs<<"user_pref(\"cardbrowser.prepareRuntime\",true);\n"
+         "user_pref(\"cardbrowser.float.global\",false);\n"
+         "user_pref(\"browser.startup.page\",0);\n";
+  prefs.close();
+  auto command=quote(exe)+L" -no-remote -headless -profile "+quote(profile.wstring())+L" about:blank";
+  STARTUPINFOW startup{sizeof(startup)};
+  PROCESS_INFORMATION proc{};
+  updates::Handle job(CreateJobObjectW(nullptr,nullptr));
+  if(prefs && job.h && CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW|CREATE_SUSPENDED,
+                    nullptr,fs::path(exe).parent_path().c_str(),&startup,&proc)){
+    updates::Handle process(proc.hProcess),thread(proc.hThread);
+    if(!AssignProcessToJobObject(job.h,proc.hProcess) || ResumeThread(proc.hThread)==DWORD(-1)){
+      TerminateProcess(proc.hProcess,1);
+      std::error_code error;
+      fs::remove_all(profile,error);
+      return;
+    }
+    const auto init=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+    ComPtr<IProgressDialog> progress;
+    if(SUCCEEDED(init) && SUCCEEDED(CoCreateInstance(CLSID_ProgressDialog,nullptr,CLSCTX_INPROC_SERVER,
+                                                    IID_PPV_ARGS(&progress)))){
+      progress->SetTitle(L"Kivo");
+      progress->SetLine(1,L"Preparing the updated browser\u2026",FALSE,nullptr);
+      progress->StartProgressDialog(nullptr,nullptr,PROGDLG_MARQUEEPROGRESS|PROGDLG_NOCANCEL|PROGDLG_NOTIME,nullptr);
+    }
+    auto result=WaitForSingleObject(proc.hProcess,20000);
+    if(progress){progress->StopProgressDialog();progress.Reset();}
+    if(SUCCEEDED(init))CoUninitialize();
+    // Gecko can create a second process. Bound only the isolated preparation job.
+    if(result==WAIT_TIMEOUT && TerminateJobObject(job.h,1))
+      result=WaitForSingleObject(proc.hProcess,2000);
+    if(result!=WAIT_OBJECT_0)return;
+  }
+  std::error_code error;
+  fs::remove_all(profile,error);
 }
 
 static HRESULT stamp(const wchar_t* shortcut, const wchar_t* self) {
@@ -124,10 +173,10 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
   // A restart can inherit runtime as its working directory, blocking the swap.
   SetCurrentDirectoryW(root.c_str());
   SetEnvironmentVariableW(L"KIVO_UPDATE_DEFERRED",nullptr);
-  updates::apply(root,exe,restarting);
   for(auto name:{L"XUL_APP_FILE",L"XRE_PROFILE_PATH",L"XRE_PROFILE_LOCAL_PATH",L"MOZ_APP_REMOTINGNAME"})
     SetEnvironmentVariableW(name,nullptr);
   if(!SetEnvironmentVariableW(L"XUL_APP_FILE",ini.c_str())) return 1;
+  updates::apply(root,exe,restarting,prepareRuntime);
   // On upgrade, Gecko reads the previous installation's per-executable
   // skeleton flag before it can read our new default preferences.
   const auto key=L"Software\\Mozilla\\Firefox\\PreXULSkeletonUISettings";

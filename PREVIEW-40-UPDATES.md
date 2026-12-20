@@ -19,6 +19,10 @@ After an explicit restart the launcher waits up to 15 seconds for remaining runt
 
 Windows requests elevation for a machine install. Canceling elevation leaves the package queued. Setup extracts to a temporary directory first and attempts to restore the previous files on a swap failure. Profiles are outside the install directory. A power interruption during the swap may require rerunning Setup.
 
+Queued installs use the progress page only and close automatically. The current launcher passes `/UPDATE`. The previous local machine launcher uses `/S` with a hash-named package, which the installer also recognizes. Manual silent installations outside the queue stay silent.
+
+After a successful swap the new launcher starts a blank headless Kivo window under a unique temporary profile before restoring the real profile. This prepares the newly installed runtime for extensions. The preparation process and its children have a 20-second limit. This step first runs on the update after the new launcher is installed. A stalled 1Password toolbar action on a changed build can offer recovery after one unanswered click. Reloading still requires confirmation.
+
 Run `python update_native_test.py` on the Windows build machine to test deferred launch, delayed shutdown, installer handoff and queue cleanup in a temporary per-user installation. The fixture installer only replaces a test configuration file. Use `python update_restart_test.py <stage>` separately to check the sidebar and profile restart.
 
 ## GitHub release workflow

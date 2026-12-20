@@ -104,6 +104,22 @@ function restart(){
   finally{Services.obs.removeObserver(launch,"quit-application-granted");}
 }
 export function observeUpdates(w,show){
+  // Warm the full browser UI in the launcher's disposable profile. Screenshot
+  // mode skips this startup path. Do not check the pending queue recursively.
+  if(Services.prefs.getBoolPref("cardbrowser.prepareRuntime",false) &&
+     Cc["@mozilla.org/gfx/info;1"].getService(Ci.nsIGfxInfo).isHeadless){
+    const deadline=Date.now()+12000;
+    const ready=()=>{
+      if(Date.now()<deadline && (!w.CardFlows?.storageReady || !w.gBrowserInit?.delayedStartupFinished ||
+         w.document.getElementById("kivo-startup"))){
+        w.setTimeout(ready,100);
+        return;
+      }
+      Services.startup.quit(Ci.nsIAppStartup.eAttemptQuit);
+    };
+    w.setTimeout(ready,300);
+    return;
+  }
   const exe=Services.dirsvc.get("XREExeF",Ci.nsIFile);
   if(exe.leafName!=="Kivo.exe"||exe.parent.leafName!=="runtime")return;
   const test=Services.prefs.getBoolPref("cardbrowser.update.test",false);

@@ -28,7 +28,7 @@ static HRESULT SHGetFolderPathW(HWND,int id,HANDLE,DWORD,LPWSTR out){
 #include "update.h"
 int wmain(int argc,wchar_t** argv){
   if(argc!=2)return 1;
-  if(!wcscmp(argv[1],L"/S"))return CopyFileW(L"next.conf",L"update.conf",FALSE)?0:2;
+  if(!wcscmp(argv[1],L"/UPDATE"))return CopyFileW(L"next.conf",L"update.conf",FALSE)?0:2;
   if(!wcscmp(argv[1],L"hold")){Sleep(1500);return 0;}
   wchar_t path[MAX_PATH];
   GetCurrentDirectoryW(MAX_PATH,path);

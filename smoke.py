@@ -5,7 +5,7 @@ desktop="--desktop" in sys.argv
 if "--startup" not in sys.argv:
     import demo
     demo.PREFS+='user_pref("cardbrowser.startup", "all");\n' 
-    if set(sys.argv).intersection({'--pins','--groups','--polish'}):
+    if set(sys.argv).intersection({'--pins','--groups','--polish','--peek'}):
         demo.PREFS+='user_pref("cardbrowser.navigation.behavior", "Always open");\n'
 
 def test(profile, process, restore=False):
@@ -503,6 +503,27 @@ def test(profile, process, restore=False):
                     assert run("return m.context(t)===1 && t.linkedBrowser.contentPrincipal.originAttributes.userContextId===1")
                     follow("/second")
                     assert run("return t.linkedBrowser.currentURI.filePath==='/second'")
+                    run("""window.savedPeek=m.peek;window.other=m.rows().flatMap(r=>r.tabs).find(tab=>tab!==window.source);
+                        m.jumpCard(window.other)""")
+                    time.sleep(.35)
+                    assert run("""return !m.peek && t===window.other && m.peekFor(window.source)===window.savedPeek &&
+                        !b.tabpanels.hasAttribute('peeking') && !!q('#pins-sidebar .pins-grid .peek-badge')""")
+                    assert run("""return m.openPeek(t.linkedBrowser,'https://example.invalid/second-peek',
+                        {triggeringPrincipal:t.linkedBrowser.contentPrincipal})""")
+                    run("window.otherPeek=m.peek")
+                    pointer(point("#pins-sidebar .pins-grid button:has(.peek-badge)"),down,up)
+                    time.sleep(.4)
+                    assert run("return m.peek===window.savedPeek && t===m.peek.tab && t.linkedBrowser.currentURI.filePath==='/second'")
+                    run("m.jumpCard(window.other)")
+                    time.sleep(.3)
+                    assert run("return m.peek===window.otherPeek && t===m.peek.tab")
+                    press("Escape")
+                    time.sleep(.4)
+                    assert run("return !m.peek && !m.peekFor(window.other) && t===window.other")
+                    run("m.jumpCard(window.source)")
+                    time.sleep(.3)
+                    assert run("return m.peek===window.savedPeek && t===m.peek.tab")
+                    print("PASS pinned badge returns to the original live Peek")
                     pointer(point("#peek-back"),down,up)
                     time.sleep(.4)
                     assert run("return t.linkedBrowser.currentURI.filePath==='/external'")
@@ -522,7 +543,8 @@ def test(profile, process, restore=False):
                     run("Services.prefs.setBoolPref('cardbrowser.confirmClose',false);m.requestClose(t)")
                     time.sleep(.65)
                     assert run("""const r=window.source.linkedBrowser.getBoundingClientRect();
-                      return t===window.source && b.tabs.length===12 && r.left>=-1 && r.top>=0 && r.left<100 && r.top<160 && r.width>200""")
+                      const deck=b.tabpanels.getBoundingClientRect();
+                      return t===window.source && b.tabs.length===12 && r.left>=-1 && r.top>=0 && Math.abs(r.left-deck.left)<100 && r.top<160 && r.width>200""")
                     run("Services.prefs.clearUserPref('cardbrowser.peek.external')")
                     print("PASS disabled Peek opens normal card and closing focused child returns canvas to parent")
                     follow("/keep",modified=True)
@@ -539,7 +561,7 @@ def test(profile, process, restore=False):
                     print("PASS Shift-click, keep document, scroll, flow and connection")
                     follow("/dismiss",modified=True)
                     assert run("return !!m.peek")
-                    pointer(dict(type="pointerMove",duration=120,x=20,y=150,origin="viewport"),down,up)
+                    pointer(point(".peek-panel .peek-shade") | {"x":run("return Math.floor(q('.peek-shade').getBoundingClientRect().left)+10")},down,up)
                     assert run("return !m.peek && b.tabs.length===13")
                     follow("/pin",modified=True)
                     pointer(point("#peek-pin"),down,up)

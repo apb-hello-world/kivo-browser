@@ -224,6 +224,13 @@
     const name=bundle?bundle.name+" · "+bundle.pages.length+" pages":tab.label;
     const sleeping=members(tab).every(page=>page.hasAttribute("pending"));
     link.title=[name,host,sleeping?"Sleeping":""].filter(Boolean).join(" · ");
+    const preview=members(tab).map(page=>window.CardFlows.peekFor?.(page)).find(Boolean);
+    if (preview) {
+      const badge=pageIcon(preview.tab,12);
+      badge.className="peek-badge";
+      link.append(badge);
+      link.title+=" · Peek open";
+    }
     link.setAttribute("aria-label",link.title);
     link.cardTab=representative(tab);
     if (detail) {

@@ -16,6 +16,8 @@ RequestExecutionLevel user
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "x64.nsh"
+!include "FileFunc.nsh"
+Var Updating
 Name "Kivo"
 OutFile "${OUTPUT}"
 InstallDir "${TARGET}"
@@ -29,7 +31,9 @@ VIAddVersionKey "LegalCopyright" "Kivo contributors"
 !define MUI_UNICON "..\branding\kivo.ico"
 !define MUI_WELCOMEPAGE_TITLE "Install Kivo Preview"
 !define MUI_WELCOMEPAGE_TEXT "Install Kivo for ${SCOPE} alongside your other browsers. Kivo starts with its own profile.$\r$\n$\r$\nThis preview has no automatic security updates. Use it for testing.$\r$\n$\r$\nClose Kivo before installing."
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipOnUpdate
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW ShowUpdate
 !insertmacro MUI_PAGE_INSTFILES
 !ifndef MACHINE
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Kivo.exe"
@@ -38,6 +42,7 @@ VIAddVersionKey "LegalCopyright" "Kivo contributors"
 !define MUI_FINISHPAGE_SHOWREADME_FUNCTION Settings
 !define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
 !endif
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipOnUpdate
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -49,8 +54,36 @@ VIAddVersionKey "LegalCopyright" "Kivo contributors"
 Function Settings
   ExecShell "open" "ms-settings:defaultapps?registeredAppUser=Kivo"
 FunctionEnd
+Function SkipOnUpdate
+  StrCmp $Updating 1 0 +2
+  Abort
+FunctionEnd
+Function ShowUpdate
+  ${If} $Updating == 1
+    !insertmacro MUI_HEADER_TEXT "Updating Kivo" "Kivo will reopen automatically when installation finishes."
+    SetAutoClose true
+    ShowWindow $HWNDPARENT ${SW_SHOW}
+  ${EndIf}
+FunctionEnd
 !macro guard PREFIX
 Function ${PREFIX}.onInit
+!if "${PREFIX}" == ""
+  ${GetParameters} $0
+  ${GetOptions} $0 "/UPDATE" $1
+  ${IfNot} ${Errors}
+    StrCpy $Updating 1
+  ${ElseIf} ${Silent}
+    ; The previous launcher passes /S to hash-named queued packages.
+    StrLen $1 $EXEFILE
+    StrCpy $2 $EXEDIR "" -26
+    ${If} $1 == 68
+    ${AndIf} $2 == "Kivo\Updates\machine-local"
+      StrCpy $Updating 1
+      SetSilent normal
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+!endif
 !ifdef MACHINE
   SetShellVarContext all
 !else

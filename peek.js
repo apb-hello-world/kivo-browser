@@ -22,18 +22,38 @@
   Services.prefs.addObserver(pref,m.refreshPeek);
   window.addEventListener("unload",()=>Services.prefs.removeObserver(pref,m.refreshPeek),{once:true});
 
-  function clear(p) {
+  const previews=new Map();
+  m.hasPeeks=()=>previews.size>0;
+  m.peekFor=source=>previews.get(source);
+  function park(p) {
     if (p!==m.peek) return;
     m.peek=null;
     p.bar.remove();
     p.shade.remove();
     p.panel.classList.remove("peek-panel");
     deck.removeAttribute("peeking");
-    gBrowser.removeTabsProgressListener(p.progress);
     m.redrawBoard();
   }
-  function keep(mode) {
-    const p=m.peek;
+  function clear(p) {
+    previews.delete(p.source);
+    park(p);
+    gBrowser.removeTabsProgressListener(p.progress);
+    m.refreshSidebar();
+  }
+  function show(p) {
+    if (p.tab.closing || p.source.closing || previews.get(p.source)!==p) return;
+    if (m.peek && m.peek!==p) park(m.peek);
+    m.peek=p;
+    p.tab.owner=p.source;
+    p.panel.append(p.shade,p.bar);
+    p.panel.classList.add("peek-panel");
+    deck.setAttribute("peeking","");
+    if (gBrowser.selectedTab!==p.tab) gBrowser.selectedTab=p.tab;
+    p.tab.linkedBrowser.focus();
+    p.refresh();
+    m.refreshSidebar();
+  }
+  function keep(mode,p=m.peek) {
     if (!p) return;
     const {tab,source}=p,flow=m.find(source)||m.current();
     clear(p);
@@ -69,16 +89,25 @@
     if (p.tab.closing || !p.tab.isConnected) clear(p);
   }
   events.addEventListener("TabClose",e=>{
-    const p=m.peek;
-    if (!p) return;
-    if (p.tab===e.target) clear(p);
-    else if (p.source===e.target) keep("card");
+    const source=previews.get(e.target);
+    if (source) keep("card",source);
+    else if (e.target.kivoTemporary) {
+      for (const p of previews.values()) if (p.tab===e.target) clear(p);
+    }
+  });
+  events.addEventListener("TabAttrModified",e=>{
+    if (e.target.kivoTemporary && e.detail.changed.includes("image")) m.refreshSidebar();
   });
   events.addEventListener("TabSelect",e=>{
-    if (m.peek && e.target!==m.peek.tab && !m.peek.closing) {
-      dismiss();
-      if (m.peek) keep("card");
-    }
+    if (m.peek && e.target!==m.peek.tab) park(m.peek);
+    if (m.keepingView || m.changingSleepSelection) return;
+    const tab=e.target;
+    const p=previews.get(tab) || (tab.kivoTemporary && [...previews.values()].find(x=>x.tab===tab));
+    if (!p || p===m.peek || p.closing) return;
+    // Let the source card finish its normal selection and fit first.
+    queueMicrotask(()=>{
+      if (gBrowser.selectedTab===tab && !document.getElementById("fly")) show(p);
+    });
   });
   window.addEventListener("keydown",e=>{
     if (!m.peek || e.isComposing || document.fullscreenElement || document.documentElement.hasAttribute("inDOMFullscreen")) return;
@@ -87,16 +116,7 @@
     if (e.key==="Escape" || cmd==="close") {
       e.preventDefault();e.stopImmediatePropagation();
       if (!e.repeat) dismiss();
-    } else if (["fly","alternate","fit","create","pins","sidebar","recent","previous","undo","search","left","right","up","down"].includes(cmd) ||
-               e.ctrlKey && ["k","l","t"].includes(e.key.toLowerCase())) {
-      dismiss();
-      if (m.peek) {e.preventDefault();e.stopImmediatePropagation();}
     }
-  },true);
-  window.addEventListener("pointerdown",e=>{
-    const p=m.peek;
-    if (!p || p.panel.contains(e.target) || p.shade.contains(e.target) || !document.documentElement.contains(e.target)) return;
-    if (e.target.closest?.("#flow-dock,#pins-sidebar,#pins-edge")) dismiss();
   },true);
 
   // Use Gecko's eligibility checks, principals, container and referrer handling.
@@ -154,7 +174,7 @@
 
   m.openPeek=(browser,href,params)=>{
     const source=gBrowser.getTabForBrowser(browser);
-    if (!m.ready || m.peek || !source || !m.find(source) || source.closing ||
+    if (!m.ready || m.peek || previews.has(source) || !source || !m.find(source) || source.closing ||
         document.getElementById("fly") || m.dragging()) return false;
     const tab=gBrowser.addTab(href,{...params,userContextId:m.context(source),ownerTab:source,
       eventDetail:{kivoTemporary:true},skipAnimation:true,skipBackgroundNotify:true,inBackground:true});
@@ -167,7 +187,7 @@
         // Gecko creates an initial blank document before loading the target.
         (request.uri!=="about:blank" && !/^https?:/i.test(request.uri)) || document.getElementById("fly") || m.dragging()) return false;
     const source=request.browser && gBrowser.getTabForBrowser(request.browser);
-    if (!source || source.closing || !m.find(source) || !m.isPinned(source) ||
+    if (!source || previews.has(source) || source.closing || !m.find(source) || !m.isPinned(source) ||
         m.context(tab)!==m.context(source) || !/^https?:/.test(request.browser.currentURI.spec)) return false;
     tab.kivoTemporary=true;
     tab.owner=source;
@@ -177,8 +197,6 @@
     const page=tab.linkedBrowser,panel=document.getElementById(tab.linkedPanel);
     const shade=m.el(panel,"div",null,"peek-shade");
     shade.onclick=dismiss;
-    panel.classList.add("peek-panel");
-    deck.setAttribute("peeking","");
     const bar=m.el(panel,"div",null,"peek-bar");
     bar.setAttribute("role","toolbar");
     bar.setAttribute("aria-label","Peek");
@@ -209,14 +227,10 @@
     m.el(expand,"b","Keep");
     tool("close","Dismiss Peek · Esc","M5 5l10 10M15 5 5 15",dismiss);
     const progress={onLocationChange(b,web){if (b===page && web.isTopLevel) refresh();}};
-    m.peek={source,tab,panel,shade,bar,progress};
+    const p={source,tab,panel,shade,bar,progress,refresh};
+    previews.set(source,p);
     gBrowser.addTabsProgressListener(progress);
-    const activate=()=>{
-      if (m.peek?.tab!==tab || tab.closing) return;
-      gBrowser.selectedTab=tab;
-      page.focus();
-      refresh();
-    };
+    const activate=()=>show(p);
     // TabOpen fires before Gecko has finished constructing the new tab.
     if (opening) queueMicrotask(activate);
     else activate();

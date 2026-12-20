@@ -80,7 +80,7 @@ static bool idle(const wstring& exe){
   Handle f(CreateFileW(exe.c_str(),GENERIC_READ,0,nullptr,OPEN_EXISTING,0,nullptr));
   return f.h!=INVALID_HANDLE_VALUE;
 }
-static void apply(const wstring& root,const wstring& exe,bool restarting){
+static void apply(const wstring& root,const wstring& exe,bool restarting,void (*prepare)(const wstring&)=nullptr){
   string config;
   if(!readLine(root+L"update.conf",config))return;
   auto c=fields(config);
@@ -129,9 +129,9 @@ static void apply(const wstring& root,const wstring& exe,bool restarting){
     launch.fMask=SEE_MASK_NOCLOSEPROCESS|SEE_MASK_NOASYNC;
     launch.lpVerb=machine?L"runas":L"open";
     launch.lpFile=path.c_str();
-    launch.lpParameters=L"/S";
+    launch.lpParameters=L"/UPDATE";
     launch.lpDirectory=root.c_str();
-    launch.nShow=SW_HIDE;
+    launch.nShow=SW_SHOWNORMAL;
     if(!ShellExecuteExW(&launch)){
       if(GetLastError()==ERROR_CANCELLED)SetEnvironmentVariableW(L"KIVO_UPDATE_DEFERRED",L"cancel");
       return;
@@ -145,6 +145,7 @@ static void apply(const wstring& root,const wstring& exe,bool restarting){
     SetEnvironmentVariableW(L"KIVO_UPDATE_DEFERRED",nullptr);
     if(readLine(pending,latest)&&latest==manifest)DeleteFileW(pending.c_str());
     DeleteFileW(path.c_str());
+    if(prepare)prepare(exe);
   }
 }
 }
