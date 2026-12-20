@@ -715,7 +715,6 @@
         link.onmouseleave=()=>home.get(t)?.classList.remove("referred");
       } else {
         row.classList.add("home-card");
-        if (!bundle && !originOnly) m.pageCloseButton(row,t);
         const origin=g.parent.get(t);
         if (origin && m.find(origin)!==f) {
           const incoming=el(link,"i","↙");
@@ -732,6 +731,7 @@
       }
       const opts=action(row,"⋯",()=>openLinks(t,opts,reference),"tree-options");
       opts.title=reference?"Reference options":"Connections and branch actions";
+      if (!reference && !bundle && !originOnly) m.pageCloseButton(row,t);
       if (reference || collapsed().includes(id)) return;
       function limb() {
         const wrap=el(parent,"div",null,"tree-limb");

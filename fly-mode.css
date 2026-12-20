@@ -584,11 +584,11 @@
 #pins-sidebar .side-flow span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 #pins-sidebar .tree-pane span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 #pins-sidebar .tree-pane img {flex:none;}
-/* Center the sibling close target on the 16px favicon without reflowing the label. */
-#pins-sidebar .page-close {position:absolute;left:20px;top:50%;transform:translateY(-50%);opacity:0;pointer-events:none;}
-#pins-sidebar .tree-pane + .page-close {left:34px;}
+/* Reserve the trailing action slot so hovering never shifts the title or menu. */
+#pins-sidebar .tree-limb:has(> .tree-pane) {display:flex;align-items:center;}
+#pins-sidebar .tree-pane {flex:1;min-width:0;}
+#pins-sidebar .page-close {opacity:0;pointer-events:none;}
 #pins-sidebar :is(.home-card,.tree-limb):is(:hover,:focus-within) > .page-close {opacity:1;pointer-events:auto;}
-#pins-sidebar :is(.home-card,.tree-limb):is(:hover,:focus-within) > :is(.side-link,.tree-pane):has(+ .page-close) > img {visibility:hidden;}
 #pins-sidebar .tree-pane {color:#b8c9e5;font-size:12px;padding:4px 7px;min-height:36px;max-width:100%;white-space:nowrap;overflow:hidden;}
 .tree-related summary {box-sizing:border-box;line-height:28px;font-size:11px;color:#9cabc3;cursor:pointer;padding:4px;}
 .tree-row.reference .side-link {color:#b6c3da!important;}

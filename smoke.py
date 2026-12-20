@@ -417,10 +417,13 @@ def test(profile, process, restore=False):
                     time.sleep(.55)
                     for row in [".tree-pane",".home-card .side-link:not(:has(.pin-pair))"]:
                         pointer(point(row))
-                        sel=row+" + .page-close"
+                        sel=row+" ~ .page-close"
                         assert run("""const link=q('%s'),icon=link.querySelector('img'),x=q('%s');
-                          return getComputedStyle(icon).visibility==='hidden' && getComputedStyle(x).opacity==='1' &&
-                            Math.abs(icon.getBoundingClientRect().x-x.getBoundingClientRect().x-5)<1"""%(row,sel))
+                          const rect=x.getBoundingClientRect(),parent=link.parentElement.getBoundingClientRect();
+                          return getComputedStyle(icon).visibility==='visible' && getComputedStyle(x).opacity==='1' &&
+                            x.previousElementSibling.getBoundingClientRect().right<=rect.left+1 &&
+                            Math.abs(parent.right-rect.right)<1 &&
+                            Math.abs(parent.top+parent.height/2-rect.top-rect.height/2)<1"""%(row,sel))
                         pointer(point(sel),down,up)
                         assert run("return q('#close-card').open")
                         if row==".tree-pane":
