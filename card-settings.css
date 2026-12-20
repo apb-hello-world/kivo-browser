@@ -207,6 +207,7 @@
   #default-card-flow {width:100%;}
 }
 #settings-sync .sync-providers button {margin-top:8px;}
+#settings-sync .sync-bulk {display:flex;gap:8px;flex-wrap:wrap;margin:4px 6px 10px}
 #sync-review p {overflow-wrap:anywhere;}
 #sync-review.extension-review {width:min(560px,92vw);display:flex;flex-direction:column;gap:12px;}
 #sync-review.extension-review:not([open]) {display:none;}

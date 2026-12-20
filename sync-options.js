@@ -201,7 +201,7 @@
     }catch{message="Could not sync extensions. Check your connection and retry.";}
     finally{decision.resolve(new Set());working=false;paint();}
   }
-  let connected=false,blocked=false;
+  let connected=false,blocked=false,allKivo,allLocal;
   function paint(){
     if(!panel) return;
     books.value=fxBooks()?"firefox":p.getStringPref(key+"library","off");
@@ -215,6 +215,9 @@
     settings.value=syncPrefs()?"kivo":"off";
     provider.value=firefox()||requestedFx()?"firefox":extensions()?"kivo":"off";
     settings.disabled=provider.disabled=working||blocked;
+    const locked=working||blocked||fxBooks()||firefox();
+    allKivo.disabled=locked||!connected||[settings,books,provider].every(s=>s.value==="kivo");
+    allLocal.disabled=locked||[settings,books,provider].every(s=>s.value==="off");
     fxButton.hidden=!firefox() && !requestedFx();
     review.hidden=!extensions()||!connected||!missing.length;
     review.disabled=working||blocked;
@@ -228,6 +231,22 @@
     panel=el(section,"div",null,"sync-providers");
     el(panel,"h3","Sync providers");
     el(panel,"small","Kivo Sync shares changes through your encrypted folder. Local only keeps them on this profile.");
+    async function setAll(on){
+      if(working||blocked||fxBooks()||firefox())return;
+      // Don't change the other providers if the Library review is canceled.
+      if(on && (!active() || (!booksEnabled() && !await m.folderSync.enableLibrary())))return;
+      if(fxBooks()||firefox()||(on&&!active())){paint();return;}
+      if(!on)p.setStringPref(key+"library","off");
+      p.setBoolPref(key+"settings",on);
+      p.setBoolPref(key+"useFirefox",false);
+      p.setBoolPref(key+"extensions",on);
+      message="";
+      paint();
+      if(active())await sync();
+    }
+    const bulk=el(panel,"div",null,"sync-bulk");
+    allKivo=action(bulk,"Use Kivo Sync for all",()=>setAll(true));
+    allLocal=action(bulk,"Keep all local",()=>setAll(false));
     const select=(title,id,options)=>{
       const row=el(panel,"label",null,"sync-row");
       el(row,"span",title);

@@ -18,8 +18,8 @@ def sync(js,expr="m.folderSync.sync()"):
     wait(js,"idle()")
     assert run(js,"return await "+expr),js("return m.folderSync.status")
 
-def enable(js,cancel=False):
-    js("choose('kivo')")
+def enable(js,cancel=False,bulk=False):
+    js("q('.sync-bulk button').click()" if bulk else "choose('kivo')")
     wait(js,"q('.library-review')||idle()")
     assert js("return !!q('.library-review')"),js("return m.folderSync.status")
     if cancel:
@@ -58,9 +58,13 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         enable(a)
         sync(b)
         assert run(b,"return (await list()).length===1 && !(await L.libraryReady).collections.length")
-        enable(b,True)
+        b("q('.sync-bulk button:last-child').click()")
+        wait(b,"idle()")
+        enable(b,True,bulk=True)
+        assert b("return m.syncOptions.enabled().slice(0,3).every(v=>!v)")
         assert run(b,"return (await list()).length===1")
-        enable(b)
+        enable(b,bulk=True)
+        assert b("return m.syncOptions.enabled().slice(0,3).every(Boolean)")
         b("q('#card-options').hidePopover()")
         b("window.nested="+json.dumps(a("return nested"))+";window.folder="+json.dumps(a("return folder")))
         assert run(b,"""const s=await L.libraryReady;

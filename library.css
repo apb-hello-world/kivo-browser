@@ -81,6 +81,30 @@
 #library-form{background:#162136;border:1px solid #465570;border-radius:16px;width:min(460px,90vw);max-height:86vh;padding:22px;box-shadow:0 20px 80px #0009}
 #library-form[open]{display:grid;gap:12px}
 #library-form::backdrop{background:#060b18a6}
+.kl-heading,.kl-section,#library-form h2{display:flex;align-items:center;gap:9px}
+.kl-heading{flex-basis:190px}
+.kl-heading h1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kl-heading button{flex:none;color:#afc1db;background:#ffffff08}
+.kl-actions .kl-group{max-width:160px;gap:6px;background:#bcb4fb0c}
+.kl-actions .kl-group svg{width:15px;height:15px}
+#library-form:is(.kl-editor,.kl-detail){grid-template-columns:minmax(0,1fr);overflow:auto;scrollbar-width:thin}
+#library-form h2{font-size:18px;line-height:1.3}
+#library-form h2 svg,.kl-section svg{color:var(--mint)}
+#library-form .kl-summary{font-size:13px;margin-top:-6px;max-height:4.4em;overflow:auto}
+.kl-fields,.kl-menu,.kl-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.kl-menu{gap:4px;padding:6px;border-radius:12px;background:#0b142380;border:1px solid var(--line)}
+.kl-menu button{padding:10px}
+.kl-menu button:last-child{color:#ffabae}
+.kl-section{font-size:14px;border-top:1px solid var(--line);padding-top:14px}
+.kl-groups{max-height:155px;overflow:auto;gap:6px}
+.kl-groups:empty{display:none}
+.kl-editor label:has(input[type=checkbox]){
+ justify-content:flex-start;gap:10px;padding:9px 11px;border-radius:9px;cursor:pointer;
+ background:#101929;border:1px solid var(--line);font:500 14px system-ui;overflow-wrap:anywhere
+}
+.kl-editor label:has(input[type=checkbox]):hover{border-color:#8091ac}
+.kl-editor label:has(input:checked){background:#7cebd611;border-color:#7cebd655;color:var(--mint)}
+.kl-editor input[type=checkbox]{order:-1;flex:none;margin:0;width:17px;height:17px;padding:0;accent-color:var(--mint);cursor:pointer}
 .kl .kl-error{color:#ffaaa7}
 [data-kl-drop]{outline:3px solid #7cebd6;outline-offset:-4px}
 #kivo-library :is(.note-row,.file-row,.trash-row,.trash-head,.trash-actions,.trash-info,.files-tools){display:flex;align-items:center;gap:8px}

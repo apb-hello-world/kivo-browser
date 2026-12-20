@@ -94,13 +94,13 @@
     flow.collapsed=!flow.collapsed;
     model.save();
   };
-  function align(t,forceFit=false) {
+  function align(t,forceFit=false,alignOnly=false) {
     beginTransition();
     wheelFocus=null;
     gBrowser.selectedTab=t;
     alignTab=t;
     canvas=null;
-    fitRequest={tab:t,forceFit};
+    fitRequest={tab:t,forceFit,alignOnly};
     t.linkedBrowser.focus();
     schedule();
   }
@@ -282,6 +282,7 @@
     Stop:"M3 3h10v10H3Z",
     Close:"M3 3l10 10M3 13 13 3",
     Align:"M8 1.5a6.5 6.5 0 1 0 .01 0M8 5a3 3 0 1 0 .01 0",
+    Maximize:"M2 6V2h4m4 0h4v4m0 4v4h-4m-4 0H2v-4",
     Attach:"M6 8.5l5-5a2 2 0 0 1 3 3l-7 7a3.5 3.5 0 0 1-5-5l7-7M5 10l6-6",
     More:"M3 8h.1M8 8h.1M13 8h.1"
   };
@@ -347,7 +348,7 @@
     const flowLabel=model.el(bar,"span",null,"site-flow");
     const pin=button(bar,"","Pin card",()=>model.togglePin(t));
     pin.className="card-pin";
-    const alignButton=button(bar,"◎","Align this card",()=>canvas?.zoom<1 ? openPage(t) : align(t));
+    const alignButton=button(bar,"◎","Align this card",()=>alignButton.hasAttribute("data-aligned") ? openPage(t) : align(t,false,true));
     alignButton.className="card-align";
     const close=button(bar,"×","Close card",()=>model.requestClose(t));
     close.className="card-close";
@@ -444,7 +445,7 @@
       };
       return edge;
     });
-    return {tab:t,bar,title,address,siteIcon,flowLabel,tools,focus,grip,divider,edges,previous,next,reload,pin,badge,close,attachments};
+    return {tab:t,bar,title,address,siteIcon,flowLabel,tools,focus,grip,divider,edges,previous,next,reload,pin,badge,close,attachments,alignButton};
   }
   function attach(t) {
     if (panels.has(t)) return panels.get(t);
@@ -888,8 +889,8 @@
     // Evaluate once the native panel has woken and the dock has settled.
     // Never write window-specific dimensions into the shared board.
     if (show && fitRequest?.tab===active) {
-      if (fitRequest.forceFit || cardWidth(active,width)>width ||
-          cardHeight(active,deck.clientHeight)>deck.clientHeight) {
+      if (!fitRequest.alignOnly && (fitRequest.forceFit || cardWidth(active,width)>width ||
+          cardHeight(active,deck.clientHeight)>deck.clientHeight)) {
         wheelFocus={tab:active,x:-Infinity,y:-Infinity,maximized:true};
         canvas=null;
       }
@@ -1091,6 +1092,15 @@
       model.stylePlacement(panel,t);
       const p=positions.get(t);
       const x=p.x-camera,y=p.y??0;
+      const aligned=t===active && zoom===1 && Math.abs(y)<1 &&
+        Math.abs(camera-(canvas?p.x:clamp(p.x,total-width)))<1;
+      const control=item.alignButton;
+      if(control.hasAttribute("data-aligned")!==aligned){
+        control.toggleAttribute("data-aligned",aligned);
+        control.title=aligned?"Maximize":"Align this card";
+        control.setAttribute("aria-label",control.title);
+        drawIcon(control,aligned?"Maximize":"Align");
+      }
       const old=item.box;
       if (old && (x!==old.x || y!==old.y || zoom!==old.zoom || p.w!==old.w || drag || panning())) {
         item.transition?.cancel();

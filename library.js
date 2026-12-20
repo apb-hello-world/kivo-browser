@@ -74,35 +74,62 @@ function dialog(title,build){
   },"kl-primary");
   build(box,submit);box.showModal();
 }
+function collectionFields(box,initial){
+  const heading=el(box,"h3","Collections","kl-section");
+  icon(heading,"folder");
+  const list=el(box,"div",null,"kl-groups");
+  const checks=state.collections.map(name=>{
+    const check=input(list,name,"","checkbox");
+    check.checked=initial.includes(name);
+    return {name,check};
+  });
+  const extra=input(box,"New collection");
+  extra.placeholder="Enter a name to create one";
+  return {extra,values(){
+    const chosen=checks.filter(({check,name})=>check.checked&&state.collections.includes(name)).map(c=>c.name);
+    const name=extra.value.trim();
+    if(name&&!state.collections.includes(name))state.collections.push(name);
+    if(name&&!chosen.includes(name))chosen.push(name);
+    return chosen;
+  }};
+}
+function organize(x){
+  dialog("Manage collections",(box,submit)=>{
+    box.classList.add("kl-editor");
+    el(box,"p",x.title||x.url,"kl-summary");
+    const fields=collectionFields(box,meta(x).groups||[]);
+    submit("Apply changes",async()=>{
+      if(!await P.bookmarks.fetch(x.guid))throw Error("This bookmark no longer exists.");
+      state.meta[x.guid]={...meta(x),groups:fields.values()};
+      saveLibrary();await reload();
+    });
+  });
+}
 function editBookmark(x,later=false,seed=null,groups=false){
   dialog(groups?"Add to collection":x?"Edit bookmark":"Save bookmark",(box,submit)=>{
+    box.classList.add("kl-editor");
+    icon(box.querySelector("h2"),"bookmark");
     const t=gBrowser.selectedTab,old=x?meta(x):{};
     const title=input(box,"Title",x?.title||seed?.title||t.label);
     const url=input(box,"Web address",x?.url||seed?.url||spec(t)||"","url");
-    const tags=input(box,"Tags",old.tags||"");
-    const note=input(box,"Personal note",old.note||"");
+    const details=el(box,"div",null,"kl-fields");
+    const tags=input(details,"Tags",old.tags||"");
+    tags.placeholder="Add tags";
+    const note=input(details,"Personal note",old.note||"");
+    note.placeholder="Why save this page?";
     const read=input(box,"Read later","","checkbox");read.checked=later||!!old.later;
-    el(box,"h3","Collections");
-    const chosen=new Set(old.groups||(!x&&collection?[collection]:[]));
-    const groupList=el(box,"div",null,"kl-groups");
-    function group(name){
-      const check=input(groupList,name,"","checkbox");check.checked=chosen.has(name);
-      check.onchange=()=>check.checked?chosen.add(name):chosen.delete(name);
-    }
-    state.collections.forEach(group);
-    const extra=input(box,"New collection");
-    if(groups)requestAnimationFrame(()=>extra.focus());
+    const fields=collectionFields(box,old.groups||(!x&&collection?[collection]:[]));
+    if(groups)requestAnimationFrame(()=>fields.extra.focus());
     submit("Save bookmark",async()=>{
       const href=web(url.value);
       if(!href)throw Error("Enter an HTTP or HTTPS address without credentials.");
       const values={title:title.value.trim()||href,url:href};
       const result=x?await P.bookmarks.update({...values,guid:x.guid}):
         await P.bookmarks.insert({...values,parentGuid:P.bookmarks.unfiledGuid});
-      const name=extra.value.trim();
-      if(name){if(!state.collections.includes(name))state.collections.push(name);chosen.add(name);}
-      state.meta[result.guid]={groups:[...chosen],tags:tags.value,note:note.value,later:read.checked,read:!!old.read};
+      const chosen=fields.values();
+      state.meta[result.guid]={groups:chosen,tags:tags.value,note:note.value,later:read.checked,read:!!old.read};
       saveLibrary();await reload();
-      const group=[...chosen].find(n=>!old.groups?.includes(n));
+      const group=chosen.find(n=>!old.groups?.includes(n));
       saved(group?"Added to "+group:x?"Bookmark updated":"Bookmark saved",values.title,read.checked&&!group?"Read later":"Bookmarks",group);
     });
   });
@@ -177,12 +204,16 @@ function place(x,point,f=m.current()){
 }
 function detail(x){
   dialog(x.title,(box,submit)=>{
-    el(box,"p",x.url);const data=meta(x);
+    box.classList.add("kl-detail");
+    icon(box.querySelector("h2"),"bookmark");
+    el(box,"p",x.url,"kl-summary");const data=meta(x);
     if(data.note)el(box,"p",data.note);
     if(data.tags)el(box,"small",data.tags);
-    const act=(i,label,fn)=>button(box,i,label,()=>{box.close();box.remove();return fn();});
+    const actions=el(box,"div",null,"kl-menu");
+    const act=(i,label,fn)=>button(actions,i,label,()=>{box.close();box.remove();return fn();});
     act("out","Open page",()=>{state.meta[x.guid]={...data,read:true};saveLibrary();openPage(x.url);});
     act("edit","Edit bookmark",()=>editBookmark(x));
+    act("folder","Manage collections",()=>organize(x));
     act("clock",data.later?"Remove from Read later":"Read later",()=>{state.meta[x.guid]={...data,later:!data.later};saveLibrary();});
     act("check",data.read?"Mark unread":"Mark read",()=>{state.meta[x.guid]={...data,read:!data.read};saveLibrary();});
     act("trash","Remove bookmark",()=>dialog("Remove bookmark?",(p,confirm)=>{
@@ -190,7 +221,8 @@ function detail(x){
       confirm("Remove",async()=>{await P.bookmarks.remove(x.guid);delete state.meta[x.guid];saveLibrary();await reload();});
     }));
     let space=m.activeSpace(),flow=m.current();
-    const destinations=el(box,"div",null,"kl-row");
+    el(box,"h3","Workspace and flow","kl-section");
+    const destinations=el(box,"div",null,"kl-fields");
     select(destinations,m.spaces.map(w=>[w.id,w.name]),space.id,id=>{
       space=m.spaces.find(w=>w.id===id);flow=space.flows[0];flows.remove();flows=flowSelect();
     });
@@ -439,8 +471,9 @@ function bookmark(parent,x){
   el(line,"span",domain);el(line,"time",new Date(x.stamp/1000).toLocaleDateString());
   const footer=el(tile,"div",null,"kl-actions");
   if(expanded){
-    const group=data.groups?.[0];
-    if(group)button(footer,null,group+(data.groups.length>1?" +"+(data.groups.length-1):""),()=>choose("Bookmarks",group),"kl-group");
+    const group=collection||data.groups?.[0];
+    button(footer,"folder",group?group+(data.groups.length>1?" +"+(data.groups.length-1):""):"Add to collection",
+      ()=>organize(x),"kl-group",group?"Manage collections · "+data.groups.join(", "):"Add to collection");
     button(footer,data.later?"check":"clock","",()=>{state.meta[x.guid]={...data,later:!data.later};saveLibrary();},data.later?"chosen":"","Toggle Read later");
   }
   button(footer,"dots","",()=>detail(x),"","Bookmark actions");
@@ -580,7 +613,7 @@ function contents(root){
     if(sort==="A–Z")rows.sort((a,b)=>a.title.localeCompare(b.title));
     if(sort==="Oldest")rows.reverse();
     for(const x of rows)bookmark(grid,x);
-    if(!rows.length)el(root,"p",query||filter!=="All"?"No matching bookmarks.":collection?"Edit a bookmark to add it to this collection.":section==="Bookmarks"?"Save a web page here without adding a card.":"Use the clock on a bookmark to save it for later.","kl-empty");
+    if(!rows.length)el(root,"p",query||filter!=="All"?"No matching bookmarks.":collection?"Save a bookmark here or use the folder button on a bookmark to add it.":section==="Bookmarks"?"Save a web page here without adding a card.":"Use the clock on a bookmark to save it for later.","kl-empty");
     return;
   }
   if(section==="Routing")routing(root);
@@ -651,8 +684,9 @@ function draw(){
   const target=expanded?panel:side;
   const head=el(target,"div",null,"kl-row");
   if(expanded){
-    el(head,"h1",collection||section,"kl-grow");
-    if(collection)button(head,"edit","",()=>manageCollection(collection),"","Edit collection");
+    const heading=el(head,"div",null,"kl-grow kl-heading");
+    el(heading,"h1",collection||section).title=collection||section;
+    if(collection)button(heading,"edit","",()=>manageCollection(collection),"","Edit collection");
   }
   const search=el(head,"input",null,"kl-search");
   search.type="search";search.placeholder="Search "+(collection||section);search.value=query;

@@ -57,7 +57,7 @@
     }
     if (gBrowser.selectedTab===tab) m.applySelection();
     m.save();
-    if (gBrowser.selectedTab===tab) m.focusCard(tab);
+    if (gBrowser.selectedTab===tab) m.focusCard(tab,mode!=="split");
   }
   function dismiss() {
     const p=m.peek;

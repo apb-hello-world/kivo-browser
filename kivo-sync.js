@@ -873,7 +873,16 @@
     start:()=>{render();if(remembered()) tick();},
     get status(){return notice;},get review(){return review?.message;}};
   const poll=setInterval(tick,10000);
+  let libraryTimer;
+  function libraryEdited(){
+    if(!session || busy || !m.syncOptions.booksEnabled())return;
+    clearTimeout(libraryTimer);
+    libraryTimer=setTimeout(()=>{if(session && m.syncOptions.booksEnabled())tick();},1200);
+  }
+  Services.obs.addObserver(libraryEdited,"kivo-library-snapshot-needed");
   window.addEventListener("unload",()=>{
+    Services.obs.removeObserver(libraryEdited,"kivo-library-snapshot-needed");
+    clearTimeout(libraryTimer);
     clearInterval(poll);
     if(db.syncOwner===window) db.syncOwner=null;
     session=null;
