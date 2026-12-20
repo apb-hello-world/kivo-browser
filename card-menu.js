@@ -65,7 +65,7 @@
       box.dataset.page=title;
       box.setAttribute("aria-label",title);
       box.classList.toggle("wide",title==="Dimensions");
-      action(box,"‹   "+title,back,"return");
+      action(box,title,back,"return");
       build();
       place();
     }

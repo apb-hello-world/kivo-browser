@@ -328,7 +328,7 @@ function resolve(rule){
   const w=m.spaces.find(w=>w.id===rule.workspace),f=w?.flows.find(f=>f.id===rule.flow);
   if(!f||rule.context>0&&!m.validContext(rule.context))return null;
   const context=rule.context===-1?m.newContext(f):rule.context;
-  return {f,context,label:[w.name,f.name,m.contextName(context)].join(" › ")};
+  return {f,context,label:[w.name,f.name,m.contextName(context)].join(" / ")};
 }
 function matchRoute(url){
   if(!m.ready||!web(url))return null;

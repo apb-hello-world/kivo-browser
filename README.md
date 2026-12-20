@@ -264,6 +264,14 @@ Close the demo before rebuilding or relaunching.
 
 ## Rebuilding
 
+### UI icon conventions
+
+Use SVGs for control icons. Keep the icon separate from the label so it stays centered across fonts and display scales. Reuse `kivo-chevron.svg` for disclosures and submenu navigation, rotating the mask for other directions. Settings action rows already supply their trailing chevron. For an action such as Open, use the shared `next` SVG from `library.js`. Give icon-only buttons an accessible name and center the SVG in the button.
+
+Run `python new_tab_test.py` and `python default_flow_test.py` to check search button alignment and the Settings row in disposable profiles.
+
+### Build steps
+
 From a fresh checkout, prepare the upstream source once before running the build scripts. The installer, Firefox tree, browser profiles and sync folders are excluded from this repository.
 
 ```powershell

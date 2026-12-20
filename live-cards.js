@@ -246,7 +246,7 @@
     const visible=r && r.right>d.left && r.left<d.right && r.top>=d.top && r.top<d.bottom;
     const blank=blankPage(gBrowser.selectedTab);
     editor.toggleAttribute("data-new-card",blank);
-    if (blank) destination.textContent="New card   ·   "+model.current()?.name+"   ▾";
+    if (blank) destination.textContent="New card   ·   "+model.current()?.name;
     const width=Math.min(blank?660:Math.max(440,visible?r.width:0),d.width-24);
     const left=visible && !blank?r.left:d.left+(d.width-width)/2;
     const top=blank?d.top+Math.min(140,d.height*.18):visible?r.top+(r.height-32)/2:d.top+8;
@@ -339,8 +339,8 @@
     const activate = () => {focus(); t.linkedBrowser.focus();};
     const badge=button(bar,"","Split card options",()=>groupOptions(t,badge));
     badge.className="group-badge";
-    const previous=button(bar,"←","Back",()=>{activate();t.linkedBrowser.goBack(true);});
-    const next=button(bar,"→","Forward",()=>{activate();t.linkedBrowser.goForward(true);});
+    const previous=button(bar,"","Back",()=>{activate();t.linkedBrowser.goBack(true);});
+    const next=button(bar,"","Forward",()=>{activate();t.linkedBrowser.goForward(true);});
     const reload=button(bar,"↻","Reload",()=>{
       activate();
       if (t.hasAttribute("busy")) t.linkedBrowser.stop();

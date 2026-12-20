@@ -29,6 +29,10 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
             time.sleep(.45)
             shot(js,name)
             wait(js,f"q('#kivo-start.{name}:not([hidden])') && q('#urlbar-container[data-start]')")
+            assert js("""const go=q('.nt-go'),svg=go.querySelector('svg');
+              const b=go.getBoundingClientRect(),s=svg.getBoundingClientRect();
+              return go.getAttribute('aria-label')==='Open' && s.width>=20 &&
+                Math.abs(s.left+s.right-b.left-b.right)<1 && Math.abs(s.top+s.bottom-b.top-b.bottom)<1""")
             print(name,js("""const r=s=>q(s).getBoundingClientRect();
                 return [r('.nt-line').top,r('#urlbar-input').top,r('.nt-line').bottom,q('.nt-lists')?.textContent]"""))
             assert js("""const a=q('#urlbar-input').getBoundingClientRect(),b=q('.nt-line').getBoundingClientRect();

@@ -102,6 +102,8 @@ article.insert {border-left:4px solid var(--mint)}
 .ghost {top:0;left:0;pointer-events:none;color:var(--mint);padding:8px 15px}
 .actions {width:210px}
 .actions button {display:block;width:100%;background:transparent;border:none;text-align:left;padding:9px 12px;font-weight:500}
+.actions button.more {display:flex;align-items:center;justify-content:space-between}
+.actions button.more::after {content:"";width:16px;height:16px;background:currentColor;mask:url("chrome://browser/content/kivo-chevron.svg") center/contain no-repeat}
 .actions button:is(:hover,:focus) {background:#ffffff18;outline:none}
 .actions small {display:block;letter-spacing:0;padding:6px 12px}
 /* Each canvas row is one viewport tall at 100%. Its cards can extend beyond the viewport. */

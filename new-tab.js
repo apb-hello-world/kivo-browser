@@ -131,7 +131,7 @@
     const lists=el(root,"div",null,"nt-lists");
     function list(name,section,empty){
       const box=el(lists,"div");
-      action(box,name+"  ›",()=>m.library.open(section),"nt-heading");
+      action(box,name,()=>m.library.open(section),"nt-heading");
       const content=el(box,"div","Loading…");
       return items=>{
         content.replaceChildren();
@@ -185,14 +185,16 @@
     slot=action(line,"Search or enter an address",()=>gURLBar.select(),"nt-slot");
     const parent=id==="palette"?title:line;
     if(id==="palette")el(title,"small","Open in");
-    trigger.textContent=f.name+"  ▾";
+    trigger.textContent=f.name;
     trigger.style.color=m.flowAccent(f);
     parent.append(trigger);
-    const go=action(line,"→",e=>{
+    const go=action(line,"",e=>{
       if(!gURLBar.inputField.value)return gURLBar.select();
       gURLBar.handleCommand(e);
     },"nt-go");
     go.title="Open";
+    go.setAttribute("aria-label",go.title);
+    m.library.icon(go,"next");
     go.onmousedown=e=>e.preventDefault();
     if(id==="workspace")workspace(root);
     else if(id==="focus")el(root,"small","Enter to open     ·     Esc to show Firefox Home","nt-hint");
@@ -243,7 +245,7 @@
   const changed=()=>{
     lastTab=null;
     const row=document.querySelector("#new-tab-setting span:last-child");
-    if(row)row.textContent=label()+"  ›";
+    if(row)row.textContent=label();
     m.refreshStart?.();
   };
   prefs.addObserver(key,changed);

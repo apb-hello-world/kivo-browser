@@ -3,11 +3,9 @@
   width:clamp(78px,10vw,128px);white-space:nowrap;text-overflow:ellipsis;overflow:hidden;
   display:block;color:var(--card-text);padding-right:26px;position:relative;text-align:left;
 }
-#workspace-switch::after,.card-popup summary::after,.move-card::after,.move-flow::after {
-  content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;
-  transform:rotate(45deg);flex:none;margin:0 3px 3px auto;
-}
-#workspace-switch::after {position:absolute;right:10px;top:9px;}
+.card-popup summary::after,.move-card::after,.move-flow::after {margin-left:auto}
+.card-popup summary::after {transform:rotate(90deg)}
+#workspace-switch::after {position:absolute;right:8px;top:50%;transform:translateY(-50%) rotate(90deg)}
 .card-popup {
   position:fixed;inset:auto;margin:0;padding:18px;width:min(368px,95vw);box-sizing:border-box;
   max-height:min(500px,90vh);overflow:auto;scrollbar-width:thin;color-scheme:dark;
@@ -78,24 +76,21 @@
 .field-line {display:flex;align-items:center;justify-content:space-between;gap:8px;margin:6px 0;}
 .field-line span {overflow-wrap:anywhere;}
 .card-popup .field-line button {position:relative;text-align:left;padding-right:26px;background:#0e1626;}
-.field-line button::after {
-  content:"";position:absolute;right:12px;top:calc(50% - 5px);width:6px;height:6px;
-  border:solid #acbdd6;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);
-}
-.field-line button[aria-expanded=true]::after {transform:translateY(3px) rotate(225deg);}
+.field-line button::after {position:absolute;right:8px;top:50%;color:#acbdd6;transform:translateY(-50%) rotate(90deg)}
+.field-line button[aria-expanded=true]::after {transform:translateY(-50%) rotate(270deg)}
 .field-list {padding:4px;background:#0f1727;border-radius:9px;max-height:210px;overflow:auto;}
 .card-popup .field-list button {display:block;width:100%;background:transparent;border:0;text-align:left;}
 .card-popup .field-list button[aria-pressed=true] {color:var(--card-text);background:#203a45;}
 .card-popup :is(form button,.primary) {background:var(--card-accent);color:var(--card-ink);font-weight:600;flex:none;text-align:center;}
 .card-popup :is(form button,.primary):hover:enabled {background:var(--card-text);}
 .card-popup :is(.move-flow,.move-card,.back-spaces,.reset-size) {border:0;background:transparent;}
-.card-popup :is(.move-flow,.move-card)::after {transform:rotate(-45deg);margin-bottom:0;}
+.card-popup .back-spaces::before,#card-menu .return::before {transform:rotate(180deg)}
 .card-popup :is(.move-flow,.move-card,.space-link) span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;}
 .card-popup :is(.reset-size,.back-spaces) {color:var(--card-text);padding:3px 5px;min-height:24px;}
 .card-popup .move-summary {padding:12px;background:#202d46;border-radius:9px;margin-bottom:14px;overflow-wrap:anywhere;}
 .card-popup .move-summary small {display:block;margin-top:4px;white-space:normal;}
 .card-popup summary strong {flex:1;overflow-wrap:anywhere;}
-.card-popup details[open] summary::after {transform:rotate(225deg);margin-top:5px;}
+.card-popup details[open] summary::after {transform:rotate(270deg)}
 .card-popup .capture-actions button {flex:1;}
 .card-popup .capture-error {color:#ffbbba;}
 .card-popup .sleep-page {display:flex;align-items:center;justify-content:space-between;width:100%;margin-top:10px;}
@@ -134,10 +129,7 @@
 #card-menu .device-visit .choice span {font-weight:650;color:var(--card-text);}
 #card-menu .device-visit button+button {display:grid;place-items:center;flex:none;box-sizing:border-box;padding:0;width:32px;height:32px;background:#ffffff0c;border:1px solid #ffffff24;border-radius:8px;color:var(--card-text);cursor:pointer;}
 #card-menu .device-visit button+button:hover {background:#ffffff1c;border-color:var(--card-text);}
-#card-menu .choice.more::after {
-  content:"";flex:none;width:6px;height:6px;border:solid #b7c7dc;
-  border-width:1.5px 1.5px 0 0;transform:rotate(45deg);margin:0 4px 0 auto;
-}
+#card-menu .choice.more::after {color:#b7c7dc;margin-left:auto}
 #card-menu .choice.more:has(small)::after {margin-left:0;}
 #card-menu .return {color:var(--card-text);font-weight:600;}
 #card-menu button:enabled:is(:hover,:focus-visible) {background:#30415c;outline:none;}

@@ -49,8 +49,9 @@
   &[editing] .nt-line {border-color:var(--mint);box-shadow:0 12px 42px #0004,0 0 0 4px #7af2db14}
   & .nt-slot {flex:1;text-align:left;font-size:16px;background:none;border:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:text;color:#b4c3d8;height:42px}
   &[editing] .nt-slot {visibility:hidden}
-  & #card-destination {display:block;max-width:31%;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;color:var(--mint);font-weight:600}
-  & .nt-go {background:var(--mint);color:#14263a;font-size:21px;padding:0;width:40px;height:40px}
+  & #card-destination {display:block;padding-right:30px;max-width:31%;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;color:var(--mint);font-weight:600}
+  & .nt-go {display:grid;place-items:center;flex:none;background:var(--mint);color:#14263a;padding:0;width:40px;height:40px}
+  & .nt-go svg:not(.nt-wave) {width:22px;height:22px;stroke:currentColor;stroke-width:2.2;pointer-events:none}
   & .nt-go:hover {filter:brightness(1.1)}
   & .nt-quick {display:flex;gap:12px;flex-wrap:wrap;justify-content:center;margin-top:22px}
   & .nt-quick button {display:flex;align-items:center;gap:9px}
@@ -74,7 +75,7 @@
   & .nt-lists>div {padding:10px}
   & .nt-lists button {width:100%;text-align:left;background:none;border:0}
   & .nt-lists button:hover {background:#ffffff0d}
-  & .nt-lists .nt-heading {font-size:16px;font-weight:600}
+  & .nt-lists .nt-heading {display:flex;align-items:center;gap:8px;font-size:16px;font-weight:600}
   & .nt-lists div>small {display:block;padding:12px}
   & .nt-row :is(strong,span,small) {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
   & .nt-row span {flex:1}
@@ -92,5 +93,3 @@
 #card-destinations small {color:#adbed4;white-space:nowrap}
 #card-destinations:popover-open button::before {content:"";width:8px;height:8px;background:var(--flow-color);border-radius:50%;flex:none}
 #card-destinations:popover-open small {margin-left:auto}
-#new-tab-setting {width:100%;justify-content:space-between}
-#new-tab-setting span:last-child {color:var(--card-text)}

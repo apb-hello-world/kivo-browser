@@ -23,16 +23,20 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as te
               p.left>=r.left+7 && (p.top>=t.bottom || Math.abs(p.top+p.bottom-t.top-t.bottom)<2);
           }""")
         assert js("return fits()")
+        assert js("""const button=q('#new-tab-setting'),value=button.lastElementChild;
+          const arrow=getComputedStyle(button,'::after');
+          return value.textContent===m.startPage.label() && arrow.maskImage.includes('kivo-chevron.svg') &&
+            parseFloat(arrow.width)>=16 && button.getBoundingClientRect().right-value.getBoundingClientRect().right<44""")
         assert js("return q('#default-card-flow').value")==""
         js("""const p=q('#default-card-flow');
           p.value=inbox.id;p.onchange();
         """)
-        assert js("return [m.defaultFlow()?.id===inbox.id,picker.selectedOptions[0]?.textContent]")==[True,"Projects › Incoming"]
+        assert js("return [m.defaultFlow()?.id===inbox.id,picker.selectedOptions[0]?.textContent]")==[True,"Projects / Incoming"]
         if os.getenv("KIVO_SHOTS"):
             Path("dist/default-flow.png").write_bytes(base64.b64decode(
                 js.call("WebDriver:TakeScreenshot",full=False)["value"]))
         js("""window.oldWidth=outerWidth;window.oldHeight=outerHeight;
-          picker.add(new Option('A very long workspace name › A very long flow name','long'));
+          picker.add(new Option('A very long workspace name / A very long flow name','long'));
           picker.value='long';window.resizeTo(480,760)""")
         wait(js,"innerWidth<=520 && fits() && picker.offsetTop>row.firstChild.offsetTop")
         js("""window.resizeTo(oldWidth,oldHeight);

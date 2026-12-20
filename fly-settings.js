@@ -93,7 +93,7 @@
     const options=m.spaces.filter(w=>whole?w!==origin:w.flows.some(f=>f!==source));
     if (!options.length) return;
     const box=panel(anchor,whole?"Move flow to workspace":"Move all cards to flow","Cancel");
-    action(box,"‹  Flow settings",()=>{
+    action(box,"Flow settings",()=>{
       box.hidePopover();box.remove();
       flowSettings(anchor,source);
     },"back-spaces");

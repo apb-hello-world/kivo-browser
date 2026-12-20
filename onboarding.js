@@ -374,14 +374,14 @@
         toggle(item);
         closeMenu(true);
       });
-      action(box,"Move card to flow   ›",()=>{
+      action(box,"Move card to flow",()=>{
         box.replaceChildren();
         el(box,"small","Choose flow");
         action(box,r?"Explore":"Research",()=>{
           closeMenu();
           move(item,1-r);
         }).focus();
-      });
+      },"more");
       box.onkeydown=e=>{
         if (!["ArrowUp","ArrowDown"].includes(e.key)) return;
         e.preventDefault();

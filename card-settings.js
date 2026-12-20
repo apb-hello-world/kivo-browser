@@ -313,7 +313,7 @@
       row.id="new-tab-setting";
       el(row,"span","New tab page");
       const value=el(row,"span");
-      const update=()=>value.textContent=m.startPage.label()+"  ›";
+      const update=()=>value.textContent=m.startPage.label();
       row.onclick=()=>m.startPage.choose(update);
       startup.after(row);
       general.addEventListener("focusin",update);
@@ -324,7 +324,7 @@
       flowPicker.replaceChildren();
       el(flowPicker,"option","Current flow").value="";
       for(const w of m.spaces) {
-        for(const f of w.flows) el(flowPicker,"option",w.name+" › "+f.name).value=f.id;
+        for(const f of w.flows) el(flowPicker,"option",w.name+" / "+f.name).value=f.id;
       }
       flowPicker.value=m.defaultFlow()?.id||"";
       flowPicker.disabled=PrivateBrowsingUtils.isWindowPrivate(window);

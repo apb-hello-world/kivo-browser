@@ -30,6 +30,7 @@
 .result-icon {display:grid;place-items:center;width:32px;height:32px;flex:none;border-radius:9px;
   background:#ffffff0b;color:var(--card-text);font:600 16px system-ui;}
 .result-icon img {width:18px;height:18px;fill:currentColor;-moz-context-properties:fill;}
+.result-icon.command-icon::before {content:"";width:18px;height:18px;background:currentColor;mask:url("chrome://browser/content/kivo-chevron.svg") center/contain no-repeat}
 .result-text {min-width:0;flex:1;}
 #card-palette .result-text :is(strong,small) {display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
 .result-text strong {font:500 14px/1.6 system-ui;}

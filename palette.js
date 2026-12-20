@@ -206,7 +206,8 @@
         const image=el(icon,"img");
         image.alt="";
         image.src=item.tab.getAttribute("image")||"chrome://global/skin/icons/defaultFavicon.svg";
-      } else icon.textContent=({Setting:"\u2699",Command:"›_",Bookmark:"☆",History:"↶",Web:"↗"})[item.kind];
+      } else if(item.kind==="Command")icon.classList.add("command-icon");
+      else icon.textContent=({Setting:"\u2699",Bookmark:"☆",History:"↶",Web:"↗"})[item.kind];
       const text=el(row,"div",null,"result-text");
       el(text,"strong",item.title);
       const line=el(text,"small",item.detail);

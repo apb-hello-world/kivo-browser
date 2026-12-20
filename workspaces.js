@@ -202,7 +202,7 @@
   function configure(box,w) {
     box.replaceChildren();
     m.styleWorkspace(box,w);
-    const back=action(box,"‹  Workspaces",()=>list(box),"back-spaces");
+    const back=action(box,"Workspaces",()=>list(box),"back-spaces");
     el(box,"h3","Workspace settings");
     const rename=el(el(box,"label","Name"),"input");
     rename.setAttribute("aria-label","Workspace name");rename.value=w.name;rename.maxLength=48;

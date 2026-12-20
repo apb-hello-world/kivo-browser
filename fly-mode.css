@@ -301,7 +301,20 @@
 @container (width < 210px) {
   .card-strip button:not(.card-align,.card-site,.card-pin,.card-close) {display:none;}
 }
-#card-destination {display:none;}
+/* Shared disclosure icon. Rotate the same SVG for back and expanded states. */
+#card-options .preferences > button::after,
+#settings-sync .sync-activity summary::before,
+#kivo-start .nt-heading::after,#card-destination::after,
+#fly .row-arrow::before,#fly .section-head button[aria-expanded]::before,
+#pins-sidebar .side-flow::before,#pins-sidebar .side-filter::after,#pins-sidebar .side-pins-heading::after,
+#workspace-switch::after,.card-popup summary::after,.move-card::after,.move-flow::after,
+.field-line button::after,#card-menu .choice.more::after,#card-menu .return::before,.card-popup .back-spaces::before {
+  content:"";display:inline-block;vertical-align:middle;flex:none;width:16px;height:16px;
+  background:currentColor;mask:url("chrome://browser/content/kivo-chevron.svg") center/contain no-repeat;
+  pointer-events:none;
+}
+#card-destination {display:none;position:relative;}
+#card-destination::after {position:absolute;top:50%;right:8px;transform:translateY(-50%) rotate(90deg)}
 /* The remaining browser tools share the flow row. Keep the actual address
    field focusable for Ctrl+L, new tabs and Firefox's own search shortcuts.
    Ctrl+N opens Flows before the first live card initializes the deck. */
@@ -327,7 +340,7 @@
   & #urlbar-container[data-new-card]:focus-within #card-destination {
     display:block;position:absolute;bottom:calc(100% + 10px);
     left:0;max-width:90%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-    color:var(--card-text);background:#162035;padding:9px 14px;border-radius:10px 10px 0 0;
+    color:var(--card-text);background:#162035;padding:9px 30px 9px 14px;border-radius:10px 10px 0 0;
     font:600 14px system-ui;cursor:pointer;border:0;
   }
   & #card-destination:hover {background:#244059;}
@@ -354,9 +367,8 @@
 #fly .flow .row-arrow[hidden],#fly .flow.folded .row-arrow {display:none;}
 #fly .row-arrow.left {left:0;transform:translate(-50%,-50%);}
 #fly .row-arrow.right {right:0;transform:translate(50%,-50%);}
-#fly .row-arrow::before {content:"";width:9px;height:9px;border:solid currentColor;border-width:2px 2px 0 0;}
-#fly .row-arrow.right::before {transform:translateX(-2px) rotate(45deg);}
-#fly .row-arrow.left::before {transform:translateX(2px) rotate(225deg);}
+#fly .row-arrow::before {width:20px;height:20px}
+#fly .row-arrow.left::before {transform:rotate(180deg)}
 #fly .flow .row-arrow:is(:hover,:focus-visible) {color:var(--card-ink);background:var(--card-accent);}
 
 #card-shortcuts button {position:relative;touch-action:none;user-select:none;}
@@ -401,8 +413,7 @@
 #pins-sidebar .side-heading {display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;}
 #pins-sidebar .side-heading strong {font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 #pins-sidebar .side-flow {width:100%;color:var(--card-text);margin-top:12px;font-weight:600;}
-#pins-sidebar .side-flow::before {content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);}
-#pins-sidebar .side-flow[aria-expanded=true]::before {transform:rotate(45deg);}
+#pins-sidebar .side-flow[aria-expanded=true]::before {transform:rotate(90deg);}
 #pins-sidebar .side-flow small {margin-left:auto;}
 #pins-sidebar .side-link {width:100%;}
 #pins-sidebar .side-link[data-pinned]::after {content:"";width:13px;height:13px;flex:none;
@@ -470,8 +481,8 @@
 #fly .section-head {display:flex;align-items:center;gap:6px;margin-inline:10px;color:var(--card-text);}
 #fly .section-head:not(:first-child) {border-top:1px solid #ffffff14;padding-top:8px;}
 #fly .section-head button[aria-expanded] {padding:4px 0;background:transparent;border:0;font-weight:600;}
-#fly .section-head button[aria-expanded]::before {content:"";display:inline-block;width:6px;height:6px;border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(-45deg);margin:0 10px 2px 2px;}
-#fly .section-head button[aria-expanded=true]::before {transform:rotate(45deg);}
+#fly .section-head button[aria-expanded]::before {margin:0 6px 2px 0;}
+#fly .section-head button[aria-expanded=true]::before {transform:rotate(90deg);}
 #fly .section-head button.section-add {width:24px;height:24px;}
 #fly .section-head:has(.web-toggle) {margin-bottom:6px;}
 #fly .flow-items {display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(min(100%,max(160px,var(--fly-width))),1fr));padding:8px 10px 12px;}
@@ -727,7 +738,7 @@
   font:500 13px system-ui;padding:6px 8px;cursor:pointer;
 }
 #pins-sidebar .side-filter span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
-#pins-sidebar .side-filter::after {content:"";flex:none;width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 3px 3px 4px;}
+#pins-sidebar .side-filter::after {transform:rotate(90deg)}
 #side-flow-menu.card-popup {width:min(235px,90vw);max-height:65vh;padding:7px;overflow:auto;}
 #side-flow-menu button {display:block;width:100%;text-align:start;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--card-text,#fff);}
 #side-flow-menu button[aria-pressed=true] {background:#ffffff20;}
@@ -736,11 +747,12 @@
   font:650 11px system-ui;letter-spacing:1px;text-transform:uppercase;color:#bac7de;
 }
 #pins-sidebar .side-pins-heading small {font:inherit;letter-spacing:0;}
-#pins-sidebar .side-pins-heading::after,#pins-sidebar .side-toggle::before,#pins-sidebar .side-toggle::after {
+#pins-sidebar .side-toggle::before,#pins-sidebar .side-toggle::after {
   content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;
   transform:rotate(45deg);margin-inline-start:auto;
 }
-#pins-sidebar .side-pins-heading[aria-expanded=false]::after {transform:rotate(-45deg);}
+#pins-sidebar .side-pins-heading::after {margin-inline-start:auto}
+#pins-sidebar .side-pins-heading[aria-expanded=true]::after {transform:rotate(90deg);}
 #pins-sidebar .pins-grid {
   display:grid;grid-template-columns:repeat(auto-fill,minmax(41px,1fr));gap:6px;
   flex:none;max-height:35%;overflow:auto;scrollbar-width:thin;padding:2px 3px 12px;
