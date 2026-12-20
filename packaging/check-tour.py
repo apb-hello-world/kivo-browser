@@ -3,7 +3,7 @@ import os, json, socket, time, tempfile, sys, subprocess, base64
 from pathlib import Path
 stage=Path(Path("dist/stage.txt").read_text())
 dev="--dev" in sys.argv
-exe=Path("firefox/obj-fly/dist/bin/firefox.exe").resolve() if dev else stage/"Kivo.exe"
+exe=Path("firefox/obj-fly/dist/bin/firefox.exe").resolve() if dev else stage/"runtime"/"Kivo.exe"
 profile=Path(tempfile.mkdtemp(prefix="FirstFlightTest"))
 # Marionette defaults suppress both Firefox's privacy tab and the New Tab UI.
 # Exercise the packaged defaults instead, including the startup URL.
@@ -58,10 +58,11 @@ def test(relaunch=False):
             time.sleep(.5)
             landing=js("""const m=window.CardFlows;return [m.spaces.map(w=>w.name),m.flows.map(f=>f.name),
                 gBrowser.tabs.length,gBrowser.currentURI.spec,m.isFitted(gBrowser.selectedTab),
-                gBrowser.selectedBrowser.clientWidth>innerWidth*.9,
+                gBrowser.selectedBrowser.clientWidth>gBrowser.tabpanels.clientWidth*.9,
                 document.querySelector('#urlbar-container').matches(':focus-within')]""")
             print("First run landing",landing)
-            assert landing==[['Home'],['Home'],1,'about:newtab',True,True,False]
+            assert landing==[['Home'],['Home','Unassigned'],1,'about:newtab',True,True,False]
+            assert js("return !!document.querySelector('#kivo-start.quiet:not([hidden])')")
             call("Marionette:SetContext",value="content")
             for _ in range(50):
                 if js("return !!document.querySelector('input') && !!document.body.innerText.trim()"):
@@ -88,6 +89,7 @@ def test(relaunch=False):
             assert tour("return !d")
             assert js("return Services.prefs.getBoolPref('cardbrowser.firstFlight.v1',false)")
             assert js("return window.CardFlows.tourColors().accent")=="#85bcff"
+            assert js("return window.CardFlows.startPage.label()")=="Kivo Workspace"
             return
         assert tour("return d?.open")
         assert tour("return q('.intro').hidden && q('.art canvas')?.width===800")
@@ -96,8 +98,18 @@ def test(relaunch=False):
             if n<4: tour("q('.primary').click()")
             print(tour("return q('h1').textContent"))
             if n==1:
+                tour("q('.controls>button:last-child').click()")
+                assert js("return !!document.querySelector('#start-picker[open]')")
+                js("""document.querySelector('#start-picker .nt-grid button:nth-child(2)').click();
+                  document.querySelector('#start-picker .nt-save').click()""")
+                assert tour("return q('.controls>button:last-child').textContent.includes('Kivo Workspace')")
                 tour("q('fieldset button:nth-of-type(2)').click();q('.controls>button').click()")
                 assert js("return window.CardFlows.tourColors().accent")=="#85bcff"
+                if "--start-only" in sys.argv:
+                    tour("q('.skip').click()")
+                    time.sleep(.6)
+                    assert js("return !!document.querySelector('#kivo-start.workspace:not([hidden])')")
+                    return
             if n==2:
                 tour("q('.controls button').click()")
                 time.sleep(.9)

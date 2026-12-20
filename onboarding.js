@@ -112,7 +112,7 @@
     const pins=new Set();
     const pages=[
       ["Welcome to Kivo","See your pages side by side. Zoom out for the big picture, then move straight to the page you need."],
-      ["Make it yours","Choose your default colors. Workspaces and flows can still have their own accents."],
+      ["Make it yours","Choose your default colors and new tab page. You can change them anytime in Settings."],
       ["Bring your browsing with you","Choose a browser and what to bring over in the import window. You can also continue with what you have."],
       ["Meet the canvas","Each page lives in a card. Hold Alt over the canvas and try these moves."],
       ["Organize with Flows","Each row is a flow of related cards. Move a card, then zoom back into the canvas."],
@@ -289,7 +289,12 @@
         dialog.close();
         dialog.remove();
         active=null;
-        gBrowser.selectedBrowser.focus();
+        if(ownsInitial()){
+          const custom=m.startPage.customURL();
+          if(custom)openWebLinkIn(custom,"current",{});
+          else if(["focus","palette"].includes(Services.prefs.getStringPref("cardbrowser.newTab.page","quiet")))gURLBar.select();
+          else gBrowser.selectedBrowser.focus();
+        }else gBrowser.selectedBrowser.focus();
       };
       if (reduced) close();
       else dialog.animate([{opacity:1},{opacity:0}],{duration:240,fill:"forwards"}).finished.then(close,close);
@@ -694,6 +699,11 @@
           m.applyTourColors(colors);
           status.textContent="Colors saved. Change them anytime in Settings.";
         });
+        if (m.startPage?.enabled) {
+          const pick=action(controls,"New tab · "+m.startPage.label(),()=>m.startPage.choose(()=>{
+            pick.textContent="New tab · "+m.startPage.label();
+          }));
+        }
       } else if (n===2){
         action(controls,"Choose data to import…",async()=>{
           try {

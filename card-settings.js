@@ -308,6 +308,17 @@
     floatLinks.id="external-float";
     floatLinks.onchange=()=>prefs.setBoolPref("cardbrowser.float.external",floatLinks.checked);
     startup.after(target,hint,external);
+    if (m.startPage?.enabled) {
+      const row=el(general,"button",null,"setting-line");
+      row.id="new-tab-setting";
+      el(row,"span","New tab page");
+      const value=el(row,"span");
+      const update=()=>value.textContent=m.startPage.label()+"  ›";
+      row.onclick=()=>m.startPage.choose(update);
+      startup.after(row);
+      general.addEventListener("focusin",update);
+      update();
+    }
     function refreshDestinations() {
       floatLinks.checked=prefs.getBoolPref("cardbrowser.float.external",true);
       flowPicker.replaceChildren();

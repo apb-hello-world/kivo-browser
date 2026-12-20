@@ -149,8 +149,9 @@
     if (!blankPage(tab)) return;
     gURLBar.view.close();
     const r=destination.getBoundingClientRect();
-    choices.style.left=r.left+"px";
-    choices.style.top=r.bottom+4+"px";
+    choices.style.left=Math.max(6,Math.min(r.left,innerWidth-304))+"px";
+    choices.style.top=Math.min(r.bottom+6,innerHeight-154)+"px";
+    choices.style.maxHeight=Math.max(140,innerHeight-r.bottom-18)+"px";
     choices.replaceChildren();
     for (const flow of model.flows) {
       const option=button(choices,flow.name,flow.name,()=>{
@@ -173,6 +174,8 @@
         positionEditor();
       });
       option.setAttribute("aria-pressed",String(flow===model.current()));
+      option.style.setProperty("--flow-color",model.flowAccent(flow));
+      model.el(option,"small",flow.tabs.length+(flow.tabs.length===1?" card":" cards"));
     }
     choices.showPopover();
   }
@@ -230,6 +233,13 @@
     return true;
   }
   function positionEditor() {
+    const slot=model.startPage.rect();
+    if(slot){
+      editor.style.setProperty("--card-editor-x",Math.round(slot.left)+"px");
+      editor.style.setProperty("--card-editor-y",Math.round(slot.top+(slot.height-editor.getBoundingClientRect().height)/2)+"px");
+      editor.style.setProperty("--card-editor-width",Math.round(slot.width)+"px");
+      return;
+    }
     const title=panels.get(gBrowser.selectedTab)?.title;
     const d=deck.getBoundingClientRect();
     const r=title?.getBoundingClientRect();
@@ -244,7 +254,9 @@
     editor.style.setProperty("--card-editor-y",Math.round(Math.min(top,Math.max(d.top+8,d.bottom-310)))+"px");
     editor.style.setProperty("--card-editor-width",width+"px");
   }
-  editor.addEventListener("focusin",positionEditor);
+  model.refreshStart=()=>schedule();
+  editor.addEventListener("focusin",()=>{positionEditor();schedule();});
+  editor.addEventListener("focusout",()=>schedule());
   function endEditing() {
     if (!editor.matches(":focus-within")) return;
     gURLBar.view.close();
@@ -1213,6 +1225,7 @@
     priorFlow=flow;
     if (active===gBrowser.selectedTab) prior=active;
     lastWidth=width;
+    model.startPage.update(show && !overview && pageView && !model.group(active),destination);
     if (!panning() && editor.matches(":focus-within")) positionEditor();
     model.diagnostics?.layout(performance.now()-began);
     if (panning()) {stageFrames();model.diagnostics?.move();}
@@ -1784,6 +1797,13 @@
       }
     }
     if (document.getElementById("fly")) return;
+    if(e.key==="Escape" && editor.hasAttribute("data-start") && !gURLBar.view.isOpen &&
+        document.getElementById("kivo-start")?.matches(".focus,.palette")){
+      endEditing();
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
     if (e.key==="Escape" && editor.matches(":focus-within") && !e.repeat && cancelBlank()) {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -1821,6 +1841,7 @@
           uri?.schemeIs("moz-extension")) revealExtension(t);
       discardParked(t);
       if (draft?.tab===t && !blankPage(t)) draft=null;
+      if(t===gBrowser.selectedTab)schedule();
       if (item) {
         dropFrame(item);
         paintTitle(t,item);

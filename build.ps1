@@ -56,12 +56,16 @@ try {
 '
   Copy-Item "$PSScriptRoot/branding/star.svg" "browser/base/content/kivo-star.svg"
   Copy-Item "$PSScriptRoot/branding/kivo.svg" "browser/base/content/kivo.svg"
-  foreach ($asset in "kivo.svg","onboarding.js","onboarding-art.js","onboarding.css") {
+  foreach ($asset in "kivo.svg","onboarding.js","onboarding-art.js","onboarding.css","new-tab.js","new-tab.css") {
     if ($asset -ne "kivo.svg") { Copy-Item "$PSScriptRoot/$asset" "browser/base/content/$asset" }
     Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' "        content/browser/$asset (content/$asset)"
   }
   Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' '        content/browser/kivo-star.svg (content/kivo-star.svg)'
   Add-FlyHook 'browser/base/content/browser-commands.js' '          openTrustedLinkIn(url, where, options);' '          if (!werePassedURL && window.CardFlows?.ready && where === "tab") window.CardFlows.prepareNewCard(options);'
+  Add-FlyHook 'browser/base/content/browser-commands.js' '          openTrustedLinkIn(url, where, options);' '          if (!werePassedURL && !searchClipboard && where === "tab" && window.CardFlows?.startPage?.customURL()) {
+            openWebLinkIn(window.CardFlows.startPage.customURL(), where, options);
+            return;
+          }'
   foreach ($file in "float.js","FloatHotkey.sys.mjs","KivoUpdate.sys.mjs","undo.js","library.js","library.css","LibraryStore.sys.mjs","notes.js","notes.css","peek.js","canvas-layout.js","connections.js","navigation.js","extension-recovery.js","workspaces.js","card-history.js","fly-settings.js","settings-search.js","card-settings.js","card-settings.css","card-menu.js","card-tools.js","card-tools.css","close-card.js","sleep.js","palette.js","palette.css","card-diagnostics.js","card-diagnostics.xhtml","card-diagnostics.css") {
     Copy-Item "$PSScriptRoot/$file" "browser/base/content/$file"
     Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' "        content/browser/$file (content/$file)"

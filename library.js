@@ -222,6 +222,23 @@ function collectionForm(){
     });
   });
 }
+// The start page only needs a few links. Avoid loading History and Downloads.
+m.startLinks=async()=>{
+  const data=await libraryReady;
+  const ids=Object.keys(data.meta).filter(id=>data.meta[id]?.later);
+  const later=[];
+  if(ids.length){
+    const db=await P.promiseDBConnection();
+    const rows=await db.executeCached(`SELECT b.title,p.url FROM moz_bookmarks b
+      JOIN moz_places p ON p.id=b.fk WHERE b.guid IN (SELECT value FROM json_each(:ids))
+      ORDER BY b.dateAdded DESC LIMIT 3`,{ids:JSON.stringify(ids)});
+    for(const r of rows){
+      const url=web(r.getResultByName("url"));
+      if(url)later.push({title:r.getResultByName("title")||new URL(url).hostname,url});
+    }
+  }
+  return {later,inbox:(await delivery.received()).filter(x=>web(x.url)).slice(0,3)};
+};
 function openPage(url,f=m.defaultFlow()||m.current(),background=false){
   const href=web(url);
   if(!href||!m.owner(f))throw Error("Page or flow unavailable.");

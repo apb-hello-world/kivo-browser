@@ -321,7 +321,7 @@
   & #urlbar-container:not(:focus-within) {
     opacity:0;pointer-events:none;
   }
-  & #urlbar-container[data-new-card]:focus-within {
+  & #urlbar-container[data-new-card]:not([data-start]):focus-within {
     background:#162035;box-shadow:0 0 0 12px #162035,0 0 0 13px #8296bb,0 14px 42px #0009,0 0 0 200vmax #080e1c99;
   }
   & #urlbar-container[data-new-card]:focus-within #card-destination {

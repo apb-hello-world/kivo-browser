@@ -27,6 +27,10 @@
   Services.scriptloader.loadSubScript("chrome://browser/content/peek.js",window);
   Services.scriptloader.loadSubScript("chrome://browser/content/close-card.js",window);
   Services.scriptloader.loadSubScript("chrome://browser/content/canvas-layout.js",window);
+  const startSheet=link.cloneNode(false);
+  startSheet.href="chrome://browser/content/new-tab.css";
+  document.documentElement.append(startSheet);
+  Services.scriptloader.loadSubScript("chrome://browser/content/new-tab.js",window);
   Services.scriptloader.loadSubScript("chrome://browser/content/live-cards.js", window);
   Services.scriptloader.loadSubScript("chrome://browser/content/sleep.js", window);
 
