@@ -23,6 +23,9 @@ try {
     if (!$source.Contains($anchor)) {throw "Upstream hook changed in $path"}
     [IO.File]::WriteAllText($full,$source.Replace($anchor,$line + "`n" + $anchor))
   }
+  # Mouse AppCommands go directly to BrowserCommands even when a page has no history.
+  Add-FlyHook 'browser/base/content/browser-commands.js' '        gBrowser.goBack();' '        if (window.CardFlows?.library?.navigate(-1)) return;'
+  Add-FlyHook 'browser/base/content/browser-commands.js' '        gBrowser.goForward();' '        if (window.CardFlows?.library?.navigate(1)) return;'
   # Only normal Kivo windows with a working PUBLIC download list replace the panel.
   Add-FlyHook 'browser/components/downloads/DownloadsCommon.sys.mjs' '    let shouldOpenDownloadsPanel =' '    if (!this._isPrivate && browserWin.CardFlows?.library?.handlesDownloads) return;'
   Add-FlyHook 'browser/base/content/browser-commands.js' '      PlacesCommandHook.showPlacesOrganizer("Downloads");' '      if (window.CardFlows?.library?.handlesDownloads) return window.CardFlows.library.open("Downloads");'

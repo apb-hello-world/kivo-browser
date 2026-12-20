@@ -17,6 +17,10 @@ Active profiles report their sync time about every five minutes. Last seen uses 
 
 ## Downloads and page menus
 
+Mouse Back and Forward and Alt+Left and Alt+Right navigate Library sections and collections. Open Downloads from a sidebar notification and press Back to return to the same card. Press Forward to revisit Downloads. Another Back from Cards resumes the website's own history. Switching cards starts a fresh Library navigation history.
+
+On a completed download, **Remove from list** leaves the file alone. **Delete file…** shows the path and permanently deletes the local file after confirmation. Check **Also remove from Downloads** to forget it at the same time. Otherwise **Download again** uses the saved web address and normal download settings. Records rely on Gecko's download history, so clearing history can remove them. Temporary links can expire.
+
 In regular Kivo windows, Ctrl+J opens Library → Downloads. The Cards sidebar keeps completed transfers until dismissed or removed from the list. An insecure download offers Remove file and, when permitted, Allow download. Other safety verdicts can require additional review. Private browsing, repeated-download protection and file picker dialogs retain their native handling. Hover over a timed notification or focus its controls to pause the countdown.
 
 Right-click a webpage link to open it in Peek or a Kivo split card. Container selection still uses Gecko's container identities. Peek replaces the link mini window. The separate experimental page-section mini window is hidden.

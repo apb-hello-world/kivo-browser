@@ -352,6 +352,43 @@ function blockActions(row,d){
     await d.unblock();
   });
 }
+// Keep Gecko's public download history as the durable record. Removing a
+// transfer must not also remove normal page visits to the same URL.
+const {DownloadHistory}=ChromeUtils.importESModule("resource://gre/modules/DownloadHistory.sys.mjs");
+async function removeTransfer(d){
+  if(!d.stopped||blocked(d))return;
+  const url=web(d.source.url);
+  if(url&&!downloads.some(other=>other!==d&&other.source.url===d.source.url&&other.succeeded)){
+    await P.history.removeVisitsByFilter({url,transition:P.history.TRANSITIONS.DOWNLOAD});
+  }
+  if(d.start)await list.remove(d);
+  await d.finalize(true);
+  schedule();
+}
+function deleteFile(d){
+  const path=d.target.path;
+  dialog("Delete downloaded file?",(box,submit)=>{
+    el(box,"p","This permanently deletes the file from this computer.","kl-warning");
+    el(box,"p",path,"kl-summary");
+    const remove=input(box,"Also remove from Downloads","","checkbox");
+    el(box,"small","Leave unchecked to keep the download record. Web links may expire or require signing in again.");
+    submit("Delete file",async()=>{
+      if(!d.succeeded||d.deleted||d.target.path!==path)throw Error("This download has changed.");
+      const file=await IOUtils.stat(path);
+      if(file.type!=="regular"||file.size!==d.target.size)
+        throw Error("The file has changed. Check it in its folder before deleting.");
+      await d.manuallyRemoveData();
+      await DownloadHistory.updateMetaData(d);
+      if(remove.checked)await removeTransfer(d);
+      schedule();
+    });
+  });
+}
+function showDownload(d){
+  const file=Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
+  file.initWithPath(d.target.path);
+  file.reveal();
+}
 function downloadRow(parent,d){
   const box=el(parent,"article",null,"kl-box");
   box.libraryItem=d;
@@ -359,7 +396,9 @@ function downloadRow(parent,d){
   const status=el(box,"p");
   const bar=el(box,"progress");bar.max=100;
   function update(){
-    status.textContent=(d.succeeded?"Completed":!d.stopped&&d.hasProgress?d.progress+"%":transferState(d))+" · "+(d.currentBytes/1048576).toFixed(1)+" MB";
+    const bytes=d.currentBytes??d.target.size;
+    status.textContent=(d.deleted?"File deleted":d.succeeded?"Completed":!d.stopped&&d.hasProgress?d.progress+"%":transferState(d))+
+      (Number.isFinite(bytes)?" · "+(bytes/1048576).toFixed(1)+" MB":"");
     bar.hidden=d.succeeded;if(d.hasProgress)bar.value=d.progress;
   }
   update();update.state=transferState(d);progress.set(d,update);
@@ -371,15 +410,27 @@ function downloadRow(parent,d){
     return;
   }
   if(d.succeeded){
-    button(row,"folder","Show in folder",()=>d.showContainingDirectory());
-    button(row,"plus","Add to canvas",async()=>{
+    const name=PathUtils.filename(d.target.path);
+    const again=button(row,"download","Download again",()=>window.DownloadURL(d.source.url,name,document));
+    again.disabled=!web(d.source.url);
+    if(again.disabled)again.title="This download has no reusable web address";
+    const folder=button(row,"folder","Show in folder",()=>showDownload(d));
+    const canvas=button(row,"plus","Add to canvas",async()=>{
       const file=await File.createFromFileName(d.target.path);
       minimize();await m.files.add([file]);
     });
+    const del=button(row,"trash","Delete file…",()=>deleteFile(d));
+    const show=exists=>{
+      again.hidden=exists;
+      folder.hidden=canvas.hidden=del.hidden=!exists;
+      if(!exists&&!d.deleted)status.textContent="File missing";
+    };
+    show(!d.deleted);
+    if(!d.deleted)IOUtils.exists(d.target.path).then(show,()=>show(false));
   }else if(d.stopped){
     button(row,"play",d.error?"Retry":"Resume",()=>resumeDownload(d));
   }else button(row,"pause","Pause",()=>pauseDownload(d));
-  if(d.stopped)button(row,"x","",async()=>{await list.remove(d);await d.finalize(true);},"","Remove from list and discard partial download");
+  if(d.stopped)button(row,"x","",()=>removeTransfer(d),"",d.hasPartialData?"Remove from list and discard partial download":"Remove from list");
 }
 const progress=new Map();
 // Keep the same notice nodes when the card tree refreshes. In particular,
@@ -425,7 +476,7 @@ function notifyReceived(x){
   alerts.set(key,row);
   const buttons=el(row,"div",null,"kl-row");
   button(buttons,"out","Open",()=>{openPage(x.url);clear();});
-  button(buttons,"drawer","",()=>{clear();open("Received");choose("Received");},"","View Received");
+  button(buttons,"drawer","",()=>{clear();open("Received",false,"");},"","View Received");
   button(buttons,"clock","Read later",()=>{clear();return saveReceived(x,true);});
   button(buttons,"x","",clear,"","Dismiss");
 }
@@ -486,7 +537,7 @@ function expire(row){
   resume();
 }
 function saved(label,text,key,group=""){
-  const {row}=notice(label,text,()=>{row.remove();open(key);choose(key,group);});
+  const {row}=notice(label,text,()=>{row.remove();open(key,false,group);});
   expire(row);
 }
 async function bookmarkCard(tab,groups=false,later=false,group=null){
@@ -512,13 +563,17 @@ async function resumeDownload(d){
   try{await d.start();}catch(error){if(!d.canceled&&!d.error)throw error;}
 }
 function transfer(d,initial=false){
+  if(d.deleted){
+    transfers.get(d)?.row.remove();transfers.delete(d);finished.add(d);
+    return;
+  }
   const state=transferState(d);
   if(!d.stopped||blocked(d))finished.delete(d);
   const done=d.stopped&&!blocked(d)&&(d.succeeded||d.error||state==="Download canceled");
   let item=transfers.get(d);
   if(!item&&done&&(initial||finished.has(d))){finished.add(d);return;}
   if(!item){
-    item=notice("",PathUtils.filename(d.target.path),()=>{open("Downloads");choose("Downloads");});
+    item=notice("",PathUtils.filename(d.target.path),()=>{open("Downloads",false,"");});
     transfers.set(d,item);
   }
   const {title,row}=item;
@@ -561,6 +616,7 @@ const observer={
   },
   onDownloadChanged(d){
     transfer(d);
+    if(d.deleted){schedule();return;}
     if(!active||section!=="Downloads")return;
     const update=progress.get(d);
     if(update&&update.state!==transferState(d))schedule();
@@ -591,7 +647,8 @@ async function reload(){
     WHERE hidden=0 AND last_visit_date IS NOT NULL AND (url LIKE :https OR url LIKE :http)
     ORDER BY last_visit_date DESC LIMIT 500`,{https:"https://%",http:"http://%"});
   await downloadsReady;
-  const files=await list?.getAll();
+  const historyList=await DownloadHistory.getList();
+  const files=(await historyList.getAll()).filter(d=>d.start||d.succeeded&&d.target.path);
   const inbox=await delivery.received();
   if(!active||id!==epoch)return;
   received=inbox;books=map(records);history=map(past);downloads=files.slice().reverse();draw();
@@ -638,6 +695,7 @@ function counts(){
     Trash:items.filter(n=>n.archived).length,"Saved flows":state.saved.length,Routing:state.rules.length};
 }
 function choose(key,group=""){
+  if(key!==section||group!==collection)rememberView();
   clearSelection();section=key;collection=group;filter="All";query="";draw();
 }
 function navigation(parent){
@@ -745,7 +803,7 @@ function confirmBulk(kind,items,op){
         await P.bookmarks.remove(items.map(x=>({guid:x.guid})));
         for(const x of items)delete state.meta[x.guid];
       }else if(kind==="Downloads"){
-        for(const d of items)if(d.succeeded)await list.remove(d);
+        for(const d of items)if(d.succeeded)await removeTransfer(d);
       }else if(kind==="Routing")state.rules=state.rules.filter(x=>!ids.has(x));
       else if(kind==="Saved flows")state.saved=state.saved.filter(x=>!ids.has(x));
       else m.canvasItems.bulk(items,kind==="Trash"&&op==="delete"?"purge":op);
@@ -823,6 +881,7 @@ function draw(){
   const old=side.querySelector(".kl-nav")?.scrollTop||0;
   side.replaceChildren();panel.replaceChildren();panel.hidden=!expanded;
   button(side,expanded?"canvas":"expand",expanded?"Show canvas":"Expand Library",()=>{
+    rememberView();
     if(expanded){minimize();m.closeOverview();m.showLibraryCanvas();}
     else{expanded=true;m.closeOverview();m.files.pauseCanvas();draw();}
   },"kl-switch");
@@ -958,17 +1017,68 @@ function context({key,group},item,divider){
     }
   }
 }
+// Library visits belong to this window and this card. Null is the Cards
+// boundary. Never insert Library locations into Gecko's page session history.
+const pastViews=[],futureViews=[];
+let originTab,originURL;
+function snapshot(){
+  return active?{section,collection,expanded,query,filter,sort,view,scroll:area?.scrollTop||0}:null;
+}
+function resetViews(){
+  pastViews.length=futureViews.length=0;
+  originTab=null;
+}
+function rememberView(){
+  futureViews.length=0;
+  if(!active){
+    resetViews();
+    originTab=gBrowser.selectedTab;
+  }
+  pastViews.push(snapshot());
+  if(pastViews.length>100)pastViews.splice(1,1);
+}
+function navigate(direction){
+  if(!active){
+    if(!futureViews.length)return false;
+    if(originTab!==gBrowser.selectedTab||originURL!==gBrowser.selectedBrowser.currentURI.spec||direction<0){
+      resetViews();return false;
+    }
+  }
+  if(document.querySelector("dialog[open],#card-options:popover-open,.card-popup:popover-open"))return true;
+  const [from,to]=direction<0?[pastViews,futureViews]:[futureViews,pastViews];
+  // Even at the end of the list a visible Library owns Forward.
+  if(!from.length)return active;
+  to.push(snapshot());
+  const entry=from.pop();
+  if(!entry){
+    originURL=gBrowser.selectedBrowser.currentURI.spec;
+    close(true);m.refreshSidebar();
+    gBrowser.selectedBrowser.focus();
+    return true;
+  }
+  clearSelection();
+  ({section,collection,expanded,query,filter,sort,view}=entry);
+  showView();
+  if(area)area.scrollTop=entry.scroll;
+  return true;
+}
 function minimize(){if(active&&expanded){expanded=false;draw();}}
-function close(){
+function close(traversing=false){
+  if(!traversing)resetViews();
   active=false;panel.hidden=true;panel.replaceChildren();drag=null;progress.clear();
   sidebar?.removeAttribute("data-library");area=null;
   clearTimeout(timer);clearTimeout(refreshTimer);epoch++;
   clearSelection();
 }
-function open(key=section,compact=false){
-  const changed=key!==section;
-  if(changed){clearSelection();section=key;collection=query="";filter="All";}
-  expanded=!compact;active=true;m.closeOverview();m.files.pauseCanvas();m.showLibrarySidebar();
+function open(key=section,compact=false,group=key===section?collection:""){
+  const changed=key!==section||group!==collection;
+  if(!active||changed||expanded===compact)rememberView();
+  if(changed){clearSelection();section=key;collection=group;query="";filter="All";}
+  expanded=!compact;
+  showView();
+}
+function showView(){
+  active=true;m.closeOverview();m.files.pauseCanvas();m.showLibrarySidebar();
   if(state)draw();
   reload().catch(failure);
 }
@@ -995,7 +1105,7 @@ function reuse(parent){
   },180);
   return true;
 }
-m.library={get handlesDownloads(){return !initializing;},sendLink,notifyReceived,icon,context,saveFlow,mountNotices,bookmarkCard,canBookmark:t=>!!spec(t),render,reuse,open,close,minimize,get active(){return active;},get expanded(){return active&&expanded;},
+m.library={navigate,get handlesDownloads(){return !initializing;},sendLink,notifyReceived,icon,context,saveFlow,mountNotices,bookmarkCard,canBookmark:t=>!!spec(t),render,reuse,open,close,minimize,get active(){return active;},get expanded(){return active&&expanded;},
   openStartupLinks(){
     libraryReady.then(window.kivoOpenExternal,window.kivoOpenExternal);
   },
@@ -1005,10 +1115,19 @@ m.library={get handlesDownloads(){return !initializing;},sendLink,notifyReceived
   }
 };
 libraryReady.then(s=>state=s).catch(failure);
-gBrowser.tabContainer.addEventListener("TabSelect",()=>{if(!m.keepingView)minimize();});
+gBrowser.tabContainer.addEventListener("TabSelect",()=>{
+  if(m.keepingView)return;
+  resetViews();
+  if(active){originTab=gBrowser.selectedTab;pastViews.push(null);}
+  minimize();
+});
 Services.obs.addObserver(schedule,"kivo-library-changed");
 window.addEventListener("unload",()=>{close();list?.removeView(observer);Services.obs.removeObserver(schedule,"kivo-library-changed");},{once:true});
 window.addEventListener("keydown",e=>{
+  if(m.ready&&!e.isComposing&&e.altKey&&!e.ctrlKey&&!e.shiftKey&&!e.metaKey&&
+      (e.key==="ArrowLeft"||e.key==="ArrowRight")&&navigate(e.key==="ArrowLeft"?-1:1)){
+    e.preventDefault();e.stopImmediatePropagation();return;
+  }
   if(!m.ready||e.isComposing||document.querySelector("dialog[open],#card-options:popover-open,.card-popup:popover-open"))return;
   const ctrl=e.ctrlKey&&!e.altKey&&!e.shiftKey&&!m.shortcut(e);
   const key=e.key.toLowerCase();
@@ -1025,7 +1144,7 @@ window.addEventListener("keydown",e=>{
   const shortcuts={b:"Bookmarks",h:"History",j:"Downloads"};
   if(ctrl&&Object.hasOwn(shortcuts,key)){
     e.preventDefault();e.stopImmediatePropagation();
-    if(!e.repeat){open(shortcuts[key]);choose(shortcuts[key]);}
+    if(!e.repeat){open(shortcuts[key],false,"");}
   }else if(ctrl&&key==="d"&&state){
     e.preventDefault();e.stopImmediatePropagation();
     const url=spec(gBrowser.selectedTab);
