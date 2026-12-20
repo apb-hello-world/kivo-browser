@@ -1,6 +1,6 @@
 """Preview 43 browser UI regression. Never use a real profile or sync folder."""
 from pathlib import Path
-import tempfile, json, os
+import tempfile, json, os, base64
 from storage_test import browser, demo, run, wait
 
 if os.getenv("KIVO_TEST_STAGE"):
@@ -11,9 +11,14 @@ phrase="preview old test phrase"
 new="preview replacement phrase"
 ready="q('.sync-state').textContent==='In sync'"
 
+def capture(js,name):
+    if os.getenv("KIVO_SHOTS"):
+        (demo.ROOT/"dist"/("preview431-"+name+".png")).write_bytes(base64.b64decode(
+            js.call("WebDriver:TakeScreenshot",full=False)["value"]))
+
 def submit(js, text):
     wait(js,"q('#sync-password[open]')")
-    js("for(const field of document.querySelectorAll('#sync-password input[type=password]'))field.value="+json.dumps(text)+";q('#sync-password form').requestSubmit()")
+    js("for(const field of document.querySelectorAll('#sync-password input:not([type=checkbox])'))field.value="+json.dumps(text)+";q('#sync-password form').requestSubmit()")
 
 def click(js, selector):
     wait(js,"q("+json.dumps(selector)+")?.disabled===false")
@@ -35,6 +40,12 @@ def button(js,label):
 def exercise(a,b):
     for js in (a,b):
         js("window.q=s=>document.querySelector(s);q('#card-settings').click();q('[aria-controls=settings-sync]').click()")
+        assert js("return q('.sync-wizard').offsetHeight>0 && document.querySelectorAll('.sync-wizard button').length===3")
+        assert js("return new Set([...document.querySelectorAll('.sync-wizard button')].map(b=>getComputedStyle(b).backgroundColor)).size===1")
+        capture(js,"setup")
+        click(js,".sync-wizard button:nth-child(2)")
+        assert js("return q('.sync-wizard').textContent.includes('Use passphrase')")
+        click(js,".sync-back")
     run(a,"await m.files.add([new window.File(['private-attachment'],'test.txt')]);")
     def connect(js,pw,create=False):
         return run(js,"return await m.folderSync.connect("+json.dumps(str(folder))+","+json.dumps(pw)+","+json.dumps(create)+",()=>true)")
@@ -60,10 +71,29 @@ def exercise(a,b):
     wait(b,"m.folderSync.status.includes('Could not unlock')")
     print("PASS rotation, verification, retired profile, old passphrase and recovery key denied")
     button(b,"Pair with device")
-    wait(b,"q('#sync-review .sync-code')")
-    code=b("q('#sync-review input').checked=false;return q('.sync-code').textContent")
+    wait(b,"q('#sync-review .pair-short')")
+    code=b("q('#sync-review input').checked=false;return q('.pair-short').textContent")
+    assert len(code)==9 and b("return q('#sync-review .primary').disabled")
+    click(a,".sync-approve")
+    submit(a,"invalid")
+    wait(a,"q('#sync-password [role=alert]').textContent.length")
+    request=next(folder.glob("*.request"))
+    duplicate=folder/(request.name[:8]+"f"*24+".request")
+    duplicate.write_bytes(request.read_bytes())
+    submit(a,code)
+    wait(a,"q('#sync-password [role=alert]').textContent.includes('Multiple')")
+    duplicate.unlink()
+    submit(a,code)
+    wait(a,"q('.pair-check')")
+    assert a("return q('.pair-check').textContent")==b("return q('.pair-check').textContent")
+    capture(a,"approve")
+    capture(b,"pair")
+    click(a,"#sync-review footer button:first-child")
+    wait(a,ready)
+    assert not list(folder.glob("*.answer"))
     click(a,".sync-approve")
     submit(a,code)
+    click(a,"#sync-review .primary")
     submit(a,new)
     click(b,"#sync-review .primary")
     wait(b,ready)

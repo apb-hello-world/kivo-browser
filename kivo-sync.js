@@ -852,7 +852,7 @@
       pairs.length?"Review conflicts":running?"In sync":saved?paused() && auto?"Paused":"Locked":"Not connected";
     ui.status.textContent=state;
     ui.section.dataset.state=other()?"other":review||notice||pairs.length?"warning":running?"active":"idle";
-    ui.path.textContent=saved?.folder||"Choose an empty folder or join an existing encrypted folder.";
+    ui.path.textContent=saved?.folder||"Choose one way to get started. Each device needs access to the same shared folder.";
     ui.detail.textContent=other()?"":review?.message||notice||progress||
       (pairs.length?"Both versions are saved. Sync continues while you decide.":"");
     ui.conflicts.hidden=!pairs.length || !!review;
@@ -876,8 +876,9 @@
     ui.badge.dataset.state=ui.section.dataset.state;
     ui.badge.title="Kivo Sync · "+state;
     ui.badge.setAttribute("aria-label",ui.badge.title);
-    ui.connect.hidden=!!saved;
-    ui.pair.hidden=ui.recover.hidden=running||!!other();
+    ui.wizard.hidden=!!saved||!!other();
+    ui.heading.textContent=saved?"Encrypted folder":"Set up Kivo Sync";
+    ui.pair.hidden=ui.recover.hidden=!saved||running||!!other();
     ui.trust.hidden=!session?.started||!!other();
     ui.unlock.hidden=!saved || running || !!other();
     ui.resume.hidden=ui.unlock.hidden || !auto;
@@ -1364,13 +1365,57 @@
   }
   const rsa={name:"RSA-OAEP",hash:"SHA-256"};
   const fingerprint=async data=>hex(new Uint8Array(await crypto.subtle.digest("SHA-256",data))).slice(0,32);
+  function showMatch(d,code){
+    const box=el(d,"div",null,"pair-match");
+    el(box,"div","Pairing code");
+    el(box,"strong",group(code.slice(0,8)),"pair-short");
+    el(box,"div","Check all six groups on both screens");
+    el(box,"strong",group(code.slice(8)),"pair-check");
+  }
+  async function pairingLookup(folder){
+    const d=el(document.documentElement,"dialog");
+    d.id="sync-password";
+    const form=el(d,"form");
+    el(form,"h2","Find your new device").id="pair-title";
+    d.setAttribute("aria-labelledby","pair-title");
+    el(form,"p","On the new device, choose Pair with device. Enter the eight characters shown there, or paste the full code.");
+    const input=el(el(form,"label","Pairing code"),"input",null,"pair-entry");
+    input.placeholder="ABCD-EF12";input.maxLength=48;
+    input.autocomplete="off";input.spellcheck=false;
+    const error=el(form,"small");error.setAttribute("role","alert");
+    const footer=el(form,"footer");
+    action(footer,"Cancel",()=>d.close());
+    const find=el(footer,"button","Check code");find.type="submit";
+    let selected;
+    form.onsubmit=async e=>{
+      e.preventDefault();
+      const prefix=input.value.toLowerCase().replace(/[\s-]/g,"");
+      if(!/^(?:[a-f0-9]{8}|[a-f0-9]{32})$/.test(prefix)){
+        error.textContent="Enter eight characters or paste the full pairing code.";return;
+      }
+      find.disabled=input.disabled=true;
+      try{
+        // The short prefix is only a locator. Verify the whole fingerprint below.
+        const names=(await IOUtils.getChildren(folder)).map(p=>PathUtils.filename(p))
+          .filter(n=>/^[a-f0-9]{32}\.request$/.test(n)&&n.startsWith(prefix));
+        if(!d.open)return;
+        if(names.length!==1){
+          error.textContent=names.length?"Multiple requests match. Paste the full code.":"No match yet. Check the folder and try again after it syncs.";
+          return;
+        }
+        selected=names[0].slice(0,32);
+        d.close();
+      }catch{error.textContent="Cannot read the sync folder. Check its connection.";}
+      finally{find.disabled=input.disabled=false;}
+    };
+    return new Promise(resolve=>{
+      d.onclose=()=>{d.remove();resolve(selected);};
+      d.showModal();input.focus();
+    });
+  }
   async function approvePair(s){
-    const r=await m.passwordDialog({id:"sync",title:"Approve a new device",
-      description:"Enter the code shown directly on your other device. Never use a code sent by someone else. This grants full vault access.",
-      label:"Pairing code",submit:"Approve device"});
-    if(!r)return;
-    const code=r.password.toLowerCase().replace(/[\s-]/g,"");
-    if(!/^[a-f0-9]{32}$/.test(code))fail("Check the pairing code.");
+    const code=await pairingLookup(s.folder);
+    if(!code)return;
     const path=file(s.folder,code+".request");
     if(!await IOUtils.exists(path))fail("Pairing request missing. Wait for the shared folder to update and retry.");
     const data=await read(path,2048);
@@ -1381,12 +1426,17 @@
     if(!valid())fail("Pairing expired or belongs to another vault. Request a new code.");
     const pub=await crypto.subtle.importKey("spki",Uint8Array.from(request.key),rsa,false,["encrypt"]);
     if(pub.algorithm.modulusLength!==3072)fail("Invalid pairing key.");
+    if(!await confirmation("Do both screens match?","Match and approve",d=>{
+      el(d,"p","Compare directly with your other device. Only approve if every group matches. This grants access to the entire vault.");
+      showMatch(d,code);
+    }))return;
     const bytes=await accessBytes(s);
     if(!bytes)return;
     try{
       const wrapped=await crypto.subtle.encrypt({name:rsa.name,label:s.header},pub,bytes);
       await verifyFolder(s);
-      if(!valid())fail("Pairing expired.");
+      if(!valid()||!await IOUtils.exists(path)||await fingerprint(await read(path,2048))!==code)
+        fail("Pairing expired or was cancelled. Start again on the new device.");
       await put(file(s.folder,code+".answer"),new Uint8Array(wrapped),true);
       record("Pairing approved");
     }finally{bytes.fill(0);}
@@ -1401,26 +1451,40 @@
     const request=file(folder,code+".request"),answer=file(folder,code+".answer");
     await put(request,data,true);
     try{
-      let save,dialog;
+      let save,dialog,status;
       const result=confirmation("Pair with a trusted device","Finish pairing",d=>{
         dialog=d;
-        el(d,"p","On your unlocked device, open Settings → Sync → Approve device and enter this code. It expires in 10 minutes.");
-        el(d,"strong",group(code),"sync-code");
-        el(d,"p","After approval, wait for the folder to sync, then finish pairing here.");
+        el(d,"p","On your unlocked device, open Settings → Sync → Approve device. Enter the pairing code, then compare the groups below.");
+        showMatch(d,code);
+        const line=el(d,"div",null,"pair-progress");
+        status=el(line,"span","Expires in 10:00");
+        const copy=action(line,"Copy full code",()=>{
+          Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper).copyString(group(code));
+          copy.textContent="Copied";
+        });
         const label=el(d,"label",null,"remember-device");
         save=m.checkbox(label);save.checked=windows;label.hidden=!windows;
         label.append("Remember this device on this Windows account");
       });
       const finish=dialog.querySelector(".primary");
       finish.disabled=true;finish.textContent="Waiting for approval…";
+      let checking=false;
       const poll=setInterval(async()=>{
-        if(Date.now()>=expires){dialog.close();return;}
-        if(await IOUtils.exists(answer).catch(()=>false)){
-          finish.disabled=false;finish.textContent="Finish pairing";
-        }
+        const left=Math.ceil((expires-Date.now())/1000);
+        if(left<=0){dialog.close();return;}
+        status.textContent=(finish.disabled?"Expires in ":"Approved · ")+Math.floor(left/60)+":"+String(left%60).padStart(2,"0");
+        if(checking||!finish.disabled)return;
+        checking=true;
+        try{
+          if((await IOUtils.stat(answer)).size===384){
+            finish.disabled=false;finish.textContent="Finish pairing";
+            status.textContent="Approved · ready to finish";
+          }
+        }catch{}finally{checking=false;}
       },1000);
       const yes=await result;
       clearInterval(poll);
+      if(Date.now()>=expires)fail("Pairing expired. Choose Pair with device to start again.");
       if(!yes)return;
       if(Date.now()>=expires||!await IOUtils.exists(answer))fail("Approval unavailable. Start pairing again after the folder syncs.");
       const raw=new Uint8Array(await crypto.subtle.decrypt({name:rsa.name,label:header},keys.privateKey,await read(answer,384)));
@@ -1494,19 +1558,22 @@
     let folder=saved?.folder;
     if(!folder){
       const picker=Cc["@mozilla.org/filepicker;1"].createInstance(Ci.nsIFilePicker);
-      picker.init(window.browsingContext,"Choose a dedicated Kivo Sync folder",Ci.nsIFilePicker.modeGetFolder);
+      picker.init(window.browsingContext,mode==="create"?"Choose an empty folder for your new vault":"Choose your existing Kivo Sync folder",Ci.nsIFilePicker.modeGetFolder);
       if(await new Promise(done=>picker.open(done))===Ci.nsIFilePicker.returnCancel) return;
       folder=picker.file.path;
     }
-    const create=!saved && !await IOUtils.exists(file(folder,marker));
+    const create=mode==="create";
+    if(create && (saved||(await IOUtils.getChildren(folder)).length))fail("Choose an empty folder for a new vault. To join an existing vault, use Connect another device.");
+    if(!create&&!await IOUtils.exists(file(folder,marker)))fail("Choose the folder containing your existing Kivo vault. Wait for the folder to finish syncing first.");
+    if(create)mode="password";
     if(mode!=="password"){
       if(create)fail("Choose an existing encrypted folder.");
       let access;
       if(mode==="pair"){
         if(!await job(async()=>{access=await pair(folder);})||!access)return;
       }else{
-        const r=await m.passwordDialog({id:"sync",title:"Recover this vault",label:"K43 recovery key",
-          description:"Use your saved recovery key instead of the passphrase. Recovery requires the encrypted folder.",
+        const r=await m.passwordDialog({id:"sync",title:"Recover access",label:"Saved recovery key",
+          description:"Enter the long key starting with K43 from your saved recovery sheet. For normal setup, use pairing or your passphrase instead.",
           submit:"Unlock",extra(form){
             const label=el(form,"label",null,"remember-device"),auto=m.checkbox(label);
             label.hidden=!windows;label.append("Remember this device");
@@ -1521,7 +1588,7 @@
     }
     const result=await m.passwordDialog({
       id:"sync",title:rememberOnly?"Remember this device":create?"Create encrypted folder":"Unlock folder sync",
-      description:create?"Choose a shared passphrase of at least 12 characters. Save it somewhere safe. It cannot be reset.":"Enter the passphrase you chose on the first profile.",
+      description:create?"Use at least 12 characters. After setup, save the recovery key separately in case you forget this passphrase.":"Enter the vault passphrase. No pairing code or recovery key is needed.",
       detail:folder,label:"Sync passphrase",confirm:create?"Confirm passphrase":null,minLength:12,
       submit:rememberOnly?"Remember":saved?"Unlock":"Review merge",
       extra(form){
@@ -1568,9 +1635,31 @@
     svg.append(arrows);badge.append(svg);
     const box=el(section,"div",null,"sync-box");
     const head=el(box,"div",null,"sync-row");
-    el(head,"b","Encrypted folder");
+    const heading=el(head,"b","Set up Kivo Sync");
     const status=el(head,"span",null,"sync-state");status.setAttribute("role","status");
     const path=el(box,"small"),detail=el(box,"p");
+    const wizard=el(box,"div",null,"sync-wizard");
+    function setupChoice(icon,title,hint,mode){
+      const b=action(wizard,"",()=>typeof mode==="function"?mode():configure(mode));
+      m.library?.icon(b,icon);
+      const copy=el(b,"div");
+      el(copy,"b",title);
+      el(copy,"small",hint);
+      return b;
+    }
+    function startSetup(){
+      wizard.replaceChildren();
+      setupChoice("folder","Create a new vault","Start in an empty shared folder and save a recovery key once.","create");
+      setupChoice("laptop","Connect another device","Join an existing vault by pairing or entering your passphrase.",()=>{
+        wizard.replaceChildren();
+        setupChoice("device","Pair with device","Choose the shared folder. Approve the code on a device where sync is unlocked.","pair");
+        setupChoice("edit","Use passphrase","Choose the shared folder and unlock it directly. No other device required.","password");
+        action(wizard,"Back",startSetup,"sync-back");
+        wizard.firstChild.focus();
+      });
+      setupChoice("note","Recover access","Use the long recovery key you saved when setting up the vault.","recover");
+    }
+    startSetup();
     const controls=el(box,"div",null,"sync-controls");
     const button=(name,fn)=>action(controls,name,fn);
     const conflicts=el(box,"div",null,"sync-conflicts");
@@ -1601,7 +1690,7 @@
     const {recent,count,log}=m.activityPanel(manage);
     ui={section,conflicts,badge,status,path,detail,name,manage,memory,peers,last,size,recent,log,count,
       compare:button("Review changes",()=>reviewChange(review)),
-      trust,connect:button("Create or unlock folder…",()=>configure()),
+      trust,wizard,heading,
       pair:button("Pair with device…",()=>configure("pair")),
       recover:button("Recover with key…",()=>configure("recover")),
       resume:button("Resume sync",resume),unlock:button("Use passphrase…",()=>configure()),
@@ -1615,6 +1704,7 @@
           el(dialog,"p","Local workspaces and encrypted files stay in place. Kivo will forget the saved key."))) return;
         await forget();
         await db.applySync(db.data,db.data,"null");
+        startSetup();
         prefs.clearUserPref(pref+"library");
         stopWatching();session=null;review=null;choices.clear();activity.length=0;
         prefs.clearUserPref(pref+"last");

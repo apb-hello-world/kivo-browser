@@ -13,8 +13,8 @@ BEGIN
       VALUE "FileDescription", "Kivo"
       VALUE "ProductName", "Kivo"
       VALUE "CompanyName", "Kivo"
-      VALUE "ProductVersion", "0.1.0 Preview 43"
-      VALUE "FileVersion", "0.1.0.43"
+      VALUE "ProductVersion", "0.1.0 Preview 43.1"
+      VALUE "FileVersion", "0.1.0.43.1"
       VALUE "OriginalFilename", "Kivo.exe"
       VALUE "InternalName", "Kivo"
     END
