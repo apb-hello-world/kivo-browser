@@ -1,6 +1,7 @@
 // Hybrid Library, normal browser windows only. Never parse page data as chrome markup.
 (() => {
 const icons={
+settings:"M4 7h4m4 0h8M4 17h8m4 0h4M8 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M12 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
 grid:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
 rows:'M4 4h16M4 9h6v4H4zM14 9h6v4h-6zM4 18h16',
 drawer:'M3 4h18v16H3zM10 4v16M6 9h1M6 13h1',
@@ -118,7 +119,10 @@ function editBookmark(x,later=false,seed=null,groups=false){
     const note=input(details,"Personal note",old.note||"");
     note.placeholder="Why save this page?";
     const read=input(box,"Read later","","checkbox");read.checked=later||!!old.later;
-    const fields=collectionFields(box,old.groups||(!x&&collection?[collection]:[]));
+    const initial=new Set(old.groups||[]);
+    if(seed?.group)initial.add(seed.group);
+    else if(!x&&!seed&&collection)initial.add(collection);
+    const fields=collectionFields(box,[...initial]);
     if(groups)requestAnimationFrame(()=>fields.extra.focus());
     submit("Save bookmark",async()=>{
       const href=web(url.value);
@@ -134,24 +138,26 @@ function editBookmark(x,later=false,seed=null,groups=false){
     });
   });
 }
-function manageCollection(name){
+function manageCollection(name,remove=false){
+  const apply=next=>{
+    if(!state.collections.includes(name))throw Error("This collection has changed.");
+    for(const item of Object.values(state.meta)){
+      if(item.groups?.includes(name))item.groups=item.groups.flatMap(v=>v===name?(next?[next]:[]):[v]);
+    }
+    if(next)state.collectionIds=state.collectionIds.map(([n,id])=>[n===name?next:n,id]);
+    state.collections=state.collections.flatMap(v=>v===name?(next?[next]:[]):[v]);
+    if(collection===name)collection=next;
+    saveLibrary();draw();
+  };
+  const confirmRemoval=()=>dialog("Remove collection?",(root,confirm)=>{
+    el(root,"p",name+" will be removed. All bookmarks will stay in your Library.");
+    confirm("Remove collection",()=>apply(""));
+  });
+  if(remove)return confirmRemoval();
   dialog("Edit collection",(box,submit)=>{
     const inputName=input(box,"Name",name);
-    const apply=next=>{
-      if(!state.collections.includes(name))throw Error("This collection has changed.");
-      for(const item of Object.values(state.meta)){
-        if(item.groups?.includes(name))item.groups=item.groups.flatMap(v=>v===name?(next?[next]:[]):[v]);
-      }
-      if(next)state.collectionIds=state.collectionIds.map(([n,id])=>[n===name?next:n,id]);
-      state.collections=state.collections.flatMap(v=>v===name?(next?[next]:[]):[v]);
-      collection=next;saveLibrary();draw();
-    };
     button(box,"trash","Remove collection and keep bookmarks",()=>{
-      box.close();box.remove();
-      dialog("Remove collection?",(root,confirm)=>{
-        el(root,"p",name+" will be removed. All bookmarks will stay in your Library.");
-        confirm("Remove collection",()=>apply(""));
-      });
+      box.close();box.remove();confirmRemoval();
     });
     submit("Rename",()=>{
       const value=inputName.value.trim();
@@ -231,8 +237,8 @@ function detail(x){
     submit("Add to flow",()=>{if(space!==m.activeSpace())m.switchSpace(space);place(x,null,flow);});
   });
 }
-function saveFlow(){
-  const f=m.current(),pages=f.tabs.map(t=>({title:t.label,url:spec(t),pin:m.isPinned(t)})).filter(p=>p.url);
+function saveFlow(f=m.current()){
+  const pages=f.tabs.map(t=>({title:t.label,url:spec(t),pin:m.isPinned(t)})).filter(p=>p.url);
   dialog("Save current flow",(box,submit)=>{
     const name=input(box,"Flow name",f.name);
     el(box,"p",`${pages.length} of ${f.tabs.length} cards have web addresses. Notes and files stay in your workspace.`);
@@ -353,14 +359,14 @@ function saved(label,text,key,group=""){
   const {row}=notice(label,text,()=>{row.remove();open(key);choose(key,group);});
   expire(row);
 }
-async function bookmarkCard(tab,groups=false){
+async function bookmarkCard(tab,groups=false,later=false,group=null){
   const url=spec(tab),title=tab.label;
   if(!url)return;
   try{
     await libraryReady;
     const existing=await P.bookmarks.fetch({url});
     if(!document.getElementById("library-form"))
-      editBookmark(existing?{...existing,url}:null,false,{title,url},groups);
+      editBookmark(existing?{...existing,url}:null,later,{title,url,group},groups);
   }catch(err){failure(err);}
 }
 const transfers=new Map();
@@ -405,10 +411,15 @@ function transfer(d,initial=false){
 }
 let initializing=true;
 const observer={
-  onDownloadAdded(d){transfer(d,initializing);if(!initializing&&section==="Downloads")schedule();},
+  onDownloadAdded(d){
+    if(!downloads.includes(d))downloads.push(d);
+    transfer(d,initializing);
+    if(!initializing)schedule();
+  },
   onDownloadRemoved(d){
     transfers.get(d)?.row.remove();transfers.delete(d);
-    if(section==="Downloads")schedule();
+    downloads=downloads.filter(item=>item!==d);
+    schedule();
   },
   onDownloadChanged(d){
     transfer(d);
@@ -494,6 +505,7 @@ function navigation(parent){
   el(parent,"h3","Library");
   function entry(key,group,index,total){
     const b=button(parent,group?null:sections[key],group||key,()=>{if(parent.hasAttribute("popover"))parent.hidePopover();choose(key,group);},"kl-entry");
+    b.libraryEntry={key,group};
     if(group){
       const dot=el(b,"i");dot.style.background=colors[index%colors.length];b.prepend(dot);
     }
@@ -569,6 +581,9 @@ function selectClick(e){
 }
 function bulk(op){
   const kind=section,items=rows().filter(row=>selected.has(identify(row))).map(row=>row.libraryItem);
+  confirmBulk(kind,items,op);
+}
+function confirmBulk(kind,items,op){
   const ids=new Set(items);
   if(!items.length)return;
   const descriptions={
@@ -707,7 +722,12 @@ function draw(){
   area.addEventListener("input",()=>{clearSelection();bindSelection();});
   contents(area);bindSelection();area.scrollTop=scroll;
   search.oninput=()=>{query=search.value;clearSelection();contents(area);bindSelection();area.scrollTop=0;};
-  const actions={
+  const [label,fn,i]=sectionActions()[section];
+  const cta=button(side,i||"plus",label,fn,"kl-primary");
+  if(section==="Trash")cta.disabled=area.querySelector(".trash-head button")?.disabled??true;
+}
+function sectionActions(){
+  return {
     Bookmarks:["Save bookmark",()=>editBookmark()],"Read later":["Save for later",()=>editBookmark(null,true)],
     Downloads:["Open downloads folder",async()=>{
       const {Downloads}=ChromeUtils.importESModule("resource://gre/modules/Downloads.sys.mjs");
@@ -716,13 +736,78 @@ function draw(){
     },"folder"],
     Media:["Add images",()=>{minimize();m.files.pick(true);}],
     History:["Manage history",()=>PlacesCommandHook.showPlacesOrganizer("History"),"reset"],
-    Routing:["New rule",()=>ruleForm()],"Saved flows":["Save current flow",saveFlow,"flow"],
+    Routing:["New rule",()=>ruleForm()],"Saved flows":["Save current flow",()=>saveFlow(),"flow"],
     Files:["Add files",()=>{minimize();m.files.pick();}],Notes:["New note",()=>{minimize();m.newNote();}],
     Trash:["Empty Trash",()=>area.querySelector(".trash-head button")?.click(),"trash"]
   };
-  const [label,fn,i]=actions[section];
-  const cta=button(side,i||"plus",label,fn,"kl-primary");
-  if(section==="Trash")cta.disabled=area.querySelector(".trash-head button")?.disabled??true;
+}
+async function bookmarkFile(exporting){
+  const fp=Cc["@mozilla.org/filepicker;1"].createInstance(Ci.nsIFilePicker);
+  fp.init(window.browsingContext,exporting?"Export bookmarks":"Import bookmarks",
+    exporting?Ci.nsIFilePicker.modeSave:Ci.nsIFilePicker.modeOpen);
+  fp.appendFilters(Ci.nsIFilePicker.filterHTML);
+  if(exporting)fp.defaultString="bookmarks.html";
+  if(await new Promise(resolve=>fp.open(resolve))===Ci.nsIFilePicker.returnCancel)return;
+  const {BookmarkHTMLUtils}=ChromeUtils.importESModule("resource://gre/modules/BookmarkHTMLUtils.sys.mjs");
+  if(exporting)await BookmarkHTMLUtils.exportToFile(fp.file.path);
+  else {await BookmarkHTMLUtils.importFromURL(fp.fileURL.spec);await reload();}
+}
+function context({key,group},item,divider){
+  const [title,perform]=sectionActions()[key];
+  const add=(id,label,fn,enabled=true)=>{
+    item(id,label,async()=>{try{await fn();}catch(e){failure(e);}}).disabled=!enabled;
+  };
+  const current=gBrowser.selectedTab;
+  if(group){
+    add("rename","Rename collection…",()=>manageCollection(group));
+    add("save","Add current page…",()=>bookmarkCard(current,false,false,group),!!spec(current));
+    divider();
+    add("delete","Delete collection…",()=>manageCollection(group,true));
+    return;
+  }
+  if(key==="Bookmarks"){
+    add("save","Save current page…",()=>bookmarkCard(current),!!spec(current));
+    add("new","New collection…",collectionForm);
+    divider();
+    add("import","Import bookmarks from HTML…",()=>bookmarkFile(false));
+    add("export","Export bookmarks to HTML…",()=>bookmarkFile(true));
+  }else if(key==="Read later"){
+    const queue=books.filter(x=>meta(x).later);
+    add("save","Save current page for later…",()=>bookmarkCard(current,false,true),!!spec(current));
+    add("default","Mark all as read",()=>{
+      for(const x of queue)if(meta(x).later)state.meta[x.guid]={...meta(x),read:true};
+      saveLibrary();draw();
+    },queue.some(x=>!meta(x).read));
+    const read=queue.filter(x=>meta(x).read);
+    add("clear","Clear read items…",()=>confirmBulk(key,read,"queue"),!!read.length);
+  }else if(key==="Trash"){
+    const trash=local().filter(n=>n.archived);
+    add("clear","Empty Trash…",()=>confirmBulk(key,trash,"delete"),!!trash.length);
+    add("settings","Trash retention…",()=>{
+      document.getElementById("card-settings").click();
+      document.querySelector('[aria-controls="settings-backups"]').click();
+      document.getElementById("trash-days").focus();
+    },!!document.getElementById("trash-days"));
+  }else{
+    add(key==="History"?"history":key==="Downloads"?"attach":"new",title,perform);
+    if(key==="History"){
+      add("reset","Clear recent history…",()=>Sanitizer.showUI(window));
+      add("clear","Clear all history…",()=>dialog("Clear all browsing history?",(box,submit)=>{
+        el(box,"p","Remove all visits on this profile, including older visits outside this list. Bookmarks and open cards stay in place.");
+        submit("Clear history",async()=>{await P.history.clear();await reload();});
+      }));
+    }else if(key==="Downloads"){
+      const resumable=d=>d.stopped&&d.canceled&&!d.succeeded&&!d.error&&(d.hasPartialData||paused.has(d));
+      const batch=async(test,fn)=>Promise.all((await list.getAll()).filter(test).map(fn));
+      add("pause","Pause all downloads",()=>batch(d=>!d.stopped,pauseDownload),downloads.some(d=>!d.stopped));
+      add("resume","Resume all downloads",()=>batch(resumable,resumeDownload),downloads.some(resumable));
+      const done=downloads.filter(d=>d.succeeded);
+      add("clear","Clear completed downloads…",()=>confirmBulk(key,done,"delete"),!!done.length);
+    }else if(["Files","Notes","Media"].includes(key)){
+      const boxes=key==="Media"?media():m.noteBoxes().filter(n=>!!n.asset===(key==="Files"));
+      add("canvas","Show on canvas",()=>{minimize();m.fitItems(boxes);},!!boxes.length);
+    }
+  }
 }
 function minimize(){if(active&&expanded){expanded=false;draw();}}
 function close(){
@@ -761,7 +846,7 @@ function reuse(parent){
   },180);
   return true;
 }
-m.library={mountNotices,bookmarkCard,canBookmark:t=>!!spec(t),render,reuse,open,close,minimize,get active(){return active;},get expanded(){return active&&expanded;},
+m.library={icon,context,saveFlow,mountNotices,bookmarkCard,canBookmark:t=>!!spec(t),render,reuse,open,close,minimize,get active(){return active;},get expanded(){return active&&expanded;},
   openStartupLinks(){
     libraryReady.then(window.kivoOpenExternal,window.kivoOpenExternal);
   },

@@ -47,6 +47,7 @@ def menu(js, action):
     wait(js, "document.querySelector('.live-card[data-current] .card-strip')")
     js("""document.querySelector('.live-card[data-current] .card-strip')
       .dispatchEvent(new window.MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:190,clientY:120}))""")
+    js("document.querySelector('#card-menu:popover-open [data-action=settings]').click()")
     wait(js, "document.querySelector('#card-menu:popover-open [data-action="+action+"]:enabled')")
     js("document.querySelector('#card-menu:popover-open [data-action="+action+"]').click()")
 
@@ -73,6 +74,16 @@ with ThreadingHTTPServer(("127.0.0.1",0),Page) as server, tempfile.TemporaryDire
         select(b,first)
         time.sleep(.6)
         assert page(b,first)["visitedAt"] is None,page(b,first)
+        a("""const [,middle,last]=m.flows[0].tabs;
+          m.togglePin(middle);m.togglePin(last);m.togglePin(middle)""")
+        sync(a)
+        sync(b)
+        assert page(b,second)["pinSlot"]["left"]==first
+        b("m.togglePin(m.flows[0].tabs[1])")
+        sync(b)
+        sync(a)
+        assert page(a,second)["pin"]==2
+        print("PASS unpin on desktop and restore the same position on laptop")
         b("m.folderSync.pause()")
         navigate(a,first,base+"desktop")
         navigate(b,first,base+"laptop")

@@ -304,5 +304,5 @@
     };
     box.querySelector(".space-link[aria-pressed=true]").focus();
   }
-  Object.assign(m,{deleteButton,el,action,popup,choice:picker,chooser,context,contextName,validContext,identities});
+  Object.assign(m,{confirmDelete,deleteButton,el,action,popup,choice:picker,chooser,context,contextName,validContext,identities});
 })();

@@ -4,25 +4,27 @@
   const {el,action}=m;
   window.addEventListener("contextmenu",event=>{
     const sidebar=event.target.closest?.("#pins-sidebar");
-    if (sidebar && !event.target.closest(".nav-card")) {
+    const heading=event.target.closest?.(".side-flow-heading")?.querySelector(".side-flow");
+    const entry=event.target.closest?.(".kl-entry")?.libraryEntry;
+    if (sidebar && !heading && !entry && !event.target.closest(".nav-card")) {
       event.preventDefault();
       event.stopImmediatePropagation();
       m.sidebarOptions(event.target,event);
       return;
     }
-    const target=event.target.closest?.(".card-strip,.sleep-card,#fly .tile,.nav-card");
+    const target=heading || (entry && event.target.closest(".kl-entry")) || event.target.closest?.(".card-strip,.sleep-card,#fly .tile,.nav-card");
     const tab=target?.cardTab??target?.tab;
-    if (!tab || !m.ready || !m.find(tab) || tab.closing || m.dragging()) return;
+    if (!m.ready || m.dragging() || (!entry&&!heading&&(!tab||!m.find(tab)||tab.closing))) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     const tile=target.matches(".tile,.nav-card");
-    const group=m.group(tab), flow=m.find(tab);
+    const group=tab&&m.group(tab), flow=heading?.flow || (tab&&m.find(tab));
     // A contextmenu may precede mouseup. Automatic light dismissal
     // would immediately close the menu on that same release.
     const box=m.popup("card-menu",target,"manual");
     const rect=target.getBoundingClientRect();
     const x=event.clientX||rect.left, y=event.clientY||rect.bottom;
-    const valid=()=>tab.isConnected && !tab.closing && m.find(tab)===flow && m.group(tab)===group;
+    const valid=()=>entry?m.library.active:heading?m.flows.includes(flow):tab.isConnected && !tab.closing && m.find(tab)===flow && m.group(tab)===group;
     const hide=()=>box.hidePopover();
     const outside=e=>{if (!box.contains(e.target)) hide();};
     window.addEventListener("pointerdown",outside,true);
@@ -48,9 +50,11 @@
       const button=action(box,null,()=>{
         if (!valid()) return hide();
         if (!more) hide();
-        run();
+        Promise.resolve(run()).catch(console.error);
       },"choice");
       button.dataset.action=id;
+      const glyph=glyphs[id];
+      if(glyph) m.library?.icon(button,glyph);
       el(button,"span",label);
       if (hint) el(button,"small",hint);
       if (more) button.classList.add("more");
@@ -60,7 +64,7 @@
       box.replaceChildren();
       box.dataset.page=title;
       box.setAttribute("aria-label",title);
-      if (title==="Dimensions") box.classList.add("wide");
+      box.classList.toggle("wide",title==="Dimensions");
       action(box,"‹   "+title,back,"return");
       build();
       place();
@@ -81,7 +85,7 @@
             m.flowCount(space),true);
           m.styleDestination(button,space);
         }
-      });
+      },move);
     }
     function groupWith() {
       for (const row of m.rows()) {
@@ -124,14 +128,12 @@
       const home=m.cardHome(tab),current=tab.linkedBrowser?.currentURI?.spec;
       const visits=m.folderSync.destinations(m.identity(tab));
       if(!home && !visits.length && !m.portableURL(current)) return;
-      el(box,"hr");
-      if(home && m.portableURL(home.url)){
+      if(home && m.portableURL(home.url)&&current!==home.url){
         const button=item("home","Return to home page",()=>m.openDestination(tab,home.url),new URL(home.url).hostname);
         button.title=home.url;
         button.disabled=current===home.url;
       }
-      item("set-home","Set current page as home",()=>m.setCardHome(tab)).disabled=
-        !m.portableURL(current) || home?.url===current;
+      if(m.portableURL(current)&&home?.url!==current)item("set-home","Set current page as home",()=>m.setCardHome(tab));
       if(!visits.length) return;
       item("continue","Continue from",()=>page("Continue from",()=>{
         box.classList.add("wide");
@@ -152,56 +154,126 @@
           add.title="Open in a new card";
           add.setAttribute("aria-label","Open from "+v.name+" in a new card");
         }
-      }),String(visits.length),true);
+      },settings),String(visits.length),true);
+    }
+    const glyphs={
+      fit:"expand",sleep:"clock",wake:"play",pin:"pin",library:"bookmark",note:"note",attach:"folder",
+      connections:"route",move:"out",group:"grid",duplicate:"page",layout:"rows",settings:"settings",
+      close:"x",delete:"trash",new:"plus",overview:"flow",canvas:"grid",save:"bookmark",default:"check",
+      fold:"down",rename:"edit",pause:"pause",resume:"play",history:"reset",clear:"trash",import:"download",export:"out"
+    };
+    function move(){
+      page("Move to",()=>{
+        if(m.spaces.length>1)item("move-workspace","Another workspace",workspaces,"",true);
+        if(m.flows.length>1)destinations(m.activeSpace());
+      });
+    }
+    function settings(){
+      page("Page settings",()=>{
+        continuity();
+        if(canReopen())item("containers","Page container",()=>page("Reopen in",containers,settings),m.contextName(m.context(tab)),true);
+      });
+    }
+    function canReopen(){
+      const uri=tab.linkedBrowser.currentURI;
+      return m.identities().length && (["http","https"].includes(uri.scheme) ||
+        ["about:blank","about:home","about:newtab"].includes(uri.spec));
+    }
+    function layout(){
+      page("Card layout",()=>{
+        item("align","Align card",()=>{m.closeOverview();m.focusCard(tab,false,true);});
+        item("lock",m.coordinates.get(tab)?.locked?"Unlock position":"Lock position",()=>m.toggleLock(tab));
+        item("dimensions","Dimensions",()=>page("Dimensions",()=>m.dimensionForm(box,tab),layout),"",true);
+      });
+    }
+    function flowMenu(){
+      const folded=heading.getAttribute("aria-expanded")==="false";
+      item("new","New card",()=>{m.expandSideFlow(flow.id);m.newCard(flow);});
+      item("note","New note",()=>m.newNote(null,null,flow));
+      if(m.files)item("attach","Add files…",()=>m.files.pick(false,null,null,flow));
+      el(box,"hr");
+      item("overview","Open in Flows",()=>{
+        m.openOverview();
+        [...document.querySelectorAll("#fly .flow")].find(r=>r.flow===flow)?.scrollIntoView({block:"nearest"});
+      });
+      const boxes=m.board().filter(b=>m.find(b.t)===flow).concat(m.noteBoxes().filter(n=>m.canvasItems.itemFlow(n)===flow));
+      item("canvas","Show on canvas",()=>m.fitItems(boxes)).disabled=!boxes.length;
+      if(m.library)item("save","Save flow to Library…",()=>m.library.saveFlow(flow)).disabled=!flow.tabs.length;
+      if(!PrivateBrowsingUtils.isWindowPrivate(window)){
+        const current=m.defaultFlow()===flow;
+        item("default",current?"Clear default flow":"Set as default flow",()=>{
+          if(current)Services.prefs.clearUserPref(m.defaultKey);
+          else Services.prefs.setStringPref(m.defaultKey,flow.id);
+        });
+      }
+      el(box,"hr");
+      if(flow.tabs.some(t=>!t.hasAttribute("pending")))item("sleep","Sleep all cards",async()=>{
+        const pages=[...flow.tabs].sort((a,b)=>Number(a.selected)-Number(b.selected));
+        for(const t of pages)if(m.find(t)===flow&&!t.hasAttribute("pending"))await m.sleepPage(t);
+      });
+      if(flow.tabs.some(t=>t.hasAttribute("pending")))item("wake","Wake all cards",()=>{
+        for(const t of [...flow.tabs])if(t.hasAttribute("pending"))m.togglePageSleep(t);
+      });
+      item("fold",folded?"Expand flow":"Collapse flow",()=>m.foldSideFlows([flow],folded));
+      el(box,"hr");
+      item("settings","Flow settings…",()=>m.flowSettings(heading,flow));
+      if(!flow.unassigned)item("delete","Delete flow…",()=>m.confirmDelete(flow));
     }
     function main() {
       box.replaceChildren();
       box.classList.remove("wide");
       box.dataset.page="main";
+      if(entry||heading){
+        const name=entry?(entry.group||entry.key):flow.name;
+        box.setAttribute("aria-label",name+" actions");
+        el(box,"strong",name);
+        el(box,"hr");
+        if(entry)m.library.context(entry,item,()=>el(box,"hr"));
+        else flowMenu();
+        return place();
+      }
       box.setAttribute("aria-label","Card actions");
       el(box,"strong",group?.name||tab.label);
       el(box,"small",group?flow.name+" · "+group.pages.length+" pages":flow.name,"location");
-      item("align","Align card",()=>{m.closeOverview();m.focusCard(tab);});
       const fit=m.isFitted(tab);
       item("fit",fit?"Restore size":"Maximize card",()=>{
         m.closeOverview();
-        if (!fit) m.focusCard(tab);
-        m.toggleFit();
+        if (!fit) m.focusCard(tab,true);else m.toggleFit();
       });
       const whole=group && (tile || m.members(tab).every(t=>t.hasAttribute("pending")));
       const asleep=whole?group.pages.every(t=>t.hasAttribute("pending")):tab.hasAttribute("pending");
-      item("sleep",(asleep?"Wake ":"Sleep ")+(whole?"split card":group?"page":"card"),
+      item(asleep?"wake":"sleep",(asleep?"Wake ":"Sleep ")+(whole?"split card":group?"page":"card"),
         ()=>whole?m.toggleTileSleep(tab):m.togglePageSleep(tab),m.keyLabel("sleep"));
       item("pin",(m.isPinned(tab)?"Unpin ":"Pin ")+(group?"split card":"card"),()=>m.togglePin(tab));
-      continuity();
       el(box,"hr");
-      if(m.library){
-        const available=m.library.canBookmark(tab);
-        item("bookmark","Save or edit bookmark…",()=>m.library.bookmarkCard(tab)).disabled=!available;
-        item("collection","Add to collection…",()=>m.library.bookmarkCard(tab,true)).disabled=!available;
-      }
+      if(m.library?.canBookmark(tab))item("library","Bookmark & Library",()=>page("Bookmark & Library",()=>{
+        item("bookmark","Save or edit bookmark…",()=>m.library.bookmarkCard(tab));
+        item("collection","Add to collection…",()=>m.library.bookmarkCard(tab,true));
+        item("later","Read later…",()=>m.library.bookmarkCard(tab,false,true));
+      }),"",true);
       item("note","Add linked note",()=>m.newNote(null,tab));
-      if(m.files) item("attach","Attach file…",()=>m.files.pick(false,null,tab));
-      for (const note of m.notesFor(tab)) item("linked-note",m.noteTitle(note),()=>m.jumpNote(note),note.asset?"File":"Note");
-      const moveLabel=group?"Move split card to ":"Move card to ";
-      item("move",moveLabel+"flow",()=>page("Choose flow",()=>destinations(m.activeSpace())),"",true)
-        .disabled=m.flows.length<2;
-      item("move-workspace",moveLabel+"workspace",workspaces,"",true).disabled=m.spaces.length<2;
+      if(m.files)item("attach","Attach file…",()=>m.files.pick(false,null,tab));
+      const notes=m.notesFor(tab);
+      const links=()=>m.openLinks(tab,target,target.reference);
+      if(notes.length)item("connections","Connections",()=>page("Connections",()=>{
+        item("links","Manage connections...",links);
+        for(const note of notes)item("linked-note",m.noteTitle(note),()=>m.jumpNote(note),note.asset?"File":"Note");
+      }),String(notes.length),true);
+      else item("connections",target.reference?"Reference options":"Connections",links);
+      el(box,"hr");
+      if(m.flows.length>1||m.spaces.length>1)item("move","Move to",move,"",true);
       item("group","Create split card with",()=>page("Create split card with",groupWith),"",true)
         .disabled=!m.rows().some(r=>r.tabs.some(t=>!m.members(tab).includes(t)));
       if (group) item("ungroup","Separate pages",()=>{m.ungroup(tab);m.refreshOverview();});
-      if (sidebar) item("sidebar","Sidebar settings",()=>m.sidebarOptions(target));
-      item("connections",target.reference?"Reference options":"Connections",()=>m.openLinks(tab,target,target.reference));
-      item("lock",m.coordinates.get(tab)?.locked?"Unlock position":"Lock position",()=>m.toggleLock(tab));
-      item("dimensions","Dimensions",()=>page("Dimensions",()=>m.dimensionForm(box,tab)),"",true);
-      el(box,"hr");
-      if (group) el(box,"h4","Page · "+tab.label);
       item("duplicate",group?"Duplicate page":"Duplicate card",()=>m.duplicatePage(tab));
-      const uri=tab.linkedBrowser.currentURI;
-      if (m.identities().length && (["http","https"].includes(uri.scheme) ||
-          ["about:blank","about:home","about:newtab"].includes(uri.spec))) {
-        item("containers","Page container",()=>page("Reopen in",containers),m.contextName(m.context(tab)),true);
-      }
+      el(box,"hr");
+      item("layout","Card layout",layout,"",true);
+      const current=tab.linkedBrowser.currentURI.spec,home=m.cardHome?.(tab)?.url;
+      const hasDestinations=m.storageReady && m.folderSync && (m.folderSync.destinations(m.identity(tab)).length ||
+        home!==current && (m.portableURL(current)||m.portableURL(home)));
+      if(canReopen() || hasDestinations)
+        item("settings","Page settings",settings,"",true);
+      el(box,"hr");
       if (target.reference) item("unlink","Remove connection",()=>m.unlink(target.reference));
       else item("close",group?"Close page":"Close card",()=>m.requestClose(tab),m.keyLabel("close"));
       place();

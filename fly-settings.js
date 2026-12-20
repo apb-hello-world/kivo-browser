@@ -274,6 +274,7 @@
     position(box,anchor,focus==="layout"?modes.querySelector("[aria-pressed=true]"):focus==="background"?colors.base.picker:focus==="gradient"?toggle:
       sizesRow.querySelector("[aria-pressed=true]"));
   }
+  m.flowSettings=flowSettings;
   m.flyGear=(parent,flow)=>{
     const gear=action(parent,"⚙",()=>flow?flowSettings(gear,flow):appearance(gear),flow?"flow-settings":"overview-settings");
     gear.title=flow?"Flow settings · "+flow.name:"Flows appearance";

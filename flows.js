@@ -147,17 +147,27 @@
         store.setCustomTabValue(tab,pinKey,String(i+1));
     });
   }
-  function togglePin(tab,index=pins.size) {
+  const pinSlots=new WeakMap();
+  function togglePin(tab,index) {
     window.CardFlows?.storageChanged?.();
     if (!tab?.isConnected || tab.closing) return;
     tab=pinFor(tab) || members(tab)[0];
+    const order=[...pins];
     if (pins.delete(tab)) {
+      const slot=order.indexOf(tab);
+      pinSlots.set(tab,{slot,left:identity(order[slot-1]),right:identity(order[slot+1])});
       favorite(tab,false);
       if (persist) store.deleteCustomTabValue(tab,pinKey);
       setPinOrder([...pins]);
     } else {
-      const order=[...pins];
-      order.splice(index,0,tab);
+      const last=pinSlots.get(tab);
+      if(index==null && Number.isSafeInteger(last?.slot) && last.slot>=0){
+        const right=order.findIndex(t=>identity(t)===last.right);
+        const left=order.findIndex(t=>identity(t)===last.left);
+        index=right>=0?right:left>=0?left+1:last.slot;
+      }
+      pinSlots.delete(tab);
+      order.splice(index??order.length,0,tab);
       setPinOrder(order);
     }
     renderPins();
@@ -903,7 +913,7 @@
     store.setCustomTabValue(t,recoveryKey,JSON.stringify(state));
     recover(t);
   };
-  model.storageHooks={pins,groups,favorites,setPinOrder,
+  model.storageHooks={pinSlots,pins,groups,favorites,setPinOrder,
     useWorkspace(w){space=w;flows=w.flows;},
     ready(value){ready=value;}};
   // Firefox selects its replacement or restored tab before our flow metadata

@@ -6,14 +6,18 @@ from storage_test import browser, demo, run, wait
 
 class Stream(BaseHTTPRequestHandler):
     def do_GET(self):
-        self.send_response(200)
-        self.send_header("Content-Length", str(1024*1024))
+        size=1024*1024
+        offset=int(self.headers.get("Range","bytes=0-").split("=")[1].split("-")[0])
+        self.send_response(206 if offset else 200)
+        if offset:
+            self.send_header("Content-Range",f"bytes {offset}-{size-1}/{size}")
+        self.send_header("Content-Length", str(size-offset))
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("ETag", '"sample"')
         self.end_headers()
         try:
-            for _ in range(128):
-                self.wfile.write(bytes(8192))
+            for pos in range(offset,size,8192):
+                self.wfile.write(bytes(min(8192,size-pos)))
                 time.sleep(.08)
         except OSError:
             pass
@@ -87,6 +91,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as te
         wait(js,"q('.kl-notice button[title=Resume]')")
         js("""const strip=all('.card-strip').find(b=>b.cardTab===gBrowser.selectedTab);
           strip.dispatchEvent(new window.MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}));
+          q('#card-menu [data-action=library]').click();
           q('#card-menu [data-action=collection]').click()""")
         wait(js,"q('#library-form')")
         js("""all('#library-form input').at(-1).value='Reading';q('#library-form .kl-primary').click()""")
@@ -97,6 +102,15 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as te
         wait(js,"q('.kl-notice button[title=Pause]') && !dl.stopped")
         js("q('.kl-timed button').click()")
         wait(js,"q('#kivo-library h1')?.textContent==='Reading'")
+        wait(js,"dl.currentBytes>0 && !dl.stopped")
+        js("""window.downloadMenu=()=>all('.kl-entry').find(b=>b.libraryEntry.key==='Downloads')
+          .dispatchEvent(new window.MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}));
+          downloadMenu()""")
+        assert js("return !q('#card-menu:popover-open [data-action=pause]').disabled")
+        js("q('#card-menu:popover-open [data-action=pause]').click()")
+        wait(js,"dl.stopped && dl.canceled")
+        js("downloadMenu();q('#card-menu:popover-open [data-action=resume]').click()")
+        wait(js,"!dl.stopped")
         run(js,"await dl.cancel();await dl.finalize(true)")
         js("""m.canvasItems.all().push(...['A','B'].map((title,i)=>({
           id:window.crypto.randomUUID(),space:m.activeSpace().id,title,body:'',x:i*500,y:100,w:300,h:220

@@ -124,7 +124,7 @@
       context:t.userContextId||0,xy:m.coordinates.get(t),links:m.links.get(t),
       width:m.widths.get(t),height:m.heights.get(t),
       group:g?[g.id,g.name,g.width,g.weights?.get(t),g.height]:null,
-      pin:h.pins.has(t)?[...h.pins].indexOf(t)+1:0,favorite:h.favorites.has(t)};
+      pinSlot:h.pinSlots.get(t),pin:h.pins.has(t)?[...h.pins].indexOf(t)+1:0,favorite:h.favorites.has(t)};
   }
   function capture() {
     const spaces=m.spaces.map(w=>({
@@ -204,6 +204,7 @@
           for(const [map,v] of [[m.links,p.links],[m.coordinates,p.xy],[m.widths,p.width],[m.heights,p.height]]) {
             if(v!=null) map.set(t,v); else map.delete(t);
           }
+          if(!p.pin && p.pinSlot) h.pinSlots.set(t,p.pinSlot); else h.pinSlots.delete(t);
           if(p.pin) pinned.push([p.pin,t]);
           else ss.deleteCustomTabValue(t,"cardbrowser-essential");
           if(p.favorite) h.favorites.add(t); else h.favorites.delete(t);

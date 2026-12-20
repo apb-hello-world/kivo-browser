@@ -6,6 +6,8 @@ The companion [Kivo Cloud](https://github.com/apb-hello-world/kivo-cloud) reposi
 
 ## Windows preview
 
+[Preview 38](PREVIEW-38.md) remembers pin positions and brings context menus to flows, Library sections and collections.
+
 [Preview 37](PREVIEW-37.md) adds opt-in Library sync through the encrypted folder, duplicate review, bookmark conflict handling and Library recovery from snapshots and encrypted backups.
 
 [Preview 36](PREVIEW-36.md) adds the Hybrid Library. Save bookmarks to multiple collections, drag them onto the canvas, restore saved flows and route external links.

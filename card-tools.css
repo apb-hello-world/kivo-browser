@@ -113,6 +113,9 @@
   width:min(282px,95vw);max-height:calc(100vh - 16px);padding:7px;
   border-radius:13px;background:#151e30;scrollbar-width:thin;
 }
+#card-menu .choice svg {width:16px;height:16px;flex:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;fill:none;}
+#card-menu .choice:is([data-action=delete],[data-action=clear]) {color:#ffaba9;}
+#card-menu .choice,#card-menu .return {border-radius:7px;}
 #card-menu.wide {width:min(368px,95vw);padding:14px;}
 #card-menu :is(strong,.location,h4,.choice span,.choice small) {
   display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
