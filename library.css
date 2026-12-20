@@ -105,6 +105,13 @@
 .kl .kl-selection button:last-child{margin-left:auto}
 .kl .kl-selection .kl-danger,#pins-sidebar .kl .kl-danger{color:#ffaaa7}
 .kl [data-kl-selected],#pins-sidebar .kl [data-kl-selected]{background:#75ead51a;box-shadow:inset 0 0 0 2px #7cebd6;border-radius:8px}
+/* Paint above the opaque bookmark cover without moving the tile or intercepting clicks. */
+.kl .kl-tile[data-kl-selected],#pins-sidebar .kl .kl-tile[data-kl-selected]{
+  position:relative;box-shadow:none;border-color:#7cebd6;border-radius:12px;
+}
+.kl .kl-tile[data-kl-selected]::after{
+  content:"";position:absolute;inset:0;border:1px solid #7cebd6;border-radius:11px;pointer-events:none;
+}
 .kl [data-kl-item]{user-select:none}
 #pins-sidebar[data-cards-view]>.kl-notices:not(:empty){
  display:flex;flex-direction:column;gap:7px;flex:0 1 auto;min-height:0;max-height:34%;overflow:auto;padding:6px 0 10px

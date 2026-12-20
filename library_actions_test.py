@@ -54,6 +54,15 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as te
             new window.MouseEvent('click',{bubbles:true,cancelable:true,[mod]:true}));
           pick(0,'ctrlKey');pick(2,'shiftKey');pick(4,'ctrlKey')""")
         assert js("return all('[data-kl-selected]').length===4 && !q('#library-form')")
+        assert js("""return all('.kl-tile[data-kl-selected]').every(tile=>{
+          const ring=getComputedStyle(tile,'::after');
+          return ring.pointerEvents==='none' && ring.borderTopStyle==='solid' &&
+            ring.borderTopColor===getComputedStyle(tile).borderTopColor;
+        })""")
+        shot("bookmarks")
+        js("q('.kl-selection button').click()")
+        assert js("return all('.kl-tile[data-kl-selected]').length===5")
+        js("pick(3,'ctrlKey')")
         js("q('.kl-danger').click();q('#library-form .kl-primary').click()")
         wait(js,"all('.kl-tile').length===1")
         js("m.library.open('History')")
