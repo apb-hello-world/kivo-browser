@@ -4,6 +4,9 @@ from pathlib import Path
 stage=Path(Path("dist/stage.txt").read_text())
 dev="--dev" in sys.argv
 exe=Path("firefox/obj-fly/dist/bin/firefox.exe").resolve() if dev else stage/"runtime"/"Kivo.exe"
+if not dev:
+    # Match the launcher while bypassing the machine's real update queue.
+    os.environ["XUL_APP_FILE"]=str(exe.parent/"browser/application.ini")
 profile=Path(tempfile.mkdtemp(prefix="FirstFlightTest"))
 # Marionette defaults suppress both Firefox's privacy tab and the New Tab UI.
 # Exercise the packaged defaults instead, including the startup URL.
@@ -12,6 +15,7 @@ if dev: prefs+='user_pref("cardbrowser.flyMode",true);\nuser_pref("cardbrowser.f
 (profile/'user.js').write_text(prefs)
 
 def test(relaunch=False):
+    (profile/"MarionetteActivePort").unlink(missing_ok=True)
     flags=[] if "--visible" in sys.argv else ["-headless"]
     subprocess.Popen([exe,"-no-remote","-profile",profile,*flags,"-marionette"],env=dict(os.environ,MOZ_REMOTE_ALLOW_SYSTEM_ACCESS="1"))
     for _ in range(160):
@@ -47,10 +51,17 @@ def test(relaunch=False):
         Path(f'dist/tour-{n}.png').write_bytes(base64.b64decode(data))
     try:
         call("WebDriver:SetWindowRect",width=1370,height=840)
+        for _ in range(100):
+            if js("return !!window.CardFlows?.storageReady") and (relaunch or tour("return !!d?.open")):
+                break
+            time.sleep(.1)
         if not relaunch:
             # Marionette can connect after the entire first-run animation.
             # Verify automatic launch, then replay on a known clock.
-            assert tour("return d?.open && !!q('canvas.intro')")
+            assert tour("return d?.open && !!q('canvas.intro')"), js("""return [
+                Services.appinfo.name,window.CardFlows?.storageReady,gBrowser.tabs.length,gBrowser.currentURI.spec,
+                Services.prefs.getBoolPref("cardbrowser.flyMode",false),
+                Services.console.getMessageArray().filter(x=>/onboarding.js|live-cards.js|fly-mode.js|new-tab.js|flows.js/.test(x.message)).slice(-4).map(x=>x.message.slice(0,180))]""")
             for _ in range(5):
                 tour("q('.primary:not([hidden]),.skip-lesson:not([hidden])').click()")
             assert tour("return q('.primary').textContent==='Open Kivo'")
