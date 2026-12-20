@@ -1264,7 +1264,7 @@
     if (previous) returnView={t,canvas:previous};
   }
   const pageButton=button(viewSwitch,"Page","Fit selected page",()=>openPage(gBrowser.selectedTab));
-  const canvasButton=button(viewSwitch,"Canvas","Show canvas",()=>{
+  model.showLibraryCanvas=()=>{
     if (!available() || canvas?.zoom<1) return;
     endEditing();
     const t=gBrowser.selectedTab;
@@ -1278,7 +1278,8 @@
     returnView=null;
     beginTransition();
     model.restoreCamera(next);
-  });
+  };
+  const canvasButton=button(viewSwitch,"Canvas","Show canvas",model.showLibraryCanvas);
   gBrowser.tabContainer.addEventListener("TabSelect",()=>{returnView=null;});
   const sleepClip=model.el(surface,"div");
   sleepClip.id="sleep-clip";

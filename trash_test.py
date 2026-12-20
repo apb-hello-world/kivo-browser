@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
           for(const n of [a,b]) n.removedAt=Date.now()-31*86400000;
           items.save();
           await Promise.resolve();await m.database.snapshot();""")
-        js("m.collectTrash();document.querySelector('.note-tabs button:last-child').click()")
+        js("m.collectTrash();m.library.open('Trash')")
         wait(js,"m.canvasItems.all().length===3 && document.querySelectorAll('.trash-row').length===2")
         assert js("""return !!document.querySelector('.trash-delete:disabled') &&
           m.canvasItems.all().find(n=>n.id==='old').removedAt>Date.now()-60000""")

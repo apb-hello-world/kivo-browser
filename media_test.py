@@ -111,7 +111,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         assert js("return document.querySelector('.canvas-file img.file-player + .playback button').textContent==='Play'")
         js("m.closeOverview()")
         print("5%, 14% and 100% positions and Flows pause OK")
-        js("m.files.commands(m.noteBoxes()[4]).at(-1)[1]();document.querySelector('.note-tabs button:last-child').click()")
+        js("m.files.commands(m.noteBoxes()[4]).at(-1)[1]();m.library.open('Trash')")
         wait(js,"m.noteBoxes().length===4 && !!document.querySelector('.trash-restore')")
         js("document.querySelector('.trash-restore').click()")
         wait(js,"m.noteBoxes().length===5")

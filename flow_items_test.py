@@ -37,9 +37,9 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         print("Note and file drag, unassign and fold OK")
         js("""m.closeOverview();const f=m.make('Project');m.flows.push(f);
           for(const n of m.noteBoxes())m.canvasItems.assign(n,f);m.save();
-          document.querySelectorAll('.note-tabs button')[1].click()""")
+          m.library.open('Notes')""")
         assert js("return document.querySelector('.item-group-heading').textContent.includes('Project')")
-        js("document.querySelectorAll('.note-tabs button')[2].click()")
+        js("m.library.open('Files')")
         assert js("return document.querySelector('.item-group-heading').textContent.includes('Project')")
         assert run(js,"return await m.planDelete(m.flows[1]).commit(null,m.flows[0])")
         assert js("return m.noteBoxes().every(n=>n.flow===m.flows[0].id)&&m.noteBoxes().find(n=>n.id==='memo').x===40")

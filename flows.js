@@ -969,7 +969,9 @@
     const checkItems=!space.free && !model.applyingStorage && !model.keepingView &&
       model.board && gBrowser.tabpanels.clientWidth && gBrowser.tabpanels.clientHeight && model.noteBoxes().length;
     const before=checkItems && model.board();
-    insert(tab,destination || current(),null,!before);
+    const routed=e.detail?.kivoFlow;
+    const target=routed && spaces.flatMap(w=>w.flows).find(f=>f.id===routed);
+    insert(tab,target || destination || current(),null,!before);
     if (before) {
       const items=model.noteBoxes();
       const added=model.board().find(b=>b.t===tab);

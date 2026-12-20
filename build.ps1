@@ -56,7 +56,7 @@ try {
   }
   Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' '        content/browser/kivo-star.svg (content/kivo-star.svg)'
   Add-FlyHook 'browser/base/content/browser-commands.js' '          openTrustedLinkIn(url, where, options);' '          if (!werePassedURL && window.CardFlows?.ready && where === "tab") options.userContextId = window.CardFlows.newContext();'
-  foreach ($file in "notes.js","notes.css","peek.js","canvas-layout.js","connections.js","navigation.js","extension-recovery.js","workspaces.js","card-history.js","fly-settings.js","settings-search.js","card-settings.js","card-settings.css","card-menu.js","card-tools.js","card-tools.css","close-card.js","sleep.js","palette.js","palette.css","card-diagnostics.js","card-diagnostics.xhtml","card-diagnostics.css") {
+  foreach ($file in "library.js","library.css","LibraryStore.sys.mjs","notes.js","notes.css","peek.js","canvas-layout.js","connections.js","navigation.js","extension-recovery.js","workspaces.js","card-history.js","fly-settings.js","settings-search.js","card-settings.js","card-settings.css","card-menu.js","card-tools.js","card-tools.css","close-card.js","sleep.js","palette.js","palette.css","card-diagnostics.js","card-diagnostics.xhtml","card-diagnostics.css") {
     Copy-Item "$PSScriptRoot/$file" "browser/base/content/$file"
     Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' "        content/browser/$file (content/$file)"
   }
@@ -132,6 +132,11 @@ try {
   # Peek uses Firefox's normal link validation and principal/referrer handling.
   # Keep Firefox's own new browsing context for site-created tabs, including
   # noopener links and confirmation buttons that call window.open().
+  # Set the container before Gecko creates an external tab. Keep Gecko's
+  # original principal, load flags and policy container intact.
+  Add-FlyHook 'browser/modules/BrowserDOMWindow.sys.mjs' '    if (aWhere == Ci.nsIBrowserDOMWindow.OPEN_NEWTAB_AFTER_CURRENT) {' '    if (aIsExternal && !aIsPrivate && !aOpenWindowInfo && !aSkipLoad && !aUserContextId) {
+      win.CardFlows?.library?.route(uriString, tabOptions);
+    }'
   Add-FlyHook 'browser/modules/BrowserDOMWindow.sys.mjs' '      openerBrowser: aOpenerBrowser,' '      eventDetail: !aIsExternal && aWhere === Ci.nsIBrowserDOMWindow.OPEN_NEWTAB &&
         (!aName || aName.toLowerCase() === "_blank") && aTriggeringPrincipal?.isContentPrincipal
         ? { kivoSiteTab: { browser: aOpenerBrowser, uri: uriString } } : undefined,'

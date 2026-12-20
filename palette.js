@@ -87,6 +87,7 @@
     const t=invoker;
     const fitted=gBrowser.tabpanels.hasAttribute("data-maximized");
     return [
+      ...(m.library?[["Open Library","Ctrl+B",()=>m.library.open("Bookmarks"),"bookmarks downloads read later saved flows collections"]]:[]),
       ["New note","Markdown",()=>m.newNote(),"create write canvas notes"],
       ["New card",m.keyLabel("create"),()=>m.newCard(m.current()),"tab create"],
       ["Show pinned cards",m.keyLabel("pins"),m.navigationActions.pins,"pins favorites grid"],

@@ -224,6 +224,7 @@
     },"note-link").title=space(item).name;
   }
   m.jumpNote=n=>{
+    m.library?.minimize();
     m.closeOverview();
     m.switchSpace(space(n));
     if(!m.find(gBrowser.selectedTab) && m.current()?.tabs.length) gBrowser.selectedTab=m.current().tabs[0];
@@ -511,7 +512,9 @@
       del.title=del.disabled?"Remove links to this item before deleting it":"Delete permanently";
     }
   }
-  m.noteSidebar=sidebar=>{
+  m.noteSidebar=(sidebar,section)=>{
+    if(section) notesTab=section;
+    else {
     const nav=el(sidebar,"div",null,"note-tabs");
     for(const [text,value] of [["Cards",false],["Notes",true],...(m.files?[["Files","files"]]:[]),["Trash","trash"]]){
       const b=action(nav,text,()=>{
@@ -520,6 +523,7 @@
         m.refreshSidebar();
       });
       b.setAttribute("aria-pressed",String(notesTab===value));
+    }
     }
     if(!notesTab) return true;
     if(notesTab==="files"){m.files.sidebar(sidebar);return false;}

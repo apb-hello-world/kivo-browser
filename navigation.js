@@ -352,6 +352,11 @@
   resize.onlostpointercapture=()=>prefs.setIntPref(widthPref,Math.round(sidebar.getBoundingClientRect().width));
   function syncWidth() {
     const fixed=permanent(),left=get("side")==="Left";
+    const library=by("kivo-library");
+    if(library){
+      library.style.left=!fixed&&left?width+"px":"0";
+      library.style.right=!fixed&&!left?width+"px":"0";
+    }
     if (fixed && (dock.parentNode!==host.parentNode || dock.dataset.side!==get("side"))) {
       dock.dataset.side=get("side");
       if (left) host.before(dock);else host.after(dock);
@@ -428,13 +433,14 @@
   function renderSide() {
     syncWidth();
     if (sidebar.hidden || m.draggingPin?.()) return;
+    if(m.library?.reuse(sidebar)) return;
     const scroll=sidebar.scrollTop;
     const listScroll=sidebar.querySelector(".side-list")?.scrollTop||0;
     const pinScroll=sidebar.querySelector(".pins-grid")?.scrollTop||0;
     sidebar.replaceChildren();
     const head=el(sidebar,"div",null,"side-heading");
     el(head,"strong",m.activeSpace().name);
-    const cards=m.noteSidebar(sidebar);
+    const cards=m.library ? m.library.render(sidebar) : m.noteSidebar(sidebar);
     sidebar.toggleAttribute("data-cards-view",cards);
     if (cards && m.ready) {
       renderCards(head);
@@ -446,7 +452,9 @@
     sidebar.scrollTop=scroll;
   }
   m.refreshSidebar=renderSide;
+  m.showLibrarySidebar=()=>showSide(true);
   function showSide(open) {
+    if(!open)m.library?.close();
     clearTimeout(openTimer);
     clearTimeout(hideTimer);
     sidebar.hidden=!open;
@@ -466,7 +474,7 @@
   edge.onpointerleave=()=>clearTimeout(openTimer);
   sidebar.onpointerenter=()=>clearTimeout(hideTimer);
   sidebar.onpointerleave=()=>{
-    if (auto() && !manual) hideTimer=setTimeout(()=>{
+    if (auto() && !manual && !m.library?.active) hideTimer=setTimeout(()=>{
       if (!sidebar.matches(":hover") && !by("card-menu") && !by("connections-menu") && !by("sidebar-options") && !by("side-flow-menu") && !resize.matches(":active")) showSide(false);
     },350);
   };
@@ -476,7 +484,7 @@
   m.updateNavigation=()=>{
     sidebar.dataset.side=edge.dataset.side=get("side");
 
-    if (!manual && get("behavior")==="Shortcut") sidebar.hidden=true;
+    if (!manual && !m.library?.active && get("behavior")==="Shortcut") sidebar.hidden=true;
     else if (get("behavior")==="Always open" && !manual) sidebar.hidden=false;
     syncEdge();
     renderSide();
@@ -484,6 +492,7 @@
   window.addEventListener("CardFlowsChanged",renderSide);
   m.jumpCard=tab=>{
     if (!tab?.isConnected || tab.closing || !m.find(tab)) return;
+    m.library?.minimize();
     m.closeOverview();
     if (!permanent()) {manual=false;showSide(false);}
     if (gBrowser.selectedTab!==tab) gBrowser.selectedTab=tab;
