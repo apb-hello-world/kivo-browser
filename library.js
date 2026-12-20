@@ -1,6 +1,8 @@
 // Hybrid Library, normal browser windows only. Never parse page data as chrome markup.
 (() => {
 const icons={
+desktop:"M3 4h18v13H3zM12 17v4M8 21h8",laptop:"M4 5h16v12H4zM2 20h20",device:"M6 2h12v20H6zM11 19h2",
+send:"M3 10 21 3l-7 18-3-8zM11 13 21 3",
 settings:"M4 7h4m4 0h8M4 17h8m4 0h4M8 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M12 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
 grid:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
 rows:'M4 4h16M4 9h6v4H4zM14 9h6v4h-6zM4 18h16',
@@ -23,12 +25,12 @@ const m=window.CardFlows,{el,action}=m,deck=gBrowser.tabpanels,host=deck.parentE
 const {libraryReady,saveLibrary}=ChromeUtils.importESModule("chrome://browser/content/LibraryStore.sys.mjs");
 const {PageThumbs}=ChromeUtils.importESModule("resource://gre/modules/PageThumbs.sys.mjs");
 const {PlacesUtils:P}=ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs");
-const sections={Bookmarks:"bookmark","Read later":"clock",Downloads:"download",Media:"media",History:"reset","Saved flows":"flow",Routing:"route",Notes:"note",Files:"folder",Trash:"trash"};
+const sections={Bookmarks:"bookmark","Read later":"clock",Received:"send",Downloads:"download",Media:"media",History:"reset","Saved flows":"flow",Routing:"route",Notes:"note",Files:"folder",Trash:"trash"};
 const colors=["#76e5d1","#b39aff","#ffb46a","#7bbcff","#f18e94"];
 const panel=el(host,"section",null,"kl");
 panel.id="kivo-library";panel.hidden=true;
 let state,active=false,expanded=true,section="Bookmarks",collection="",filter="All",query="",sort="Recent",view="Grid";
-let books=[],history=[],downloads=[],list,sidebar,area,epoch=0,timer,drag,refreshTimer;
+let received=[],books=[],history=[],downloads=[],list,sidebar,area,epoch=0,timer,drag,refreshTimer;
 const local=()=>m.canvasItems.local();
 const web=url=>{try{const u=new URL(url);return ["https:","http:"].includes(u.protocol)&&!u.username&&!u.password?u.href:null;}catch{return null;}};
 const spec=t=>web(t.linkedBrowser?.currentURI?.spec);
@@ -218,6 +220,7 @@ function detail(x){
     const actions=el(box,"div",null,"kl-menu");
     const act=(i,label,fn)=>button(actions,i,label,()=>{box.close();box.remove();return fn();});
     act("out","Open page",()=>{state.meta[x.guid]={...data,read:true};saveLibrary();openPage(x.url);});
+    if(m.portableURL(x.url)&&delivery.devices().length)act("send","Send to device…",()=>sendLink(x));
     act("edit","Edit bookmark",()=>editBookmark(x));
     act("folder","Manage collections",()=>organize(x));
     act("clock",data.later?"Remove from Read later":"Read later",()=>{state.meta[x.guid]={...data,later:!data.later};saveLibrary();});
@@ -226,6 +229,10 @@ function detail(x){
       el(p,"p",x.title+" will be removed from Firefox bookmarks and all collections. Open cards stay in place.");
       confirm("Remove",async()=>{await P.bookmarks.remove(x.guid);delete state.meta[x.guid];saveLibrary();await reload();});
     }));
+    flowDestination(box,submit,x);
+  });
+}
+function flowDestination(box,submit,x){
     let space=m.activeSpace(),flow=m.current();
     el(box,"h3","Workspace and flow","kl-section");
     const destinations=el(box,"div",null,"kl-fields");
@@ -235,7 +242,6 @@ function detail(x){
     const flowSelect=()=>select(destinations,space.flows.map(f=>[f.id,f.name]),flow.id,id=>flow=space.flows.find(f=>f.id===id));
     let flows=flowSelect();
     submit("Add to flow",()=>{if(space!==m.activeSpace())m.switchSpace(space);place(x,null,flow);});
-  });
 }
 function saveFlow(f=m.current()){
   const pages=f.tabs.map(t=>({title:t.label,url:spec(t),pin:m.isPinned(t)})).filter(p=>p.url);
@@ -338,6 +344,80 @@ const progress=new Map();
 const stack=document.createElement("div");
 stack.className="kl-notices";
 stack.setAttribute("aria-label","Activity");
+const delivery=m.folderSync;
+const alerts=new Map();
+const messageKey=x=>x.from+"/"+x.id;
+async function queueLink(x,device){
+  const ok=await delivery.send(device,x.url,x.title);
+  saved(ok?"Link queued for sync":"Could not queue link",ok?new URL(x.url).hostname:"Check Sync and available devices","Received");
+  return ok;
+}
+function sendLink(x){
+  if(!m.portableURL(x.url))return;
+  dialog("Send to device",box=>{
+    el(box,"strong",x.title||new URL(x.url).hostname);
+    el(box,"p",x.url,"kl-summary");
+    const devices=delivery.devices();
+    if(!devices.length)el(box,"p","Unlock folder sync and connect another device first.");
+    const target=(label,id)=>button(box,"send",label,()=>{
+      box.close();return queueLink(x,id);
+    },"kl-send");
+    for(const d of devices)target(d.name+" · "+d.platform,d.device);
+    if(devices.length>1)target("All other devices","all");
+    el(box,"small","Links travel in the shared encrypted folder. Anyone with access to the unlocked vault can read them.");
+  });
+}
+const sendEntry=document.createXULElement("menuitem");
+let selectedLink;
+sendEntry.addEventListener("command",()=>{if(selectedLink)sendLink(selectedLink);});
+sendEntry.id="kivo-send-link";
+sendEntry.setAttribute("label","Send link to device…");
+window.addEventListener("popupshowing",e=>{
+  if(e.target.id!=="contentAreaContextMenu")return;
+  if(!sendEntry.isConnected)document.getElementById("context-openlinkintab")?.after(sendEntry);
+  const ctx=window.gContextMenu,url=ctx?.linkURL,title=ctx?.linkTextStr;
+  sendEntry.hidden=!ctx?.onLink||!m.portableURL(url)||!delivery.devices().length;
+  selectedLink=sendEntry.hidden?null:{url,title};
+});
+async function saveReceived(x,later=false){
+  const found=await P.bookmarks.fetch({url:x.url});
+  editBookmark(found?{...found,url:x.url}:null,later,x);
+}
+function notifyReceived(x){
+  const key=messageKey(x);
+  if(alerts.has(key))return;
+  const clear=()=>{row.remove();alerts.delete(key);};
+  const {row}=notice("Received from "+x.name,new URL(x.url).hostname+" · "+x.title,()=>{
+    clear();open("Received");choose("Received");
+  });
+  row.classList.add("kl-delivery");
+  alerts.set(key,row);
+  const buttons=el(row,"div",null,"kl-row");
+  button(buttons,"out","Open",()=>{clear();openPage(x.url);});
+  button(buttons,"clock","Read later",()=>{clear();return saveReceived(x,true);});
+  button(buttons,"x","",clear,"","Dismiss");
+}
+function receivedRow(root,x){
+  const row=el(root,"article",null,"kl-box kl-received");
+  el(row,"small",x.name+" · "+new Date(x.at).toLocaleString());
+  el(row,"strong",x.title||new URL(x.url).hostname);
+  el(row,"p",x.url);
+  const tools=el(row,"div",null,"kl-row");
+  button(tools,"out","Open",()=>openPage(x.url));
+  button(tools,"bookmark","Bookmark",()=>saveReceived(x));
+  button(tools,"clock","Read later",()=>saveReceived(x,true));
+  button(tools,"flow","Add to flow",()=>dialog("Add to flow",(box,submit)=>flowDestination(box,submit,x)));
+  button(tools,"x","",()=>delivery.dismiss(x),"","Remove from Received");
+}
+function mailChanged(){
+  if(alerts.size)delivery.received().then(items=>{
+    const keys=new Set(items.map(messageKey));
+    for(const [key,row] of alerts)if(!keys.has(key)){row.remove();alerts.delete(key);}
+  });
+  schedule();
+}
+Services.obs.addObserver(mailChanged,"kivo-handoff-changed");
+window.addEventListener("unload",()=>Services.obs.removeObserver(mailChanged,"kivo-handoff-changed"),{once:true});
 function mountNotices(parent){parent.append(stack);}
 function notice(label,description,go){
   const row=document.createElement("div");
@@ -453,8 +533,9 @@ async function reload(){
     ORDER BY last_visit_date DESC LIMIT 500`,{https:"https://%",http:"http://%"});
   await downloadsReady;
   const files=await list?.getAll();
+  const inbox=await delivery.received();
   if(!active||id!==epoch)return;
-  books=map(records);history=map(past);downloads=files.slice().reverse();draw();
+  received=inbox;books=map(records);history=map(past);downloads=files.slice().reverse();draw();
 }
 function schedule(){
   if(!active)return;
@@ -493,7 +574,7 @@ function media(){return local().filter(n=>!n.archived&&n.asset&&/\.(png|jpe?g|we
 function counts(){
   const items=local();
   return {Bookmarks:books.length,"Read later":books.filter(x=>meta(x).later).length,
-    Downloads:downloads.length,History:history.length,Media:media().length,
+    Received:received.length,Downloads:downloads.length,History:history.length,Media:media().length,
     Notes:items.filter(n=>!n.archived&&!n.asset).length,Files:items.filter(n=>!n.archived&&n.asset).length,
     Trash:items.filter(n=>n.archived).length,"Saved flows":state.saved.length,Routing:state.rules.length};
 }
@@ -631,6 +712,11 @@ function contents(root){
     if(!rows.length)el(root,"p",query||filter!=="All"?"No matching bookmarks.":collection?"Save a bookmark here or use the folder button on a bookmark to add it.":section==="Bookmarks"?"Save a web page here without adding a card.":"Use the clock on a bookmark to save it for later.","kl-empty");
     return;
   }
+  if(section==="Received"){
+    for(const x of received.filter(x=>matches(x.name,x.title,x.url)))receivedRow(root,x);
+    if(!root.children.length)el(root,"p",query?"No matching links.":"Links sent from other devices will appear here.","kl-empty");
+    return;
+  }
   if(section==="Routing")routing(root);
   if(section==="Downloads")for(const d of downloads){
     if(matches(d.target.path)&&(filter==="All"||(filter==="Completed"?d.succeeded:!d.succeeded)))downloadRow(root,d);
@@ -724,11 +810,13 @@ function draw(){
   search.oninput=()=>{query=search.value;clearSelection();contents(area);bindSelection();area.scrollTop=0;};
   const [label,fn,i]=sectionActions()[section];
   const cta=button(side,i||"plus",label,fn,"kl-primary");
+  if(section==="Received")cta.disabled=!m.portableURL(spec(gBrowser.selectedTab));
   if(section==="Trash")cta.disabled=area.querySelector(".trash-head button")?.disabled??true;
 }
 function sectionActions(){
   return {
     Bookmarks:["Save bookmark",()=>editBookmark()],"Read later":["Save for later",()=>editBookmark(null,true)],
+    Received:["Send current page…",()=>sendLink({url:spec(gBrowser.selectedTab),title:gBrowser.selectedTab.label}),"send"],
     Downloads:["Open downloads folder",async()=>{
       const {Downloads}=ChromeUtils.importESModule("resource://gre/modules/Downloads.sys.mjs");
       const dir=Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
@@ -771,6 +859,8 @@ function context({key,group},item,divider){
     divider();
     add("import","Import bookmarks from HTML…",()=>bookmarkFile(false));
     add("export","Export bookmarks to HTML…",()=>bookmarkFile(true));
+  }else if(key==="Received"){
+    add("send",title,perform,m.portableURL(spec(current)));
   }else if(key==="Read later"){
     const queue=books.filter(x=>meta(x).later);
     add("save","Save current page for later…",()=>bookmarkCard(current,false,true),!!spec(current));
@@ -846,7 +936,7 @@ function reuse(parent){
   },180);
   return true;
 }
-m.library={icon,context,saveFlow,mountNotices,bookmarkCard,canBookmark:t=>!!spec(t),render,reuse,open,close,minimize,get active(){return active;},get expanded(){return active&&expanded;},
+m.library={sendLink,notifyReceived,icon,context,saveFlow,mountNotices,bookmarkCard,canBookmark:t=>!!spec(t),render,reuse,open,close,minimize,get active(){return active;},get expanded(){return active&&expanded;},
   openStartupLinks(){
     libraryReady.then(window.kivoOpenExternal,window.kivoOpenExternal);
   },

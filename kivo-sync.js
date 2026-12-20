@@ -1,4 +1,4 @@
-// Preview 37, compatible with Preview 31 vaults. Each independent profile owns one encrypted replica. The folder
+// Preview 39, compatible with Preview 31 vaults. Each independent profile owns one encrypted replica. The folder
 // never contains a live SQLite database, Firefox session or plaintext manifest.
 (()=>{
   const m=window.CardFlows,db=m.database,{el,action}=m;
@@ -566,6 +566,74 @@
     const changed=!same(Object.fromEntries(local),Object.fromEntries(after));
     return {after,changed,checkpoint:{aliases:mapping,rows:[...rows].sort(([a],[b])=>a.localeCompare(b))}};
   }
+  const {mailbox,saveMailbox,mailboxDirty}=ChromeUtils.importESModule("chrome://browser/content/LibraryStore.sys.mjs");
+  const lifetime=30*86400000;
+  function visiblePeers(s){
+    return (s?.peers||[]).filter(p=>!s.mail.hidden.includes(p.device));
+  }
+  function ownerSync(){return other()?db.syncOwner.CardFlows?.folderSync:null;}
+  async function localMailbox(){
+    const c=checkpoint();
+    return c?mailbox(c.vault,c.device):null;
+  }
+  async function send(to,url,title){
+    if(other())return ownerSync()?.send(to,url,title);
+    const s=session;
+    if(!s?.started || !m.portableURL(url))return false;
+    const targets=visiblePeers(s).filter(p=>to==="all"||p.device===to);
+    if(!targets.length || s.mail.outgoing.length+targets.length>200)return false;
+    const at=Date.now();
+    for(const p of targets)s.mail.outgoing.push({id:id(),to:p.device,url,title:String(title||url).slice(0,300),at});
+    await saveMailbox(s.mail);
+    schedule(150);
+    return true;
+  }
+  // Receipts are scoped to one sender. Retain them through the delivery
+  // lifetime even if the user immediately dismisses the local copy.
+  async function exchange(s,peers){
+    const box=s.mail,now=Date.now(),cutoff=now-lifetime;
+    const old=json([box.outgoing,box.seen]);
+    const delivered=new Set();
+    for(const p of peers)for(const ack of p.mail.receipts)
+      if(ack?.from===s.device && uuid.test(ack.id))delivered.add(p.device+"/"+ack.id);
+    box.outgoing=box.outgoing.filter(x=>x.at>cutoff&&!delivered.has(x.to+"/"+x.id));
+    box.seen=box.seen.filter(x=>x.at>cutoff);
+    const seen=new Set(box.seen.map(x=>x.from+"/"+x.id));
+    const fresh=[];
+    for(const p of peers){
+      for(const x of p.mail.outgoing){
+        if(x?.to!==s.device || typeof x.id!=="string" || !uuid.test(x.id) ||
+           !Number.isSafeInteger(x.at) || x.at<=cutoff || x.at>now+300000 ||
+           !m.portableURL(x.url) || typeof x.title!=="string" || seen.has(p.device+"/"+x.id))continue;
+        seen.add(p.device+"/"+x.id);
+        box.seen.push({from:p.device,id:x.id,at:x.at});
+        if(box.hidden.includes(p.device))continue;
+        const entry={id:x.id,from:p.device,name:p.name,url:x.url,title:x.title.slice(0,300),at:x.at};
+        fresh.push(entry);
+        box.received.unshift(entry);
+      }
+    }
+    if(mailboxDirty(box)||old!==json([box.outgoing,box.seen])){
+      await saveMailbox(box);
+      for(const entry of fresh)m.library?.notifyReceived(entry);
+    }
+    return {outgoing:box.outgoing,receipts:box.seen};
+  }
+  async function forgetPeer(peer){
+    const s=session;
+    if(!s||!await confirmation("Forget "+peer.name+"?","Forget",dialog=>
+      el(dialog,"p","Hide this profile from Send to device and Continue from here. Pending links to it will be dropped. It can still access the shared folder and sync workspaces."))||session!==s)return;
+    s.mail.hidden.push(peer.device);
+    s.mail.outgoing=s.mail.outgoing.filter(x=>x.to!==peer.device);
+    await saveMailbox(s.mail);
+    render();schedule(200);
+  }
+  function readMail(data){
+    const {outgoing=[],receipts=[]}=data.mail||{};
+    if(!Array.isArray(outgoing)||outgoing.length>200||!Array.isArray(receipts))
+      fail("Unsupported link delivery data.");
+    return {outgoing,receipts};
+  }
   async function pass(s,approve,automatic=false,resolution=null,enableLibrary=false){
     const {folder,key,vault}=s;
     await verifyFolder(s);
@@ -581,10 +649,10 @@
     const extensions=await options.inventory().catch(()=>undefined);
     const share=enableLibrary||options.booksEnabled()&&!!prior?.library;
     if(enableLibrary&&(!prior||options.fxBooks()))fail("Unlock sync and turn off Firefox bookmark sync first.");
-    const profileTag=json([enabled,extensions,share?library.revision:null]);
+    const profileTag=json([s.mail.revision,enabled,extensions,share?library.revision:null]);
     if(!automatic) s.verified.clear();
     for(const name of s.verified) if(!entries.has(name)) s.verified.delete(name);
-    if(automatic && s.profileTag===profileTag && s.stable===original && s.label===label && s.verified.size===s.assets &&
+    if(automatic && Date.now()-s.published<300000 && s.profileTag===profileTag && s.stable===original && s.label===label && s.verified.size===s.assets &&
         s.cache.size===names.length && names.every((n,i)=>s.cache.get(n)?.tag===tags[i])){
       s.last=Date.now();
       return;
@@ -605,15 +673,15 @@
         catch{fail("A profile file could not be verified. Wait for the folder to finish updating or restore a known good copy.");}
         if(data.version!==1 || data.device+".replica"!==name || !Array.isArray(data.rows))
           fail("Unsupported sync data. No changes applied.");
-        cached={tag,library:data.library,preferences:data.preferences,extensions:data.extensions,icons:data.icons,rows:data.rows,legacy:!data.visits,visits:readVisits(data),
+        cached={tag,mail:readMail(data),last:data.lastSync,library:data.library,preferences:data.preferences,extensions:data.extensions,icons:data.icons,rows:data.rows,legacy:!data.visits,visits:readVisits(data),
           platform:typeof data.platform==="string"?data.platform.slice(0,24):"",label:typeof data.label==="string"?data.label.slice(0,40):""};
         s.cache.set(name,cached);
       }
       if(name===device+".replica") own=cached;
-      else peers.push({device:name.slice(0,-8),platform:cached.platform,visits:cached.visits,name:cached.label||"Profile "+name.slice(0,6),time:stats[i].lastModified});
+      else peers.push({device:name.slice(0,-8),mail:cached.mail,last:cached.last,platform:cached.platform,visits:cached.visits,name:cached.label||"Profile "+name.slice(0,6),time:stats[i].lastModified});
       replicas.push(cached);
     }
-    scope.peers=peers;
+    scope.peers=peers.filter(p=>!s.mail.hidden.includes(p.device));
     const preferences=options.preferences(state,prior,replicas,device);
     scope.icons=new Map();
     const icons=new Map();
@@ -676,9 +744,12 @@
     visits.sort(([a],[b])=>a.localeCompare(b));
     const published=extensions===undefined?own?.extensions:extensions;
     const books=plan?.checkpoint.rows;
-    const update=!same(books,own?.library)||!same(preferences,own?.preferences)||!same(published,own?.extensions)||!same(iconList,own?.icons)||!same(list,own?.rows)||own?.label!==label||own?.legacy||
+    const mail=await exchange(s,peers);
+    const lastSync=Date.now();
+    const update=!own || !Number.isSafeInteger(own.last) || lastSync-own.last>=300000 ||
+      !same(mail,own.mail)||!same(books,own?.library)||!same(preferences,own?.preferences)||!same(published,own?.extensions)||!same(iconList,own?.icons)||!same(list,own?.rows)||own?.label!==label||own?.legacy||
       own?.platform!==platform||!same(visits,[...own.visits]);
-    const bytes=update?encode.encode(json({version:1,device,label,platform,visits,preferences,extensions:published,icons:iconList,library:books,rows:list})):null;
+    const bytes=update?encode.encode(json({version:1,device,label,platform,lastSync,mail,visits,preferences,extensions:published,icons:iconList,library:books,rows:list})):null;
     if(bytes && bytes.length+28>metaLimit) fail("Workspace exceeds the metadata limit. Sync paused.");
     const nextState=same(next,state)?original:json(next);
     const saved=json({folder,vault,device,navigation:34,preferences,library:plan?.checkpoint??prior?.library,rows:list});
@@ -705,6 +776,7 @@
       s.cache.delete(target);
     }
     await options.scan(replicas.filter(r=>r!==own)).catch(()=>{});
+    s.published=update?lastSync:own.last;
     s.profileTag=profileTag;
     s.stable=nextState;
     s.last=Date.now();
@@ -713,7 +785,8 @@
     const files=new Map(list.filter(([,r])=>r.data?.asset).map(([,r])=>[r.blob,r.data.asset.size]));
     s.size=[...files.values()].reduce((sum,n)=>sum+Number(n||0),0);
     if(update || original!==nextState || !s.started) record(copies.size?"Conflict copies saved":update?"Changes shared":"Profiles checked");
-    s.started=true;
+    if(!s.started)Services.obs.notifyObservers(null,"kivo-handoff-changed");
+    s.started=true;watch(s);
     if(resolved){resolution.applied=true;record("Conflict resolved");}
     if(resolution && !resolved) notice="These versions changed. Review the latest copies before choosing again.";
     choices.clear();review=null;
@@ -770,10 +843,30 @@
     ui.name.disabled=!!other();
     if(saved && document.activeElement!==ui.name) ui.name.value=deviceName(saved.device);
     ui.peers.replaceChildren();
-    for(const peer of session?.peers||[]){
-      const row=el(ui.peers,"div",null,"sync-row");
-      el(row,"span",[peer.name,peer.platform].filter(Boolean).join(" · "));el(row,"small","Updated "+time(peer.time));
+    for(const peer of visiblePeers(session)){
+      const row=el(ui.peers,"div",null,"sync-device");
+      const icon=el(row,"span");
+      m.library?.icon(icon,peer.platform==="macOS"?"laptop":peer.platform==="Windows"?"desktop":"device");
+      const text=el(row,"div");
+      el(text,"b",peer.name);
+      el(text,"small",(peer.platform||"Desktop")+" · Last seen "+time(peer.time));
+      if(Number.isSafeInteger(peer.last))el(text,"small","Last reported sync "+time(peer.last));
+      const controls=el(row,"div",null,"sync-controls");
+      action(controls,"Send test link",async()=>{
+        if(await send(peer.device,"https://example.com/","Kivo test link")){
+          record("Test link queued");render();
+        }
+      },"sync-test-link").disabled=busy;
+      action(controls,"Forget…",()=>forgetPeer(peer),"sync-hide-peer").disabled=busy;
     }
+    if(session?.mail?.hidden.length){
+      action(ui.peers,"Show forgotten devices ("+session.mail.hidden.length+")",async()=>{
+        session.mail.hidden=[];
+        await saveMailbox(session.mail);
+        render();schedule(300);
+      }).disabled=busy;
+    }
+    if(session?.mail?.outgoing.length)el(ui.peers,"small","Links awaiting delivery · "+session.mail.outgoing.length);
     ui.log.replaceChildren();
     for(const event of activity){
       const row=el(ui.log,"div",null,"sync-row");
@@ -797,7 +890,9 @@
       if(error.canceled){record("Library review canceled");return false;}
       notice=error.notice||"Sync unavailable. Check folder access and encrypted files, then retry.";
       if(!review){
-        nextRetry=Date.now()+Math.min(120000,10000*2**Math.min(failures++,4));
+        const transient=notice===retry||notice.includes("Retrying shortly");
+        nextRetry=Date.now()+(transient?1800:Math.min(60000,4000*2**Math.min(failures++,4)));
+        schedule(500);
         if(session) session.stable=null;
       }
       record(review?"Review requested":notice);
@@ -828,6 +923,7 @@
         if(window.closed) fail(retry);
         if(!resuming && !secret && remembered()) await forget();
         session={...unlocked,device:checkpoint()?.device||id(),cache:new Map(),verified:new Set()};
+        session.mail=await mailbox(session.vault,session.device);
         await pass(session,approve);
         if(secret){
           try{await remember(secret);}
@@ -841,11 +937,16 @@
       }finally{secret?.fill(0);}
     });
   }
-  function sync(){return job(()=>pass(session));}
+  let backgroundPass;
+  async function sync(){
+    const current=session;
+    if(backgroundPass)await backgroundPass;
+    return !!current && current===session && !review && job(()=>pass(current));
+  }
   function pause(){
     if(busy || other()) return;
     prefs.setBoolPref(pref+"paused",true);
-    session=null;review=null;notice="";choices.clear();
+    stopWatching();session=null;review=null;notice="";choices.clear();
     if(db.syncOwner===window) db.syncOwner=null;
     record("Paused and locked");render();
   }
@@ -859,30 +960,95 @@
   function tick(){
     if(!m.storageReady || busy || review || document.querySelector(".sync-compare[open]") || Date.now()<nextRetry) return;
     if(other()){render();return;}
-    if(session) job(()=>pass(session,null,true));
+    if(session) backgroundPass=job(()=>pass(session,null,true)).finally(()=>{backgroundPass=null;});
     else if(remembered() && !paused()) resume();
     else render();
   }
   m.confirmSync=confirmation;
-  m.folderSync={connect,sync,pause,resolve,resume,
+  m.folderSync={connect,sync,pause,resolve,resume,send,
+    devices:()=>other()?ownerSync()?.devices()||[]:visiblePeers(session).map(({device,name,platform})=>({device,name,platform})),
+    async received(){return (await localMailbox())?.received||[];},
+    async dismiss(x){
+      const box=await localMailbox();
+      if(!box)return;
+      box.received=box.received.filter(v=>v.id!==x.id||v.from!==x.from);
+      await saveMailbox(box);
+    },
     enableLibrary:()=>job(()=>pass(session,null,false,null,true)),
     destinations(key){
       if(other()) return db.syncOwner.CardFlows?.folderSync?.destinations(key)||[];
-      return destinations(session?.peers||[],key);
+      return destinations(visiblePeers(session),key);
     },
     start:()=>{render();if(remembered()) tick();},
+    get watching(){return !!stopWatch;},
     get status(){return notice;},get review(){return review?.message;}};
-  const poll=setInterval(tick,10000);
-  let libraryTimer;
-  function libraryEdited(){
-    if(!session || busy || !m.syncOptions.booksEnabled())return;
-    clearTimeout(libraryTimer);
-    libraryTimer=setTimeout(()=>{if(session && m.syncOptions.booksEnabled())tick();},1200);
+  // Coalesce bursts but bound the wait even while the user continues editing.
+  let pending,deadline=0,stopWatch=null;
+  function schedule(delay=3200){
+    if(window.closed || other() || !session && (!remembered()||paused()))return;
+    const now=Date.now();
+    deadline ||= now+5000;
+    if(delay<1000)deadline=Math.min(deadline,now+delay);
+    clearTimeout(pending);
+    pending=setTimeout(()=>{
+      deadline=0;
+      if(busy){schedule(500);return;}
+      tick();
+    },Math.max(0,Math.max(nextRetry,Math.min(deadline,now+delay))-now));
   }
-  Services.obs.addObserver(libraryEdited,"kivo-library-snapshot-needed");
+  function stopWatching(){
+    stopWatch?.();stopWatch=null;
+    clearTimeout(pending);deadline=0;
+  }
+  function watch(s){
+    // Directory notifications on local Windows drives. Never block the UI
+    // waiting for a change. Network paths and other platforms retain polling.
+    if(window.closed||stopWatch||!windows||!(/^[A-Z]:/i.test(s.folder)))return;
+    let dll,handle,close,timer;
+    const dispose=()=>{
+      clearInterval(timer);
+      if(handle)close(handle);
+      dll?.close();
+      stopWatch=null;
+    };
+    try{
+      const {ctypes:c}=ChromeUtils.importESModule("moz-src:///toolkit/components/ctypes/ctypes.sys.mjs");
+      dll=c.open("kernel32.dll");
+      const fn=(name,ret,...args)=>dll.declare(name,c.winapi_abi,ret,...args);
+      const ptr=c.voidptr_t,u=c.uint32_t,str=c.char16_t.ptr;
+      if(fn("GetDriveTypeW",u,str)(s.folder.slice(0,3))!==3)return dispose();
+      const wait=fn("WaitForSingleObject",u,ptr,u);
+      const next=fn("FindNextChangeNotification",c.int,ptr);
+      close=fn("FindCloseChangeNotification",c.int,ptr);
+      const h=fn("FindFirstChangeNotificationW",ptr,str,c.int,u)(s.folder,0,0x19);
+      if(h.isNull()||c.cast(h,c.intptr_t).value.toString()==="-1")return dispose();
+      handle=h;
+      stopWatch=dispose;
+      timer=setInterval(()=>{
+        const result=wait(handle,0);
+        if(result===258)return; // WAIT_TIMEOUT
+        if(result!==0 || !next(handle))dispose();
+        schedule(450);
+      },500);
+    }catch{dispose();}
+  }
+  function edited(){if(session)schedule();}
+  function libraryEdited(){if(session && m.syncOptions.booksEnabled())schedule();}
+  function foreground(){schedule(400);}
+  function wake(){nextRetry=0;schedule(700);}
+  const observers=[["kivo-library-snapshot-needed",libraryEdited],["kivo-workspace-edited",edited],
+    ["wake_notification",wake],["network:offline-status-changed",foreground]];
+  for(const [topic,fn] of observers)Services.obs.addObserver(fn,topic);
+  window.addEventListener("activate",foreground);
+  const {AddonManager}=ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
+  const addons={onInstalled:edited,onEnabled:edited,onDisabled:edited,onUninstalled:edited};
+  AddonManager.addAddonListener(addons);
+  const poll=setInterval(()=>{if(!deadline)tick();},10000);
   window.addEventListener("unload",()=>{
-    Services.obs.removeObserver(libraryEdited,"kivo-library-snapshot-needed");
-    clearTimeout(libraryTimer);
+    for(const [topic,fn] of observers)Services.obs.removeObserver(fn,topic);
+    window.removeEventListener("activate",foreground);
+    AddonManager.removeAddonListener(addons);
+    stopWatching();
     clearInterval(poll);
     if(db.syncOwner===window) db.syncOwner=null;
     session=null;
@@ -1151,11 +1317,11 @@
     const metrics=el(manage,"div",null,"sync-row sync-metrics");
     const metric=name=>{const col=el(metrics,"div");el(col,"small",name);return el(col,"b");};
     const last=metric("Last successful sync"),size=metric("Linked attachments");
-    el(manage,"h3","Profiles in this folder");
+    el(manage,"h3","Devices in this folder");
     const local=el(manage,"label",null,"sync-row");
     el(local,"span","This profile’s name");
     const name=el(local,"input");name.maxLength=40;name.placeholder="Profile name";
-    el(manage,"small","Rename this profile to recognize it in Continue from and on your other devices.");
+    el(manage,"small","This name appears in Send to device and Continue from. Active profiles report their status about every five minutes.");
     name.onkeydown=e=>{if(e.key==="Enter") name.blur();};
     name.onchange=()=>{
       prefs.setStringPref(pref+"name",name.value.trim());
@@ -1175,7 +1341,7 @@
       resume:button("Resume sync",resume),unlock:button("Use passphrase…",configure),
       now:button("Sync now",sync),pause:button("Pause and lock",pause),
       remember:action(access,"Remember this device…",()=>setup(true)),
-      forget:action(access,"Forget this device",()=>job(async()=>{
+      forget:action(access,"Forget saved key",()=>job(async()=>{
         await forget();record("Automatic unlock disabled");
       })),
       disconnect:action(access,"Disconnect folder…",()=>job(async()=>{
@@ -1184,15 +1350,16 @@
         await forget();
         await db.applySync(db.data,db.data,"null");
         prefs.clearUserPref(pref+"library");
-        session=null;review=null;choices.clear();activity.length=0;
+        stopWatching();session=null;review=null;choices.clear();activity.length=0;
         prefs.clearUserPref(pref+"last");
+        Services.obs.notifyObservers(null,"kivo-handoff-changed");
         if(db.syncOwner===window) db.syncOwner=null;
       }))};
     m.syncOptions.setup(section,confirmation,sync,()=>!!session && !other() && !window.closed);
     el(section,"h3","What gets shared");
     el(section,"small","Workspaces, flows, cards, pins, connections, notes, files, Trash and Card History. Saved website icons can appear without waking cards. Recovery copies and sign-ins stay here.");
     el(section,"small","Browsing stays independent. Each profile shares its latest eligible web address per card. Right-click a card and choose Continue from to switch destinations.");
-    el(section,"small","Checks every 10 seconds while unlocked. All attachments download in full. Deleted files can still occupy encrypted storage.");
+    el(section,"small","Syncs after edits and checks every 10 seconds while unlocked. All attachments download in full. Deleted files can still occupy encrypted storage.");
     document.getElementById("card-options").addEventListener("beforetoggle",render);
     render();
   };

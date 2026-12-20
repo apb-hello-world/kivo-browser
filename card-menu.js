@@ -157,7 +157,7 @@
       },settings),String(visits.length),true);
     }
     const glyphs={
-      fit:"expand",sleep:"clock",wake:"play",pin:"pin",library:"bookmark",note:"note",attach:"folder",
+      send:"send",fit:"expand",sleep:"clock",wake:"play",pin:"pin",library:"bookmark",note:"note",attach:"folder",
       connections:"route",move:"out",group:"grid",duplicate:"page",layout:"rows",settings:"settings",
       close:"x",delete:"trash",new:"plus",overview:"flow",canvas:"grid",save:"bookmark",default:"check",
       fold:"down",rename:"edit",pause:"pause",resume:"play",history:"reset",clear:"trash",import:"download",export:"out"
@@ -251,6 +251,8 @@
         item("collection","Add to collection…",()=>m.library.bookmarkCard(tab,true));
         item("later","Read later…",()=>m.library.bookmarkCard(tab,false,true));
       }),"",true);
+      if(m.folderSync?.devices().length&&m.portableURL(tab.linkedBrowser.currentURI.spec))
+        item("send","Send to device…",()=>m.library.sendLink({url:tab.linkedBrowser.currentURI.spec,title:tab.label}));
       item("note","Add linked note",()=>m.newNote(null,tab));
       if(m.files)item("attach","Attach file…",()=>m.files.pick(false,null,tab));
       const notes=m.notesFor(tab);

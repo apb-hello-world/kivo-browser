@@ -6,6 +6,8 @@ The companion [Kivo Cloud](https://github.com/apb-hello-world/kivo-cloud) reposi
 
 ## Windows preview
 
+[Preview 39](PREVIEW-39.md) adds Send to device, a Received inbox, device controls and automatic sync after changes.
+
 [Preview 38](PREVIEW-38.md) remembers pin positions and brings context menus to flows, Library sections and collections.
 
 [Preview 37](PREVIEW-37.md) adds opt-in Library sync through the encrypted folder, duplicate review, bookmark conflict handling and Library recovery from snapshots and encrypted backups.

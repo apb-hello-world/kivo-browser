@@ -230,6 +230,7 @@ async function open(initial) {
 function publish(source,next,remote=false) {
   const previous=current;
   current=copy(check(next));
+  if(!remote) Services.obs.notifyObservers(null,"kivo-workspace-edited");
   if(previous.notes.length>current.notes.length){
     const used=new Set(current.notes.map(n=>n.asset?.hash));
     for(const n of previous.notes) if(n.archived && n.asset && !used.has(n.asset.hash))

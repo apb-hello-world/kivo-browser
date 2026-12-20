@@ -29,3 +29,22 @@ export async function flushLibrary(){
   // A sync checkpoint must not get ahead of the deferred JSONFile write.
   await file._save();
 }
+
+// Local delivery state is independent of Places and the optional Library provider.
+// A folder disconnect must never forward a queued link to a different vault.
+const mail=new JSONFile({path:PathUtils.join(PathUtils.profileDir,"kivo-handoff.json")});
+let loading;
+const pendingMail=new WeakSet();
+export function mailboxDirty(box){return pendingMail.has(box);}
+export async function mailbox(vault,device){
+  await (loading??=mail.load());
+  return mail.data[vault+"/"+device]??={outgoing:[],received:[],seen:[],hidden:[],revision:0};
+}
+export async function saveMailbox(box){
+  const revision=++box.revision;
+  pendingMail.add(box);
+  mail.saveSoon();
+  await mail._save();
+  if(box.revision===revision)pendingMail.delete(box);
+  Services.obs.notifyObservers(null,"kivo-handoff-changed");
+}
