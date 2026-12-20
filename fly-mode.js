@@ -20,6 +20,7 @@
   toolsSheet.href="chrome://browser/content/card-tools.css";
   document.documentElement.append(toolsSheet);
   for (const file of ["workspaces","card-history","settings-search","card-settings","fly-settings","card-tools","card-menu"]) Services.scriptloader.loadSubScript("chrome://browser/content/"+file+".js",window);
+  Services.scriptloader.loadSubScript("chrome://browser/content/undo.js",window);
   Services.scriptloader.loadSubScript("chrome://browser/content/notes.js",window);
   Services.scriptloader.loadSubScript("chrome://browser/content/peek.js",window);
   Services.scriptloader.loadSubScript("chrome://browser/content/close-card.js",window);

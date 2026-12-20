@@ -140,16 +140,58 @@ function editBookmark(x,later=false,seed=null,groups=false){
     });
   });
 }
+async function removeBookmarks(items){
+  const B=P.bookmarks,entries=[];
+  const groups=new Map(state.collectionIds);
+  for(const item of items){
+    const saved=await B.fetch(item.guid);
+    if(!saved||saved.url?.href!==item.url)throw Error("A bookmark changed. Refresh the Library and try again.");
+    const {guid,parentGuid,title,dateAdded,index,url}=saved;
+    const metadata=structuredClone(state.meta[guid]);
+    entries.push({name:title||url.href,index,async restore(){
+      if(await B.fetch(guid)||!await B.fetch(parentGuid))return false;
+      await B.insert({guid,parentGuid,title,dateAdded,index,url:url.href});
+      if(metadata){
+        const now=new Map(state.collectionIds.map(([n,id])=>[id,n]));
+        metadata.groups=(metadata.groups||[]).map(n=>now.get(groups.get(n))).filter(Boolean);
+        state.meta[guid]=metadata;
+      }
+      saveLibrary();schedule();
+      return true;
+    }});
+  }
+  await B.remove(items.map(x=>({guid:x.guid})));
+  for(const x of items)delete state.meta[x.guid];
+  saveLibrary();
+  // Undo runs newest first. Reinsert a bulk selection in ascending index order.
+  m.offerUndo("bookmarks",n=>n===1?"Bookmark removed":n+" bookmarks removed",entries.sort((a,b)=>b.index-a.index));
+}
 function manageCollection(name,remove=false){
   const apply=next=>{
     if(!state.collections.includes(name))throw Error("This collection has changed.");
-    for(const item of Object.values(state.meta)){
+    const index=state.collections.indexOf(name),id=new Map(state.collectionIds).get(name);
+    const members=[];
+    for(const [guid,item] of Object.entries(state.meta)){
+      if(!next&&item.groups?.includes(name))members.push(guid);
       if(item.groups?.includes(name))item.groups=item.groups.flatMap(v=>v===name?(next?[next]:[]):[v]);
     }
     if(next)state.collectionIds=state.collectionIds.map(([n,id])=>[n===name?next:n,id]);
     state.collections=state.collections.flatMap(v=>v===name?(next?[next]:[]):[v]);
     if(collection===name)collection=next;
     saveLibrary();draw();
+    if(!next)m.offerUndo("collections",n=>n===1?"Collection removed":n+" collections removed",[
+      {name,restore(){
+        if(state.collections.includes(name)||state.collectionIds.some(([,value])=>value===id))return false;
+        state.collections.splice(index,0,name);
+        state.collectionIds.push([name,id]);
+        for(const guid of members){
+          const item=state.meta[guid];
+          if(item&&!item.groups?.includes(name))(item.groups??=[]).push(name);
+        }
+        saveLibrary();schedule();
+        return true;
+      }}
+    ]);
   };
   const confirmRemoval=()=>dialog("Remove collection?",(root,confirm)=>{
     el(root,"p",name+" will be removed. All bookmarks will stay in your Library.");
@@ -227,7 +269,7 @@ function detail(x){
     act("check",data.read?"Mark unread":"Mark read",()=>{state.meta[x.guid]={...data,read:!data.read};saveLibrary();});
     act("trash","Remove bookmark",()=>dialog("Remove bookmark?",(p,confirm)=>{
       el(p,"p",x.title+" will be removed from Firefox bookmarks and all collections. Open cards stay in place.");
-      confirm("Remove",async()=>{await P.bookmarks.remove(x.guid);delete state.meta[x.guid];saveLibrary();await reload();});
+      confirm("Remove",async()=>{await removeBookmarks([x]);await reload();});
     }));
     flowDestination(box,submit,x);
   });
@@ -355,15 +397,41 @@ function blockActions(row,d){
 // Keep Gecko's public download history as the durable record. Removing a
 // transfer must not also remove normal page visits to the same URL.
 const {DownloadHistory}=ChromeUtils.importESModule("resource://gre/modules/DownloadHistory.sys.mjs");
-async function removeTransfer(d){
-  if(!d.stopped||blocked(d))return;
-  const url=web(d.source.url);
-  if(url&&!downloads.some(other=>other!==d&&other.source.url===d.source.url&&other.succeeded)){
-    await P.history.removeVisitsByFilter({url,transition:P.history.TRANSITIONS.DOWNLOAD});
-  }
-  if(d.start)await list.remove(d);
-  await d.finalize(true);
-  schedule();
+const removing=new WeakSet();
+const downloadMessage=n=>n===1?"Download removed from list":n+" downloads removed from list";
+async function removeTransfer(d,undoable=true){
+  if(!d.stopped||blocked(d)||removing.has(d))return;
+  removing.add(d);
+  try{
+    const url=web(d.source.url);
+    const session=!!d.start;
+    const record={source:d.source,target:{path:d.target.path,size:d.target.size},deleted:d.deleted,
+      startTime:d.startTime||new Date(d.endTime),endTime:d.endTime,stopped:true,succeeded:true};
+    const peers=downloads.filter(x=>x!==d&&x.source.url===d.source.url&&x.succeeded);
+    if(url&&!peers.some(x=>!removing.has(x)))await P.history.removeVisitsByFilter({url,transition:P.history.TRANSITIONS.DOWNLOAD});
+    if(session)await list.remove(d);
+    if(!d.succeeded)await d.finalize(true);
+    schedule();
+    if(!undoable||!d.succeeded||(!session&&!url))return;
+    m.offerUndo("downloads",downloadMessage,[{name:PathUtils.filename(record.target.path),async restore(){
+      // Restoring a record must never start a transfer or overwrite a later
+      // download's Places metadata. Session duplicates can share a URL.
+      const current=await (await DownloadHistory.getList()).getAll();
+      const matching=current.filter(x=>x.source.url===d.source.url);
+      if(matching.some(x=>x===d||(!peers.includes(x)&&
+        (x.target.path===record.target.path||!session))))return false;
+      if(url&&!matching.length){
+        await DownloadHistory.addDownloadToHistory(record);
+        await DownloadHistory.updateMetaData(record);
+      }
+      if(session){
+        finished.add(d);
+        await list.add(d);
+      }
+      schedule();
+      return true;
+    }}]);
+  }finally{removing.delete(d);}
 }
 function deleteFile(d){
   const path=d.target.path;
@@ -379,7 +447,7 @@ function deleteFile(d){
         throw Error("The file has changed. Check it in its folder before deleting.");
       await d.manuallyRemoveData();
       await DownloadHistory.updateMetaData(d);
-      if(remove.checked)await removeTransfer(d);
+      if(remove.checked)await removeTransfer(d,false);
       schedule();
     });
   });
@@ -514,27 +582,7 @@ function notice(label,description,go){
 function expire(row){
   row.classList.add("kl-timed");
   button(row,"x","",()=>row.remove(),"","Dismiss");
-  const bar=el(row,"i");
-  let remaining=5500,start,timeout;
-  const resume=()=>{
-    if(timeout||row.matches(":hover,:focus-within"))return;
-    start=performance.now();
-    bar.style.animationPlayState="running";
-    timeout=setTimeout(()=>row.remove(),remaining);
-  };
-  const pause=()=>{
-    if(!timeout)return;
-    clearTimeout(timeout);timeout=null;
-    remaining=Math.max(0,remaining-(performance.now()-start));
-    bar.style.animationPlayState="paused";
-  };
-  bar.style.animationDuration=remaining+"ms";
-  bar.style.animationPlayState="paused";
-  row.addEventListener("mouseenter",pause);
-  row.addEventListener("mouseleave",resume);
-  row.addEventListener("focusin",pause);
-  row.addEventListener("focusout",()=>queueMicrotask(resume));
-  resume();
+  m.noticeTimer(row,5500,()=>row.remove());
 }
 function saved(label,text,key,group=""){
   const {row}=notice(label,text,()=>{row.remove();open(key,false,group);});
@@ -800,8 +848,7 @@ function confirmBulk(kind,items,op){
       if(kind==="History")await P.history.remove(items.map(x=>x.guid));
       else if(op==="queue")for(const x of items)state.meta[x.guid]={...meta(x),later:false};
       else if(kind==="Bookmarks"||kind==="Read later"){
-        await P.bookmarks.remove(items.map(x=>({guid:x.guid})));
-        for(const x of items)delete state.meta[x.guid];
+        await removeBookmarks(items);
       }else if(kind==="Downloads"){
         for(const d of items)if(d.succeeded)await removeTransfer(d);
       }else if(kind==="Routing")state.rules=state.rules.filter(x=>!ids.has(x));

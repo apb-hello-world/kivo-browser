@@ -822,3 +822,36 @@
   .card-strip .site-icon {display:none;}
 }
 
+.kivo-undos {
+  position:absolute;z-index:150;inset:auto 12px 24px;display:flex;flex-direction:column;
+  align-items:center;gap:8px;max-height:40%;overflow:auto;pointer-events:none;
+  padding:10px 0;scrollbar-width:thin;
+}
+.kivo-undos:empty {display:none}
+.kivo-undo,.kivo-undo-review {
+  background:#172339;color:#f3f7ff;border:1px solid #425574;border-radius:13px;
+  font:14px/1.4 system-ui;box-shadow:0 5px 16px #0006;
+}
+.kivo-undo {
+  pointer-events:auto;position:relative;display:flex;align-items:center;gap:7px;
+  flex:none;overflow:hidden;max-width:100%;box-sizing:border-box;padding:9px 10px 10px 17px;
+}
+.kivo-undo span {margin-inline-end:12px;overflow-wrap:anywhere}
+:is(.kivo-undo,.kivo-undo-review) button {
+  appearance:none;border:0;border-radius:7px;padding:6px 11px;margin:0;
+  font:600 13px system-ui;color:#7cebd6;background:#7cebd615;cursor:pointer;
+}
+.kivo-undo button.kivo-undo-dismiss {color:#bccbe0;background:transparent;font:19px/1 system-ui;padding:5px 8px}
+:is(.kivo-undo,.kivo-undo-review) button:hover {background:#ffffff20}
+:is(.kivo-undo,.kivo-undo-review) button:focus-visible {outline:2px solid #7cebd6}
+.kivo-undo-review {width:min(430px,80vw);max-height:70vh;overflow:auto;padding:22px;overflow-wrap:anywhere}
+.kivo-undo-review h2 {margin:0;font-size:18px}
+.kivo-undo-review::backdrop {background:#060b18a6}
+.kivo-undo i {position:absolute;inset:auto 0 0;height:3px;background:#7cebd6}
+.kivo-countdown {transform-origin:left;animation:kivo-countdown linear forwards}
+@keyframes kivo-countdown {to{transform:scaleX(0)}}
+@media(prefers-reduced-motion:no-preference){
+  .kivo-undo {animation:kivo-undo-appear .18s ease-out}
+  @keyframes kivo-undo-appear {from{translate:0 6px;opacity:0}}
+}
+@media(prefers-reduced-motion:reduce){.kivo-countdown{animation:none}}

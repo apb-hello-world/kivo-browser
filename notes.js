@@ -431,9 +431,24 @@
   }
   const day=86400000,retentionKey="cardbrowser.trashDays";
   const retention=()=>Services.prefs.getIntPref(retentionKey,30);
+  function offerRestore(n){
+    const {id,removedAt}=n;
+    m.offerUndo("trash",count=>count===1?"Item moved to Trash":count+" items moved to Trash",[
+      {name:title(n),restore(){
+        const current=all().find(item=>item.id===id);
+        if(!current?.archived||current.removedAt!==removedAt||current===active)return false;
+        delete current.archived;
+        delete current.removedAt;
+        change();
+        return true;
+      }}
+    ]);
+  }
   function trash(n){
+    if(n.archived)return;
     n.archived=true;
     n.removedAt=Date.now();
+    offerRestore(n);
     if(selected===n) selected=null;
     if(active!==n) change();
   }
@@ -462,6 +477,7 @@
       if(operation==="restore"){delete n.archived;delete n.removedAt;}
       else if(!n.archived){
         n.archived=true;n.removedAt=Date.now();
+        offerRestore(n);
         if(selected===n)selected=null;
       }
     }

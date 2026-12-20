@@ -30,3 +30,11 @@ Right-click a webpage link to open it in Peek or a Kivo split card. Container se
 The shared folder carries links and receipts inside encrypted profile files. All participants with the vault key can read the shared data, even for a targeted send. Received links never open automatically. The local queue, inbox and delivery records live in the browser profile in `kivo-handoff.json`, separate for each vault and device. Removing a link from Received removes the local inbox entry. It does not delete any card or bookmark created from it.
 
 Run `python handoff_test.py` after a Windows build to exercise delivery with disposable profiles and a temporary folder.
+
+## Shared Undo
+
+Remove a completed download from the list, remove a bookmark or collection, or move a note or file to Trash. Undo appears at the bottom center of the window for eight seconds. Hover over it or focus a button to pause the countdown. Each additional removal of the same kind joins that batch and resets its timer. Different kinds have separate prompts.
+
+Undo restores download records without fetching the file. Permanent file deletion, discarding partial transfers and emptying Trash have no Undo. If an item has changed or cannot be restored, Review lists the skipped items. Closing the window ends its Undo session.
+
+Run `python undo_test.py` to test batch restoration, timers, restart persistence and skipped items with disposable data.
