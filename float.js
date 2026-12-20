@@ -11,7 +11,7 @@
   let status=()=>privateWindow?"Global shortcuts open regular windows only.":"";
   m.refreshFloat=()=>{
     const enabled=Services.prefs.getBoolPref(setting,true);
-    button.title="Kivo Float"+(!privateWindow&&enabled?" · Ctrl+Alt+K":"");
+    button.title="Kivo Float"+(!privateWindow&&enabled?" · "+Services.prefs.getStringPref("cardbrowser.float.binding","Ctrl+Alt+K"):"");
     button.setAttribute("aria-label",button.title);
     const key=document.getElementById("setting-float-key");
     if(!key)return;

@@ -42,14 +42,19 @@ static HRESULT stamp(const wchar_t* shortcut, const wchar_t* self) {
 
 // The browser owns this helper via Subprocess. Only the registered chord
 // reaches us. No keyboard hook, background service or startup registration.
-static int floatShortcut(const wchar_t* pid) {
+static int floatShortcut(const wchar_t* pid,UINT mods,UINT vk) {
+  if((mods & ~(MOD_CONTROL|MOD_ALT|MOD_SHIFT)) ||
+     (!(mods & (MOD_CONTROL|MOD_ALT)) && !(vk>=VK_F1 && vk<VK_F12)) ||
+     !((vk>='A' && vk<='Z') || (vk>='0' && vk<='9') ||
+       (vk>=VK_F1 && vk<VK_F12) || (vk>=VK_LEFT && vk<=VK_DOWN) ||
+       vk==VK_RETURN || vk==VK_SPACE)) return 1;
   HANDLE pipe=GetStdHandle(STD_OUTPUT_HANDLE);
   if(GetFileType(pipe)!=FILE_TYPE_PIPE) return 1000+GetLastError();
   DWORD owner=wcstoul(pid,nullptr,10);
   HANDLE browser=OpenProcess(SYNCHRONIZE,FALSE,owner);
   if(!browser) return 2000+GetLastError();
   DWORD written;
-  if(!RegisterHotKey(nullptr,1,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,'K')){
+  if(!RegisterHotKey(nullptr,1,mods|MOD_NOREPEAT,vk)){
     WriteFile(pipe,"B",1,&written,nullptr);
     CloseHandle(browser);
     return 1;
@@ -79,7 +84,10 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
   int argc;
   auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
   if(!argv) return 1;
-  if(argc==3 && !wcscmp(argv[1],L"--float-shortcut")) return floatShortcut(argv[2]);
+  if(argc>=2 && !wcscmp(argv[1],L"--float-shortcut")) {
+    if(argc!=5) return 1;
+    return floatShortcut(argv[2],wcstoul(argv[3],nullptr,10),wcstoul(argv[4],nullptr,10));
+  }
   if(argc==3 && !wcscmp(argv[1],L"--stamp-shortcut")) {
     if(FAILED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED))) return 1;
     HRESULT hr=stamp(argv[2],self);

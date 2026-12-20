@@ -16,11 +16,15 @@
     diagnostics:["Performance diagnostics","Ctrl+Shift+F9"],mark:["Mark a hitch","Ctrl+Shift+F8"]
   };
   const ids=Object.keys(commands);
+  // The Windows hotkey belongs to this profile, outside the synced bindings.
+  const floatPref="cardbrowser.float.binding";
+  commands.float=["Kivo Float","Ctrl+Alt+K"];
+  const allIds=["float",...ids];
   const native={create:"key_newNavigatorTab",close:"key_close",undo:"key_restoreLastClosedTabOrWindowOrSession"};
   const hex=/^#[0-9a-f]{6}$/i;
   let theme, bindings, capture, status;
   const fields={}, keys={}, shortcuts=new Map();
-  const label=id=>bindings[id]??commands[id][1];
+  const label=id=>id==="float"?prefs.getStringPref(floatPref,commands.float[1]):bindings[id]??commands[id][1];
   m.keyLabel=label;
   function combo(e) {
     const key=e.key.length===1?e.key.toUpperCase():e.key.replace(/^Arrow/,"");
@@ -36,7 +40,7 @@
       /^(Ctrl\+|Alt\+|F\d+$)/.test(value);
   }
   function conflict(id,value) {
-    const other=ids.find(i=>i!==id && label(i)===value);
+    const other=allIds.find(i=>i!==id && label(i)===value);
     if (other) return "Already assigned to "+commands[other][0]+".";
     if (commands[id][1]===value) return "";
     const reserved=Object.values(commands).some(([,v])=>v===value) ||
@@ -132,7 +136,7 @@
     for (const [id,button] of Object.entries(keys)) {
       button.textContent=label(id);
       button.setAttribute("aria-label",commands[id][0]+", "+label(id));
-      button.nextSibling.disabled=!bindings[id];
+      button.nextSibling.disabled=label(id)===commands[id][1];
     }
     m.picker.title="Flows · "+label("fly")+" or "+label("alternate");
     for (const [id,key] of Object.entries(native)) {
@@ -216,6 +220,8 @@
   };
   read();
   prefs.addObserver(pref,read);
+  prefs.addObserver(floatPref,render);
+  window.addEventListener("unload",()=>prefs.removeObserver(floatPref,render),{once:true});
   window.addEventListener("unload",()=>prefs.removeObserver(pref,read),{once:true});
   function finish(message="") {
     if (capture) {
@@ -232,14 +238,22 @@
     e.preventDefault();
     if (e.key==="Escape") return finish("Shortcut unchanged.");
     if (e.repeat || ["Shift","Control","Alt","Meta"].includes(e.key)) return;
-    const value=combo(e);
+    const value=capture==="float"?combo(e).replace(/ $/,"Space"):combo(e);
+    const floatSpace=capture==="float" && ["Ctrl+Shift+Space","Alt+Shift+Space","Ctrl+Alt+Space"].includes(value);
     if (e.isComposing || e.metaKey || e.getModifierState("AltGraph") ||
-        !allowed(value)) {
+        (!allowed(value)&&!floatSpace)) {
       status.textContent="Use Ctrl or Alt with a letter, number, arrow or Enter, or a function key.";
       return;
     }
+    if(capture==="float"&&/(^|\+)F12$/.test(value)){
+      status.textContent="Windows reserves F12. Choose another key.";return;
+    }
     const error=conflict(capture,value);
     if (error) {status.textContent=error;return;}
+    if(capture==="float"){
+      prefs.setStringPref(floatPref,value);
+      return finish();
+    }
     if (value===commands[capture][1]) delete bindings[capture];
     else bindings[capture]=value;
     save();
@@ -424,21 +438,25 @@
     title(look,"Sidebar · All workspaces");
     m.sidebarShadowControl(look,"setting-line").id="setting-sidebar-shadow";
     action(look,"Reset global defaults",()=>{scope="Defaults";theme={...defaults};save();},"reset");
-    const floatRow=el(keyboard,"label",null,"setting-line");
-    el(floatRow,"span","Kivo Float · Ctrl+Alt+K (Windows)");
-    const floatKey=m.checkbox(floatRow);
-    floatKey.id="setting-float-key";
-    floatKey.onchange=()=>prefs.setBoolPref("cardbrowser.float.global",floatKey.checked);
-    const floatStatus=el(keyboard,"p");
+    const floatBox=el(keyboard,"div",null,"float-shortcut");
+    const floatStatus=el(floatBox,"p");
     floatStatus.id="float-status";
-    el(keyboard,"p","Choose a shortcut, then press the new keys. Esc cancels.");
+    floatStatus.setAttribute("role","status");
+    el(keyboard,"p","Choose a shortcut, then press the new keys. Esc cancels.","shortcut-help");
     status=el(keyboard,"div",null,"key-status");
     status.setAttribute("role","status");
     const list=el(keyboard,"div",null,"key-list");
-    for (const id of ids) {
-      const row=el(list,"div",null,"setting-line");
+    for (const id of allIds) {
+      const row=el(id==="float"?floatBox:list,"div",null,"setting-line");
       const [name,initial]=commands[id];
-      el(row,"span",name);
+      if(id==="float"){
+        floatBox.prepend(row);
+        const toggle=el(row,"label");
+        const floatKey=m.checkbox(toggle);
+        floatKey.id="setting-float-key";
+        floatKey.onchange=()=>prefs.setBoolPref("cardbrowser.float.global",floatKey.checked);
+        toggle.append("Kivo Float");
+      }else el(row,"span",name);
       const b=keys[id]=action(row,"",()=>{
         finish();
         capture=id;
@@ -450,11 +468,15 @@
       b.dataset.binding=id;
       b.setAttribute("aria-label",name);
       b.title="Change "+name.toLowerCase();
-      const reset=action(row,"↺",()=>{finish();delete bindings[id];save();});
+      const reset=action(row,"↺",()=>{
+        finish();
+        if(id==="float")prefs.clearUserPref(floatPref);
+        else {delete bindings[id];save();}
+      });
       reset.title="Reset "+name+" to "+initial;
       reset.setAttribute("aria-label",reset.title);
     }
-    action(keyboard,"Reset all shortcuts",()=>{finish();bindings={};save();},"reset");
+    action(keyboard,"Reset all shortcuts",()=>{finish();prefs.clearUserPref(floatPref);bindings={};save();},"reset");
     const search=m.setupSettingsSearch({menu,pages,nav,switchTo,pick,keys,commands});
     handleNavigation=search.navigate;
     menu.addEventListener("beforetoggle",e=>{

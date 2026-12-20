@@ -58,8 +58,8 @@
     register("Corner radius","Appearance",q("#setting-radius"),"rounded edges rounding");
     register("Sidebar shadow","Appearance",q("#setting-sidebar-shadow"),"drop shadow edge shading");
     register("Reset global defaults","Appearance",q("#settings-appearance .reset"),"restore appearance");
-    for (const [id,key] of Object.entries(keys)) register(commands[id][0],"Shortcuts",key,"rebind keybinding hotkey "+id);
-    register("Kivo Float","Shortcuts",q("#setting-float-key"),"global shortcut floating search window");
+    for (const [id,key] of Object.entries(keys)) register(commands[id][0],"Shortcuts",key,
+      "rebind keybinding hotkey "+id+(id==="float"?" global shortcut floating search window":""));
     register("Reset all shortcuts","Shortcuts",q("#settings-shortcuts .reset"),"restore bindings");
     let results=[],index=0,highlight;
     function clear() {
