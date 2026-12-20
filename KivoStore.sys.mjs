@@ -1,5 +1,6 @@
 // One owner per profile. Only plain Kivo data crosses the window boundary.
 import { Sqlite } from "resource://gre/modules/Sqlite.sys.mjs";
+import { captureLibrary } from "chrome://browser/content/LibrarySync.sys.mjs";
 import { setTimeout, clearTimeout } from "resource://gre/modules/Timer.sys.mjs";
 
 const directory = PathUtils.join(PathUtils.profileDir, "kivo-backups");
@@ -9,6 +10,14 @@ const uuid = () => Services.uuid.generateUUID().toString().slice(1,-1);
 const listeners = new Set();
 let db, opening, current, dirty, timer, failure, pending = Promise.resolve();
 let syncState=null,writtenSync=null;
+let libraryTimer;
+Services.obs.addObserver(()=>{
+  if(!current||!listeners.size||libraryTimer)return;
+  libraryTimer=setTimeout(()=>{
+    libraryTimer=null;
+    if(listeners.size)queue(()=>snapshot(JSON.stringify(current))).catch(()=>console.warn("Library snapshot deferred"));
+  },1000);
+},"kivo-library-snapshot-needed");
 const limits = () => Math.max(1, Math.min(100, Services.prefs.getIntPref("cardbrowser.snapshotCount", 10)));
 
 function check(state) {
@@ -130,7 +139,15 @@ async function snapshot(data, force=false,removed=[]) {
   const last = files.length ? Number(PathUtils.filename(files[0]).slice(9,-5)) : 0;
   if (force || Date.now()-last >= 3600000) {
     const file = PathUtils.join(directory,"snapshot-"+Math.max(last+1,Date.now())+".json");
-    await IOUtils.writeUTF8(file,data,{tmpPath:file+".tmp",flush:true});
+    const snapshot=JSON.parse(data);
+    // A temporarily unavailable Places database must not prevent workspace
+    // startup. Explicit snapshots, including merge safeguards, must succeed.
+    try{snapshot.library=await captureLibrary();}
+    catch(error){
+      if(force)throw error;
+      console.warn("Library unavailable for automatic snapshot");
+    }
+    await IOUtils.writeJSON(file,snapshot,{tmpPath:file+".tmp",flush:true});
     files.unshift(file);
   }
   for (const old of files.slice(limits())) await IOUtils.remove(old);

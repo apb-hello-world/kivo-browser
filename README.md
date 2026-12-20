@@ -6,6 +6,8 @@ The companion [Kivo Cloud](https://github.com/apb-hello-world/kivo-cloud) reposi
 
 ## Windows preview
 
+[Preview 37](PREVIEW-37.md) adds opt-in Library sync through the encrypted folder, duplicate review, bookmark conflict handling and Library recovery from snapshots and encrypted backups.
+
 [Preview 36](PREVIEW-36.md) adds the Hybrid Library. Save bookmarks to multiple collections, drag them onto the canvas, restore saved flows and route external links.
 
 [Preview 35](PREVIEW-35.md) adds portable Kivo preferences, cached website icons and reviewed extension installs. [Preview 34](PREVIEW-34.md) introduced independent browsing on each device and **Continue from** for pinned and regular cards.

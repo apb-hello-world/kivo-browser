@@ -115,6 +115,7 @@ function manageCollection(name){
       for(const item of Object.values(state.meta)){
         if(item.groups?.includes(name))item.groups=item.groups.flatMap(v=>v===name?(next?[next]:[]):[v]);
       }
+      if(next)state.collectionIds=state.collectionIds.map(([n,id])=>[n===name?next:n,id]);
       state.collections=state.collections.flatMap(v=>v===name?(next?[next]:[]):[v]);
       collection=next;saveLibrary();draw();
     };

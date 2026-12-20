@@ -1,7 +1,8 @@
-// Preview 35, compatible with Preview 31 vaults. Each independent profile owns one encrypted replica. The folder
+// Preview 37, compatible with Preview 31 vaults. Each independent profile owns one encrypted replica. The folder
 // never contains a live SQLite database, Firefox session or plaintext manifest.
 (()=>{
   const m=window.CardFlows,db=m.database,{el,action}=m;
+  const library=ChromeUtils.importESModule("chrome://browser/content/LibrarySync.sys.mjs");
   const id=()=>crypto.randomUUID(),uuid=/^[a-f0-9-]{36}$/;
   const encode=new TextEncoder(),decode=new TextDecoder("utf-8",{fatal:true});
   const json=JSON.stringify;
@@ -369,6 +370,9 @@
         if(choice==="both" && k.startsWith("page/") && own.data && incoming.data){
           duplicatePage(rows,incoming.data,device);
         }
+        if(choice==="both"&&k.startsWith("place/")&&own.data?.url&&incoming.data?.url){
+          rows.set("place/"+library.newGuid(),edit(null,incoming.data,device));
+        }
         rows.set(k,edit({clock},choice?own.data:incoming.data,device));
       }
     }
@@ -480,7 +484,89 @@
     if(!await IOUtils.exists(path)) fail("Sync folder unavailable. Reconnect the drive or restore the folder. Local changes are safe.");
     if(!same([...await read(path,256)],[...s.header])) fail("The sync folder changed. Check the vault before continuing.");
   }
-  async function pass(s,approve,automatic=false,resolution=null){
+  async function reviewLibrary(local,remote,joining){
+    const {aliases,duplicates}=joining?library.matches(local,remote):{aliases:[],duplicates:[]};
+    const describe=list=>{
+      const count=(kind,label)=>{
+        const n=list.filter(([k,v])=>k.startsWith(kind+"/")&&!v.folder).length;
+        return n+" "+label+(n===1?"":"s");
+      };
+      return [count("place","bookmark"),count("collection","collection"),count("saved","saved flow")].join(" · ");
+    };
+    const ok=await confirmation("Review Library sync","Merge and sync",box=>{
+      box.classList.add("library-review");
+      const summary=el(box,"div",null,"library-summary");
+      for(const [name,list] of [["This profile",local],["Encrypted folder",remote]]){
+        el(summary,"strong",name);el(summary,"span",describe(list));
+      }
+      if(joining)el(summary,"strong","After merging");
+      const total=joining?el(summary,"span",null,"library-total"):null;
+      const preview=()=>{
+        const chosen=duplicates.filter(d=>d.input?.checked).map(d=>[d.key,d.other]);
+        const combined=new Map([...remote,...library.translate(local,[...aliases,...chosen])]);
+        total.textContent=describe([...combined]);
+      };
+      if(joining)preview();
+      el(box,"p","Kivo will save a local snapshot first. Changes and deletions sync both ways, including Read later, tags and bookmark notes. Browsing history stays local.");
+      if(!joining)el(box,"p","Reconnecting will reconcile edits and deletions since the last sync.");
+      if(!duplicates.length)return;
+      el(box,"strong","Matching bookmarks · "+duplicates.length);
+      el(box,"p","These addresses match in the same folder. Check to merge using the local title or uncheck to keep both.");
+      const list=el(box,"div",null,"extension-list");
+      for(const d of duplicates){
+        const row=el(list,"label",null,"extension-option");
+        d.input=el(row,"input");d.input.type="checkbox";
+        d.input.checked=d.title===(d.remote.title||d.remote.url);
+        d.input.onchange=preview;
+        row.append(d.title);
+        if(!d.input.checked)el(row,"span","Other title · "+d.remote.title);
+        el(row,"span",d.url);
+      }
+      preview();
+    });
+    if(!ok)throw Object.assign(Error("Library review canceled"),{canceled:true});
+    for(const d of duplicates)if(d.input.checked)aliases.push([d.key,d.other]);
+    return aliases;
+  }
+  async function planLibrary(local,previous,replicas,device,enable){
+    // Start with local changes so conflict review always labels the two
+    // versions correctly, including when an old replica is still in the folder.
+    const remote=previous?localChanges(previous.rows,new Map(library.translate(local,previous.aliases)),device):new Map();
+    for(const peer of replicas){
+      if(!peer.library)continue;
+      library.validateLibrary(peer.library);
+      merge(remote,peer.library,device,new Set());
+    }
+    const aliases=enable?await reviewLibrary(local,library.liveEntries(remote),!previous):[];
+    const mapping=previous?.aliases||aliases;
+    const rows=remote;
+    if(!previous){
+      // Absence on a newly paired profile never counts as a deletion.
+      const records=new Map(library.translate(local,mapping));
+      for(const [k,v] of records){
+        const other=rows.get(k),r=other?.data;
+        let next=v;
+        if(r?.url&&v.url&&r.url===v.url){
+          next={...v,later:v.later||r.later,read:v.read||r.read,
+            groups:[...new Set([...v.groups,...r.groups])].sort(),
+            tags:[...new Set([v.tags,r.tags].filter(Boolean))].join(", "),
+            note:[...new Set([v.note,r.note].filter(Boolean))].join("\n\n")};
+        }
+        if(!same(next,r))rows.set(k,edit(other,next,device));
+      }
+    }
+    // A concurrent addition survives deletion of its parent folder. Never
+    // revive the whole folder or interpret a missing record as a deletion.
+    for(const [k,r] of rows){
+      if(!k.startsWith("place/")||!r.data)continue;
+      if(rows.get("place/"+r.data.parent)?.data===null)
+        rows.set(k,edit(r,{...r.data,parent:library.unfiled},device));
+    }
+    const after=library.translate(library.liveEntries(rows),mapping.map(([a,b])=>[b,a]));
+    const changed=!same(Object.fromEntries(local),Object.fromEntries(after));
+    return {after,changed,checkpoint:{aliases:mapping,rows:[...rows].sort(([a],[b])=>a.localeCompare(b))}};
+  }
+  async function pass(s,approve,automatic=false,resolution=null,enableLibrary=false){
     const {folder,key,vault}=s;
     await verifyFolder(s);
     await db.flush();
@@ -493,7 +579,9 @@
     const options=m.syncOptions;
     const enabled=options.enabled();
     const extensions=await options.inventory().catch(()=>undefined);
-    const profileTag=json([enabled,extensions]);
+    const share=enableLibrary||options.booksEnabled()&&!!prior?.library;
+    if(enableLibrary&&(!prior||options.fxBooks()))fail("Unlock sync and turn off Firefox bookmark sync first.");
+    const profileTag=json([enabled,extensions,share?library.revision:null]);
     if(!automatic) s.verified.clear();
     for(const name of s.verified) if(!entries.has(name)) s.verified.delete(name);
     if(automatic && s.profileTag===profileTag && s.stable===original && s.label===label && s.verified.size===s.assets &&
@@ -502,6 +590,7 @@
       return;
     }
     s.stable=null;
+    const local=share?await library.captureLibrary():null;
     const state=JSON.parse(original),scope=project(state);
     const replicas=[];
     const copies=new Set();
@@ -516,7 +605,7 @@
         catch{fail("A profile file could not be verified. Wait for the folder to finish updating or restore a known good copy.");}
         if(data.version!==1 || data.device+".replica"!==name || !Array.isArray(data.rows))
           fail("Unsupported sync data. No changes applied.");
-        cached={tag,preferences:data.preferences,extensions:data.extensions,icons:data.icons,rows:data.rows,legacy:!data.visits,visits:readVisits(data),
+        cached={tag,library:data.library,preferences:data.preferences,extensions:data.extensions,icons:data.icons,rows:data.rows,legacy:!data.visits,visits:readVisits(data),
           platform:typeof data.platform==="string"?data.platform.slice(0,24):"",label:typeof data.label==="string"?data.label.slice(0,40):""};
         s.cache.set(name,cached);
       }
@@ -561,6 +650,15 @@
     }
     if(original!==db.data || window.closed) fail(retry);
     if(resolved) await db.snapshot();
+    let plan;
+    if(share){
+      try{plan=await planLibrary(local,prior.library,replicas,device,enableLibrary);}
+      catch(error){
+        if(review&&enableLibrary)review.enableLibrary=true;
+        throw error;
+      }
+    }
+    if(enableLibrary)await db.snapshot();
     await attachments(s,rows);
     progress="Finishing sync…";
     await verifyFolder(s);
@@ -577,14 +675,25 @@
     }
     visits.sort(([a],[b])=>a.localeCompare(b));
     const published=extensions===undefined?own?.extensions:extensions;
-    const update=!same(preferences,own?.preferences)||!same(published,own?.extensions)||!same(iconList,own?.icons)||!same(list,own?.rows)||own?.label!==label||own?.legacy||
+    const books=plan?.checkpoint.rows;
+    const update=!same(books,own?.library)||!same(preferences,own?.preferences)||!same(published,own?.extensions)||!same(iconList,own?.icons)||!same(list,own?.rows)||own?.label!==label||own?.legacy||
       own?.platform!==platform||!same(visits,[...own.visits]);
-    const bytes=update?encode.encode(json({version:1,device,label,platform,visits,preferences,extensions:published,icons:iconList,rows:list})):null;
+    const bytes=update?encode.encode(json({version:1,device,label,platform,visits,preferences,extensions:published,icons:iconList,library:books,rows:list})):null;
     if(bytes && bytes.length+28>metaLimit) fail("Workspace exceeds the metadata limit. Sync paused.");
     const nextState=same(next,state)?original:json(next);
-    const saved=json({folder,vault,device,navigation:34,preferences,rows:list});
-    if(!same(enabled,options.enabled())) fail(retry);
+    const saved=json({folder,vault,device,navigation:34,preferences,library:plan?.checkpoint??prior?.library,rows:list});
+    const allowed=()=>!window.closed&&same(enabled,options.enabled())&&original===db.data;
+    if(!allowed())fail(retry);
+    if(plan&&(plan.changed||enableLibrary)){
+      for(const w of Services.wm.getEnumerator("navigator:browser")){
+        if(w.document.querySelector("#library-form[open]"))fail("Finish editing your Library before syncing.");
+      }
+      if(!same(local,await library.captureLibrary()))fail("Library changed during review. Retry sync.");
+      if(plan.changed)await library.applyLibrary(local,plan.after,allowed);
+      if(!allowed())fail(retry);
+    }
     if(saved!==db.syncState || original!==nextState) await db.applySync(original,nextState,saved);
+    if(enableLibrary)prefs.setStringPref(pref+"library","kivo");
     options.apply(state.settings,preferences);
     if(update){
       const encrypted=await crypt(key,vault+"/"+target,bytes,true);
@@ -685,6 +794,7 @@
         prefs.setStringPref(pref+"last",String(session.last));
       return true;
     }catch(error){
+      if(error.canceled){record("Library review canceled");return false;}
       notice=error.notice||"Sync unavailable. Check folder access and encrypted files, then retry.";
       if(!review){
         nextRetry=Date.now()+Math.min(120000,10000*2**Math.min(failures++,4));
@@ -741,8 +851,9 @@
   }
   function resolve(keep){
     if(!review || busy) return false;
-    choices.set(review.token,keep);review=null;
-    return sync();
+    const {token,enableLibrary}=review;
+    choices.set(token,keep);review=null;
+    return enableLibrary?m.folderSync.enableLibrary():sync();
   }
   function resume(){return connect(checkpoint().folder,null,false,null,false,true);}
   function tick(){
@@ -752,7 +863,9 @@
     else if(remembered() && !paused()) resume();
     else render();
   }
+  m.confirmSync=confirmation;
   m.folderSync={connect,sync,pause,resolve,resume,
+    enableLibrary:()=>job(()=>pass(session,null,false,null,true)),
     destinations(key){
       if(other()) return db.syncOwner.CardFlows?.folderSync?.destinations(key)||[];
       return destinations(session?.peers||[],key);
@@ -892,7 +1005,10 @@
       const details=[parent,item.pin?"Pinned":"",item.accent,item.layout,
         item.xy?"Position "+item.xy.x+", "+item.xy.y:"",
         item.width||item.height?(item.width||"Auto")+" × "+(item.height||"Auto"):""].filter(Boolean);
-      return [label,item.title||item.name||"Untitled",details.join(" · "),item.url||item.body];
+      if(current.key.startsWith("place/")){
+        details.push(item.tags,item.note,item.later?"Read later":"",item.read?"Read":"Unread");
+      }
+      return [label,item.title||item.name||"Untitled",details.filter(Boolean).join(" · "),item.url||item.body];
     };
     const view=compareDialog(live?"Protect an open card":"Review changes",
       [describe("This profile",left),describe("Other profile",right)]);
@@ -904,6 +1020,8 @@
     add(right?"Use other version":page?"Accept closure":"Accept deletion",
       "Apply the other profile’s change here.",false);
     if(page && left && right) add("Keep both","Add the other page as a separate unpinned card.","both");
+    if(current.key.startsWith("place/")&&left?.url&&right?.url)
+      add("Keep both","Keep both bookmarks and their notes as separate entries.","both");
     view.show();
   }
   async function reviewMerge(before,after,peers){
@@ -1056,6 +1174,7 @@
           el(dialog,"p","Local workspaces and encrypted files stay in place. Kivo will forget the saved key."))) return;
         await forget();
         await db.applySync(db.data,db.data,"null");
+        prefs.clearUserPref(pref+"library");
         session=null;review=null;choices.clear();activity.length=0;
         prefs.clearUserPref(pref+"last");
         if(db.syncOwner===window) db.syncOwner=null;

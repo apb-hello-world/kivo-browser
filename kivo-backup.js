@@ -2,6 +2,7 @@
 // The version fixes the KDF parameters. Never persist the export password.
 (() => {
   const m=window.CardFlows, db=m.database, {el,action}=m;
+  const {captureLibrary,recoverLibrary}=ChromeUtils.importESModule("chrome://browser/content/LibrarySync.sys.mjs");
   const encoder=new TextEncoder(), magic=encoder.encode("KIVO1");
   async function crypt(input,password,encrypt) {
     if(!password) throw Error("Enter a backup password.");
@@ -22,7 +23,9 @@
   }
   async function exportFile(path,password) {
     await db.flush();
-    const data=db.data,files=m.files.unique(JSON.parse(data));
+    const state=JSON.parse(db.data),files=m.files.unique(state);
+    state.library=await captureLibrary();
+    const data=JSON.stringify(state);
     const bytes=await crypt(encoder.encode(data),password,true);
     const tmpPath=path+"."+crypto.randomUUID()+".tmp";
     if(!files.length) return IOUtils.write(path,bytes,{tmpPath,flush:true});
@@ -138,6 +141,9 @@
     const state=JSON.parse(data);
     if(!confirmed && !confirmRestore(state)) return;
     await db.recover(data);
+    if(state.library?.length && await m.confirmSync("Recover Library?","Add recovered copies",box=>{
+      el(box,"p","Add bookmarks in a separate Recovered Library folder and copy collections and saved flows? Existing items stay intact. Active bookmark sync can share these copies.");
+    }))await recoverLibrary(state.library);
     if(state.settings && Object.keys(state.settings).length &&
         Services.prompt.confirm(window,"Kivo settings","Also apply this backup’s appearance, shortcuts and browsing preferences to this profile?")) {
       m.importPreferences(state.settings);
@@ -160,7 +166,7 @@
       });
     }
     el(section,"h3","Local snapshots");
-    el(section,"small","Saved in this profile when changes are made, at most once an hour. Older snapshots rotate automatically.");
+    el(section,"small","Includes workspaces and Library bookmarks, collections and saved flows. Automatic snapshots rotate hourly when changes are made. A merge can also create a snapshot.");
     const label=el(section,"label","Snapshots to keep (1–100)");
     const count=el(label,"input");
     count.type="number";count.min="1";count.max="100";

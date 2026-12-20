@@ -19,6 +19,10 @@
     p.getBoolPref("services.sync.engine.addons",true);
   const requestedFx=()=>p.getBoolPref(key+"useFirefox",false);
   const extensions=()=>!requestedFx() && !firefox() && p.getBoolPref(key+"extensions",false);
+  const fxBooks=()=>!!p.getStringPref("services.sync.username","") &&
+    p.getBoolPref("services.sync.engine.bookmarks",true);
+  const booksEnabled=()=>!fxBooks()&&p.getStringPref(key+"library","off")==="kivo";
+  let books,bookInfo,manageBooks;
   function preferences(state,prior,replicas,device){
     if(!syncPrefs()) return null;
     const result={};
@@ -200,6 +204,14 @@
   let connected=false,blocked=false;
   function paint(){
     if(!panel) return;
+    books.value=fxBooks()?"firefox":p.getStringPref(key+"library","off");
+    books.disabled=working||blocked;
+    books.querySelector('[value="kivo"]').disabled=!connected||fxBooks();
+    manageBooks.hidden=books.value!=="firefox";
+    bookInfo.textContent=fxBooks()?"Firefox Sync manages bookmarks. Turn off Bookmarks there before choosing Kivo.":
+      books.value==="firefox"?"Enable Bookmarks in Firefox Sync. Kivo Library details stay local.":
+      booksEnabled()?"Bookmarks, folders, collections, tags, notes, Read later and saved flows. History and routing stay local.":
+      connected?"Choose Kivo Sync to review your Library before merging.":"Unlock folder sync to review and share your Library.";
     settings.value=syncPrefs()?"kivo":"off";
     provider.value=firefox()||requestedFx()?"firefox":extensions()?"kivo":"off";
     settings.disabled=provider.disabled=working||blocked;
@@ -226,9 +238,24 @@
     };
     settings=select("Kivo settings","settings",{kivo:"Kivo Sync",off:"Local only"});
     el(panel,"small","Sidebar behavior and edge, appearance, shortcuts and canvas controls. Window sizes, sleep, startup, Trash and backups stay local.");
+    const openFx=()=>window.openPreferences("paneSync");
+    books=select("Bookmarks & Library","bookmarks",{off:"Local only",kivo:"Kivo Sync",firefox:"Firefox Sync…"});
+    bookInfo=el(panel,"small");
+    manageBooks=action(panel,"Manage Firefox bookmarks sync",openFx);
+    books.onchange=async()=>{
+      const choice=books.value;
+      if(choice==="kivo"&&!fxBooks()){
+        if(!active()){paint();return;}
+        await m.folderSync.enableLibrary();
+      }else{
+        p.setStringPref(key+"library",choice==="firefox"?"firefox":"off");
+        if(choice==="firefox"||fxBooks())openFx();
+        if(active())sync();
+      }
+      paint();
+    };
     provider=select("Extensions","extensions",{off:"Local only",kivo:"Kivo Sync",firefox:"Firefox Sync…"});
     info=el(panel,"small");
-    const openFx=()=>window.openPreferences("paneSync");
     fxButton=action(panel,"Manage Firefox Sync",openFx);
     review=action(panel,"Review extensions",()=>install(confirm,active));
     review.id="sync-review-extensions";
@@ -252,5 +279,6 @@
   }
   m.syncOptions={setup,apply,preferences,inventory,scan,
     render(on,busy){connected=on;blocked=busy;paint();},
-    enabled:()=>[syncPrefs(),extensions()]};
+    booksEnabled,fxBooks,
+    enabled:()=>[syncPrefs(),extensions(),booksEnabled(),fxBooks()]};
 })();
