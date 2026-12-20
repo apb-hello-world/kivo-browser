@@ -23,6 +23,9 @@ try {
     if (!$source.Contains($anchor)) {throw "Upstream hook changed in $path"}
     [IO.File]::WriteAllText($full,$source.Replace($anchor,$line + "`n" + $anchor))
   }
+  # Only normal Kivo windows with a working PUBLIC download list replace the panel.
+  Add-FlyHook 'browser/components/downloads/DownloadsCommon.sys.mjs' '    let shouldOpenDownloadsPanel =' '    if (!this._isPrivate && browserWin.CardFlows?.library?.handlesDownloads) return;'
+  Add-FlyHook 'browser/base/content/browser-commands.js' '      PlacesCommandHook.showPlacesOrganizer("Downloads");' '      if (window.CardFlows?.library?.handlesDownloads) return window.CardFlows.library.open("Downloads");'
   Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' "        content/browser/fly-mode.js (content/fly-mode.js)`n        content/browser/fly-mode.css (content/fly-mode.css)"
   Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' '        content/browser/live-cards.js (content/live-cards.js)'
   Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' '        content/browser/flows.js (content/flows.js)'

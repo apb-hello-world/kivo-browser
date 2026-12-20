@@ -2,7 +2,7 @@
 
 Connect two Preview 39 profiles to the same encrypted sync folder and unlock them. Under Settings → Sync, give each profile a recognizable name. A device here means a browser profile, so two profiles on one PC can test the whole workflow.
 
-1. Choose **Send test link** beside another profile. On the receiving profile, look above New card in the Cards sidebar. Open the link, save it for later, or dismiss the notification.
+1. Choose **Send test link** beside another profile. On the receiving profile, look above New card in the Cards sidebar. Click the notification body or Open to visit the page. The inbox icon opens Received. You can also save the link for later or dismiss the notification.
 2. Open **Library → Received**. Dismissing a notification leaves its link here. You can open it, bookmark it, save it for later, add it to a flow, or remove it from the inbox.
 3. Right-click a web card or a webpage link, or open a bookmark's menu, and choose the device. With three or more profiles, you can also send to **All other devices**. Only eligible HTTP and HTTPS addresses are offered. Check the address before sending.
 4. Try closing the receiving profile before sending. Reopen and unlock it to collect pending links. The sender needs to complete a sync to publish the link. Uncollected links expire after 30 days. Each sender can queue up to 200 deliveries, counting each recipient separately.
@@ -14,6 +14,12 @@ Kivo groups rapid edits for about three seconds, with a five-second limit before
 Active profiles report their sync time about every five minutes. Last seen uses the profile file's modification time. Neither timestamp guarantees the device is online.
 
 **Forget** hides a peer locally, stops incoming links from it and drops pending sends to it. **Show forgotten devices** restores hidden peers. Forgetting a peer does not revoke access to the shared vault. **Forget saved key** disables automatic unlock on this profile.
+
+## Downloads and page menus
+
+In regular Kivo windows, Ctrl+J opens Library → Downloads. The Cards sidebar keeps completed transfers until dismissed or removed from the list. An insecure download offers Remove file and, when permitted, Allow download. Other safety verdicts can require additional review. Private browsing, repeated-download protection and file picker dialogs retain their native handling. Hover over a timed notification or focus its controls to pause the countdown.
+
+Right-click a webpage link to open it in Peek or a Kivo split card. Container selection still uses Gecko's container identities. Peek replaces the link mini window. The separate experimental page-section mini window is hidden.
 
 ## Storage
 

@@ -99,6 +99,54 @@
     if (e.target.closest?.("#flow-dock,#pins-sidebar,#pins-edge")) dismiss();
   },true);
 
+  // Use Gecko's eligibility checks, principals, container and referrer handling.
+  // The same keep path as Peek creates a real Kivo group including its layout.
+  const menuItem=(id,label,fn)=>{
+    const entry=document.createXULElement("menuitem");
+    entry.id=id;entry.setAttribute("label",label);
+    entry.addEventListener("command",()=>fn(window.gContextMenu));
+    return entry;
+  };
+  function fromLink(ctx,split){
+    if(!ctx||!/^https?:\/\//i.test(ctx.linkURL))return;
+    const source=gBrowser.getTabForBrowser(ctx.browser);
+    if(!source||!m.find(source))return;
+    const params=ctx._openLinkInParameters({userContextId:m.context(source)});
+    if(m.openPeek(ctx.browser,ctx.linkURL,params)&&split)keep("split");
+  }
+  const peek=menuItem("kivo-peek-link","Open link in Peek",ctx=>fromLink(ctx,false));
+  const split=menuItem("kivo-split-link","Open link in split card",ctx=>fromLink(ctx,true));
+  let destination;
+  const send=menuItem("kivo-send-link","Send link to device…",()=>{
+    if(destination)m.library?.sendLink(destination);
+  });
+  window.addEventListener("popupshowing",event=>{
+    if(event.target.id!=="contentAreaContextMenu")return;
+    const ctx=window.gContextMenu;
+    const get=id=>document.getElementById("context-"+id);
+    if(!ctx||!ctx.shouldDisplay)return;
+    const anchor=get("openlinkincontainertab");
+    const newCard=get("openlinkintab");
+    newCard.removeAttribute("data-l10n-id");
+    newCard.setAttribute("label","Open link in new card");
+    if(!peek.isConnected)newCard.after(peek,split,send);
+    const link=(!anchor.hidden||!get("openlinkintab").hidden)&&/^https?:\/\//i.test(ctx.linkURL);
+    peek.hidden=split.hidden=!link||!!m.peek||!m.find(gBrowser.getTabForBrowser(ctx.browser));
+    for(const id of ["openlinkminiwindow","use-mini-window","openlinkinsplitview","sep-splitview",
+      "sendlinktodevice","sep-sendlinktodevice","sendpagetodevice","sep-sendpagetodevice"]){
+      const entry=get(id);
+      if(entry)entry.hidden=true;
+    }
+    const containers=get("openlinkinusercontext-menu");
+    containers.removeAttribute("data-l10n-id");
+    containers.setAttribute("label","Open card in container");
+    const page=!ctx.onLink&&!ctx.onImage&&!ctx.onVideo&&!ctx.onAudio&&!ctx.onTextInput&&!ctx.isContentSelected;
+    destination=link?{url:ctx.linkURL,title:ctx.linkTextStr}:page?
+      {url:ctx.browser.currentURI.spec,title:ctx.browser.contentTitle}:null;
+    send.hidden=!destination||!m.folderSync?.devices().length||!m.portableURL(destination.url);
+    send.setAttribute("label",link?"Send link to device…":"Send page to device…");
+  });
+
   m.openPeek=(browser,href,params)=>{
     const source=gBrowser.getTabForBrowser(browser);
     if (!m.ready || m.peek || !source || !m.find(source) || source.closing ||

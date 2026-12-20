@@ -56,6 +56,9 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT, ignore_cleanup_errors=True) as t
             links = inbox(b)
             assert len(links)==1 and links[0]["name"]=="Desktop" and links[0]["url"].endswith("/source"), links
             wait(b, "document.querySelector('.kl-delivery')")
+            b("document.querySelector('.kl-delivery .kl-link').click()")
+            wait(b, "!document.querySelector('.kl-delivery') && gBrowser.selectedBrowser.currentURI.spec.endsWith('/source')")
+            assert len(inbox(b))==1
             b("m.library.open('Received')")
             wait(b, "document.querySelector('.kl-received')")
             b("document.querySelector('.kl-received [aria-label=\"Remove from Received\"]').click()")

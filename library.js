@@ -315,6 +315,43 @@ function routing(root){
     button(row,"trash","",()=>{state.rules.splice(i,1);saveLibrary();},"","Remove rule");
   });
 }
+function blocked(d){return !!(d.hasBlockedData||d.error?.becauseBlocked);}
+function transferState(d){
+  if(blocked(d))return d.error?.reputationCheckVerdict==="Insecure"?"Insecure download blocked":"Download blocked";
+  if(d.succeeded)return "Download complete";
+  if(d.error)return "Download failed";
+  if(d.stopped)return !d.canceled||d.hasPartialData||paused.has(d)?"Paused":"Download canceled";
+  return "Downloading";
+}
+function blockActions(row,d){
+  const error=d.error;
+  const insecure=error?.reputationCheckVerdict==="Insecure";
+  const canAllow=()=>d.error===error&&d.hasBlockedData&&error?.becauseBlockedByReputationCheck&&
+    !error.becauseBlockedByParentalControls&&!error.becauseBlockedByContentAnalysis&&
+    Services.prefs.getBoolPref("browser.safebrowsing.allowOverride",true);
+  const reason=insecure?"An insecure connection could let someone change this file.":error?.becauseBlockedByParentalControls?
+    "Blocked by parental controls.":error?.becauseBlockedByContentAnalysis?"Blocked by your organization.":
+    "This file may be unsafe. "+(error?.reputationCheckVerdict||"");
+  el(row,"small",reason,"kl-warning");
+  const remove=async()=>{
+    if(d.error!==error||!blocked(d))return;
+    if(d.hasBlockedData)await d.confirmBlock();
+    await list.remove(d);
+    await d.finalize(true);
+  };
+  button(row,null,"Remove file",remove);
+  if(canAllow())button(row,null,insecure?"Allow download":"Review warning…",async()=>{
+    if(!canAllow())return;
+    if(!insecure){
+      const {DownloadsCommon}=ChromeUtils.importESModule("moz-src:///browser/components/downloads/DownloadsCommon.sys.mjs");
+      const choice=await DownloadsCommon.confirmUnblockDownload({window,dialogType:"chooseUnblock",
+        verdict:error.reputationCheckVerdict,becauseBlockedByReputationCheck:true});
+      if(choice==="confirmBlock")return remove();
+      if(choice!=="unblock"||!canAllow())return;
+    }
+    await d.unblock();
+  });
+}
 function downloadRow(parent,d){
   const box=el(parent,"article",null,"kl-box");
   box.libraryItem=d;
@@ -322,11 +359,17 @@ function downloadRow(parent,d){
   const status=el(box,"p");
   const bar=el(box,"progress");bar.max=100;
   function update(){
-    status.textContent=(d.succeeded?"Completed":d.error?"Failed":d.canceled?"Paused":d.hasProgress?d.progress+"%":"Downloading")+" · "+(d.currentBytes/1048576).toFixed(1)+" MB";
+    status.textContent=(d.succeeded?"Completed":!d.stopped&&d.hasProgress?d.progress+"%":transferState(d))+" · "+(d.currentBytes/1048576).toFixed(1)+" MB";
     bar.hidden=d.succeeded;if(d.hasProgress)bar.value=d.progress;
   }
-  update();update.stopped=d.stopped;progress.set(d,update);
+  update();update.state=transferState(d);progress.set(d,update);
   const row=el(box,"div",null,"kl-row");
+  if(blocked(d)){
+    bar.hidden=true;
+    row.classList.add("kl-blocked");
+    blockActions(row,d);
+    return;
+  }
   if(d.succeeded){
     button(row,"folder","Show in folder",()=>d.showContainingDirectory());
     button(row,"plus","Add to canvas",async()=>{
@@ -367,18 +410,6 @@ function sendLink(x){
     el(box,"small","Links travel in the shared encrypted folder. Anyone with access to the unlocked vault can read them.");
   });
 }
-const sendEntry=document.createXULElement("menuitem");
-let selectedLink;
-sendEntry.addEventListener("command",()=>{if(selectedLink)sendLink(selectedLink);});
-sendEntry.id="kivo-send-link";
-sendEntry.setAttribute("label","Send link to device…");
-window.addEventListener("popupshowing",e=>{
-  if(e.target.id!=="contentAreaContextMenu")return;
-  if(!sendEntry.isConnected)document.getElementById("context-openlinkintab")?.after(sendEntry);
-  const ctx=window.gContextMenu,url=ctx?.linkURL,title=ctx?.linkTextStr;
-  sendEntry.hidden=!ctx?.onLink||!m.portableURL(url)||!delivery.devices().length;
-  selectedLink=sendEntry.hidden?null:{url,title};
-});
 async function saveReceived(x,later=false){
   const found=await P.bookmarks.fetch({url:x.url});
   editBookmark(found?{...found,url:x.url}:null,later,x);
@@ -388,12 +419,13 @@ function notifyReceived(x){
   if(alerts.has(key))return;
   const clear=()=>{row.remove();alerts.delete(key);};
   const {row}=notice("Received from "+x.name,new URL(x.url).hostname+" · "+x.title,()=>{
-    clear();open("Received");choose("Received");
+    openPage(x.url);clear();
   });
   row.classList.add("kl-delivery");
   alerts.set(key,row);
   const buttons=el(row,"div",null,"kl-row");
-  button(buttons,"out","Open",()=>{clear();openPage(x.url);});
+  button(buttons,"out","Open",()=>{openPage(x.url);clear();});
+  button(buttons,"drawer","",()=>{clear();open("Received");choose("Received");},"","View Received");
   button(buttons,"clock","Read later",()=>{clear();return saveReceived(x,true);});
   button(buttons,"x","",clear,"","Dismiss");
 }
@@ -432,8 +464,26 @@ function expire(row){
   row.classList.add("kl-timed");
   button(row,"x","",()=>row.remove(),"","Dismiss");
   const bar=el(row,"i");
-  bar.style.animationDuration="5.5s";
-  setTimeout(()=>row.remove(),5500);
+  let remaining=5500,start,timeout;
+  const resume=()=>{
+    if(timeout||row.matches(":hover,:focus-within"))return;
+    start=performance.now();
+    bar.style.animationPlayState="running";
+    timeout=setTimeout(()=>row.remove(),remaining);
+  };
+  const pause=()=>{
+    if(!timeout)return;
+    clearTimeout(timeout);timeout=null;
+    remaining=Math.max(0,remaining-(performance.now()-start));
+    bar.style.animationPlayState="paused";
+  };
+  bar.style.animationDuration=remaining+"ms";
+  bar.style.animationPlayState="paused";
+  row.addEventListener("mouseenter",pause);
+  row.addEventListener("mouseleave",resume);
+  row.addEventListener("focusin",pause);
+  row.addEventListener("focusout",()=>queueMicrotask(resume));
+  resume();
 }
 function saved(label,text,key,group=""){
   const {row}=notice(label,text,()=>{row.remove();open(key);choose(key,group);});
@@ -456,37 +506,45 @@ function pauseDownload(d){
   return d.cancel();
 }
 async function resumeDownload(d){
+  if(blocked(d))return;
   paused.delete(d);
   // Gecko reports both failed and canceled transfers to our list observer.
   try{await d.start();}catch(error){if(!d.canceled&&!d.error)throw error;}
 }
 function transfer(d,initial=false){
-  const stopped=d.stopped;
-  if(!stopped)finished.delete(d);
-  const done=d.succeeded||d.error||d.canceled&&!d.hasPartialData&&!paused.has(d);
+  const state=transferState(d);
+  if(!d.stopped||blocked(d))finished.delete(d);
+  const done=d.stopped&&!blocked(d)&&(d.succeeded||d.error||state==="Download canceled");
   let item=transfers.get(d);
-  if(!item&&stopped&&done&&(initial||finished.has(d))){finished.add(d);return;}
+  if(!item&&done&&(initial||finished.has(d))){finished.add(d);return;}
   if(!item){
     item=notice("",PathUtils.filename(d.target.path),()=>{open("Downloads");choose("Downloads");});
-    item.bar=el(item.row,"progress");item.bar.max=100;
-    item.toggle=button(item.row,null,"",async()=>{
-      if(d.stopped)await resumeDownload(d);else await pauseDownload(d);
-    },"","Pause");
     transfers.set(d,item);
   }
-  const {title,row,toggle,bar}=item;
-  if(stopped&&done){
-    finished.add(d);
-    transfers.delete(d);bar.remove();toggle.remove();
-    title.textContent=d.succeeded?"Download complete":d.error?"Download failed":"Download canceled";
-    expire(row);return;
+  const {title,row}=item;
+  title.textContent=state+(!d.stopped&&d.hasProgress?" · "+d.progress+"%":"");
+  if(item.state!==state||item.blockedData!==d.hasBlockedData){
+    item.state=state;item.blockedData=d.hasBlockedData;
+    const link=row.querySelector(".kl-link");
+    row.replaceChildren(link);
+    row.classList.toggle("kl-blocked",blocked(d));
+    item.bar=null;
+    if(blocked(d)){
+      blockActions(row,d);
+    }else{
+      if(!done){
+        item.bar=el(row,"progress");item.bar.max=100;
+        button(row,d.stopped?"play":"pause","",()=>d.stopped?resumeDownload(d):pauseDownload(d),"",d.stopped?"Resume":"Pause");
+      }else{
+        if(d.succeeded)button(row,"folder","",()=>d.showContainingDirectory(),"","Show in folder");
+        if(d.error)button(row,"play","",()=>resumeDownload(d),"","Retry");
+        button(row,"x","",()=>{finished.add(d);transfers.delete(d);row.remove();},"","Dismiss");
+      }
+    }
   }
-  title.textContent=(stopped?"Paused":"Downloading")+(d.hasProgress?" · "+d.progress+"%":"");
-  if(d.hasProgress)bar.value=d.progress;else bar.removeAttribute("value");
-  const label=stopped?"Resume":"Pause";
-  if(toggle.title!==label||!toggle.firstChild){
-    toggle.replaceChildren();icon(toggle,stopped?"play":"pause");
-    toggle.setAttribute("aria-label",toggle.title=label);
+  if(item.bar){
+    if(d.hasProgress)item.bar.value=d.progress;
+    else item.bar.removeAttribute("value");
   }
 }
 let initializing=true;
@@ -505,7 +563,7 @@ const observer={
     transfer(d);
     if(!active||section!=="Downloads")return;
     const update=progress.get(d);
-    if(update&&update.stopped!==d.stopped)schedule();
+    if(update&&update.state!==transferState(d))schedule();
     else update?.();
   }
 };
@@ -514,6 +572,7 @@ async function observeDownloads(){
   list=await Downloads.getList(Downloads.PUBLIC);
   if(window.closed)return;
   await list.addView(observer);initializing=false;
+  document.documentElement.setAttribute("kivo-downloads","");
 }
 const downloadsReady=observeDownloads().catch(failure);
 async function reload(){
@@ -887,7 +946,7 @@ function context({key,group},item,divider){
         submit("Clear history",async()=>{await P.history.clear();await reload();});
       }));
     }else if(key==="Downloads"){
-      const resumable=d=>d.stopped&&d.canceled&&!d.succeeded&&!d.error&&(d.hasPartialData||paused.has(d));
+      const resumable=d=>!blocked(d)&&d.stopped&&d.canceled&&!d.succeeded&&!d.error&&(d.hasPartialData||paused.has(d));
       const batch=async(test,fn)=>Promise.all((await list.getAll()).filter(test).map(fn));
       add("pause","Pause all downloads",()=>batch(d=>!d.stopped,pauseDownload),downloads.some(d=>!d.stopped));
       add("resume","Resume all downloads",()=>batch(resumable,resumeDownload),downloads.some(resumable));
@@ -936,7 +995,7 @@ function reuse(parent){
   },180);
   return true;
 }
-m.library={sendLink,notifyReceived,icon,context,saveFlow,mountNotices,bookmarkCard,canBookmark:t=>!!spec(t),render,reuse,open,close,minimize,get active(){return active;},get expanded(){return active&&expanded;},
+m.library={get handlesDownloads(){return !initializing;},sendLink,notifyReceived,icon,context,saveFlow,mountNotices,bookmarkCard,canBookmark:t=>!!spec(t),render,reuse,open,close,minimize,get active(){return active;},get expanded(){return active&&expanded;},
   openStartupLinks(){
     libraryReady.then(window.kivoOpenExternal,window.kivoOpenExternal);
   },

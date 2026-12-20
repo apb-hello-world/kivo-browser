@@ -166,3 +166,9 @@
 }
 @media(prefers-reduced-motion:reduce){.kl-notice i{animation:none}}
 .kl [hidden],#pins-sidebar .kl [hidden]{display:none!important}
+:root[kivo-downloads] #downloads-button{display:none!important}
+#pins-sidebar .kl-notice.kl-blocked{flex-wrap:wrap;padding:9px;gap:7px;border-color:#efb77170}
+#pins-sidebar .kl-notice.kl-blocked .kl-link{flex:1 0 100%;min-width:0;padding:0}
+.kl-warning{flex-basis:100%;color:#ffd396;font-size:12px;white-space:normal}
+#pins-sidebar .kl-notice.kl-blocked button:not(.kl-link){background:#ffffff10;font-size:12px}
+#pins-sidebar .kl-notice.kl-blocked button:not(.kl-link):hover{background:#ffffff25}
