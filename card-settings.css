@@ -259,3 +259,9 @@ input.kivo-check:focus-visible {outline:2px solid var(--mint,var(--card-text));o
 #sync-review .extension-option summary {color:var(--card-text);cursor:pointer;}
 #sync-review .extension-option details p {margin:6px 0;}
 #sync-review.extension-review .primary:disabled {opacity:.45;cursor:default;}
+#sync-review .sync-code{display:block;margin:14px 0;padding:16px;user-select:text;cursor:text;font:600 16px/1.75 monospace;letter-spacing:1px;color:var(--card-text);background:#0b1424;border:1px solid #ffffff24;border-radius:12px}
+#sync-review .remember-device{display:flex;align-items:center;gap:9px}
+#sync-review button:disabled{opacity:.6;cursor:wait}
+#settings-sync .sync-trust{padding:14px;background:#111c2c;border:1px solid #ffffff19;border-radius:12px;margin-bottom:10px}
+#settings-sync .sync-trust[hidden],#sync-review .remember-device[hidden]{display:none}
+#settings-sync button.sync-revoke{color:#ffb4a9}

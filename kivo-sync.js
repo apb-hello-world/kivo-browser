@@ -104,21 +104,33 @@
     packed.set(iv);packed.set(new Uint8Array(result),12);
     return packed;
   }
+  const rotated=encode.encode("KIVOS43"),headerLimit=65536;
+  const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
+  const group=str=>str.toUpperCase().match(/.{1,4}/g).join("-");
+  function recoveryBytes(value){
+    const str=value.toLowerCase().replace(/[\s-]/g,"");
+    if(!/^k43[a-f0-9]{64}$/.test(str))fail("Enter the full K43 recovery key.");
+    return Uint8Array.from(str.slice(3).match(/../g),v=>parseInt(v,16));
+  }
+  async function derive(password,bytes){
+    const material=await crypto.subtle.importKey("raw",encode.encode(password),"PBKDF2",false,["deriveBits"]);
+    return new Uint8Array(await crypto.subtle.deriveBits({name:"PBKDF2",salt:bytes.slice(7,23),hash:"SHA-256",iterations:600000},material,256));
+  }
   async function unlock(folder,password,create,saveKey=false,storedKey=null){
     const path=file(folder,marker);
     if(!storedKey && (!password || (create && password.length<12))) fail("Use at least 12 characters for a new sync passphrase.");
     if(create && (await IOUtils.getChildren(folder)).length) fail("Choose an empty folder when creating sync.");
-    const bytes=create?crypto.getRandomValues(new Uint8Array(23)):await read(path,256);
+    const bytes=create?crypto.getRandomValues(new Uint8Array(23)):await read(path,headerLimit);
     if(create) bytes.set(signature);
-    if(signature.some((v,i)=>bytes[i]!==v)) fail("This folder does not contain a Kivo vault.");
+    const modern=rotated.every((v,i)=>bytes[i]===v);
+    if(!modern && signature.some((v,i)=>bytes[i]!==v)) fail("This folder does not contain a Kivo vault.");
     let key=storedKey,secret;
     if(!key){
-      const material=await crypto.subtle.importKey("raw",encode.encode(password),"PBKDF2",false,["deriveBits"]);
-      const raw=new Uint8Array(await crypto.subtle.deriveBits({name:"PBKDF2",salt:bytes.slice(7,23),hash:"SHA-256",iterations:600000},material,256));
+      const raw=await derive(password,bytes);
       try{key=await aes(raw);if(saveKey) secret=raw.slice();}finally{raw.fill(0);}
     }
     try{
-      let vault,header=bytes;
+      let vault,header=bytes,epoch=0,required=[],store=folder;
       if(create){
         vault=id();
         const check=await crypt(key,marker,encode.encode(vault),true);
@@ -126,10 +138,18 @@
         await put(path,header,true);
       }else{
         try{vault=decode.decode(await crypt(key,marker,bytes.slice(23),false));}
-        catch{fail("Could not unlock this folder. Check your passphrase and the vault file.");}
+        catch{fail("Could not unlock this folder. Check your passphrase or recovery key. If access changed, pair again.");}
+        if(modern){
+          ({vault,epoch,required}=JSON.parse(vault));
+          if(!Number.isSafeInteger(epoch)||epoch<1||!Array.isArray(required))fail("Invalid vault generation.");
+          store=file(folder,"generation-"+hex(bytes.slice(7,23)));
+        }
       }
       if(!uuid.test(vault)) fail("Invalid sync vault.");
-      return {folder,key,vault,header,secret};
+      const saved=checkpoint();
+      if(saved?.vault===vault && (saved.epoch>epoch || saved.epoch===epoch && saved.generation && saved.generation!==hex(bytes.slice(7,23))))
+        fail("Older or conflicting vault generation. Check the folder before continuing.");
+      return {folder,store,key,vault,epoch,required,header,secret};
     }catch(error){secret?.fill(0);throw error;}
   }
 
@@ -443,7 +463,7 @@
       const a=r.data.asset;
       r.blob??=known.get(a.hash)||id();
       if(!uuid.test(r.blob)) fail("Invalid attachment identifier.");
-      const name=r.blob+".asset",path=file(s.folder,name);
+      const name=r.blob+".asset",path=file(s.store,name);
       index++;
       referenced.add(name);
       if(!s.verified.has(name)){
@@ -456,6 +476,7 @@
         }else{
           let bytes;
           try{bytes=await m.files.read(a);}catch{fail("An attachment is missing. Let the other profile finish uploading, then retry.");}
+          await verifyFolder(s);
           await put(path,await crypt(s.key,s.vault+"/"+name,bytes,true),true);
         }
         s.verified.add(name);
@@ -504,7 +525,7 @@
   async function verifyFolder(s){
     const path=file(s.folder,marker);
     if(!await IOUtils.exists(path)) fail("Sync folder unavailable. Reconnect the drive or restore the folder. Local changes are safe.");
-    if(!same([...await read(path,256)],[...s.header])) fail("The sync folder changed. Check the vault before continuing.");
+    if(!same([...await read(path,headerLimit)],[...s.header])) fail("Vault changed. Pause and lock, then pair again or enter the new passphrase.");
   }
   async function reviewLibrary(local,remote,joining){
     const {aliases,duplicates}=joining?library.matches(local,remote):{aliases:[],duplicates:[]};
@@ -657,7 +678,7 @@
     return {outgoing,receipts};
   }
   async function pass(s,approve,automatic=false,resolution=null,enableLibrary=false){
-    const {folder,key,vault}=s;
+    const {store:folder,key,vault}=s;
     await verifyFolder(s);
     await db.flush();
     const prior=checkpoint();
@@ -665,6 +686,7 @@
     const original=db.data;
     const device=prior?.device||s.device;
     const {names,stats,tags,entries}=await inventory(folder);
+    if(s.required.some(n=>!entries.has(n)))fail("Waiting for all rotated profiles to arrive.");
     const label=deviceName(device);
     const options=m.syncOptions;
     const enabled=options.enabled();
@@ -698,12 +720,12 @@
         catch{fail("A profile file could not be verified. Wait for the folder to finish updating or restore a known good copy.");}
         if(data.version!==1 || data.device+".replica"!==name || !Array.isArray(data.rows))
           fail("Unsupported sync data. No changes applied.");
-        cached={tag,mail:readMail(data),last:data.lastSync,library:data.library,preferences:data.preferences,extensions:data.extensions,icons:data.icons,rows:data.rows,legacy:!data.visits,visits:readVisits(data),
+        cached={tag,retired:!!data.retired,mail:readMail(data),last:data.lastSync,library:data.library,preferences:data.preferences,extensions:data.extensions,icons:data.icons,rows:data.rows,legacy:!data.visits,visits:readVisits(data),
           platform:typeof data.platform==="string"?data.platform.slice(0,24):"",label:typeof data.label==="string"?data.label.slice(0,40):""};
         s.cache.set(name,cached);
       }
       if(name===device+".replica") own=cached;
-      else peers.push({device:name.slice(0,-8),mail:cached.mail,last:cached.last,platform:cached.platform,visits:cached.visits,name:cached.label||"Profile "+name.slice(0,6),time:stats[i].lastModified});
+      else if(!cached.retired)peers.push({device:name.slice(0,-8),mail:cached.mail,last:cached.last,platform:cached.platform,visits:cached.visits,name:cached.label||"Profile "+name.slice(0,6),time:stats[i].lastModified});
       replicas.push(cached);
     }
     scope.peers=peers.filter(p=>!s.mail.hidden.includes(p.device));
@@ -771,13 +793,13 @@
     const books=plan?.checkpoint.rows;
     const mail=await exchange(s,peers);
     const lastSync=Date.now();
-    const update=!own || !Number.isSafeInteger(own.last) || lastSync-own.last>=300000 ||
+    const update=!own || own.retired || !Number.isSafeInteger(own.last) || lastSync-own.last>=300000 ||
       !same(mail,own.mail)||!same(books,own?.library)||!same(preferences,own?.preferences)||!same(published,own?.extensions)||!same(iconList,own?.icons)||!same(list,own?.rows)||own?.label!==label||own?.legacy||
       own?.platform!==platform||!same(visits,[...own.visits]);
     const bytes=update?encode.encode(json({version:1,device,label,platform,lastSync,mail,visits,preferences,extensions:published,icons:iconList,library:books,rows:list})):null;
     if(bytes && bytes.length+28>metaLimit) fail("Workspace exceeds the metadata limit. Sync paused.");
     const nextState=same(next,state)?original:json(next);
-    const saved=json({folder,vault,device,navigation:34,preferences,library:plan?.checkpoint??prior?.library,rows:list});
+    const saved=json({folder:s.folder,vault,epoch:s.epoch,generation:hex(s.header.slice(7,23)),device,navigation:34,preferences,library:plan?.checkpoint??prior?.library,rows:list});
     const allowed=()=>!window.closed&&same(enabled,options.enabled())&&original===db.data;
     if(!allowed())fail(retry);
     if(plan&&(plan.changed||enableLibrary)){
@@ -855,6 +877,8 @@
     ui.badge.title="Kivo Sync · "+state;
     ui.badge.setAttribute("aria-label",ui.badge.title);
     ui.connect.hidden=!!saved;
+    ui.pair.hidden=ui.recover.hidden=running||!!other();
+    ui.trust.hidden=!session?.started||!!other();
     ui.unlock.hidden=!saved || running || !!other();
     ui.resume.hidden=ui.unlock.hidden || !auto;
     ui.pause.hidden=ui.now.hidden=!running;
@@ -862,7 +886,7 @@
     ui.disconnect.hidden=!!other();
     ui.forget.hidden=!auto || !!other();
     ui.remember.hidden=!windows || !running || auto;
-    ui.memory.textContent=auto?"Remembered on this Windows account":"Passphrase required after restart";
+    ui.memory.textContent=auto?"Remembered on this Windows account":"Unlock or pair again after restart";
     ui.compare.hidden=!review;
     for(const b of ui.section.querySelectorAll("button")) b.disabled=busy || (b===ui.now && !!review);
     m.syncOptions.render(running,busy || !!other());
@@ -884,6 +908,7 @@
         }
       },"sync-test-link").disabled=busy;
       action(controls,"Forget…",()=>forgetPeer(peer),"sync-hide-peer").disabled=busy;
+      action(controls,"Remove access…",()=>job(()=>rotate(session,peer)),"sync-revoke").disabled=busy||!!review;
     }
     if(session?.mail?.hidden.length){
       action(ui.peers,"Show forgotten devices ("+session.mail.hidden.length+")",async()=>{
@@ -926,25 +951,25 @@
       return false;
     }finally{busy=false;progress="";render();}
   }
-  async function resumeKey(){
+  async function resumeKey(raw=false){
     try{
       const bytes=await keyStore().asyncDecryptBytes(keyLabel(checkpoint()),remembered());
-      try{return await aes(new Uint8Array(bytes));}finally{bytes.fill(0);}
+      try{return raw?new Uint8Array(bytes):await aes(new Uint8Array(bytes));}finally{bytes.fill(0);}
     }catch{
       prefs.setBoolPref(pref+"paused",true);
       fail("Windows could not unlock sync. Enter the passphrase or forget this device.");
     }
   }
-  function connect(folder,password,create,approve=reviewMerge,saveKey=false,resuming=false){
+  function connect(folder,password,create,approve=reviewMerge,saveKey=false,resuming=false,provided=null){
     return job(async()=>{
       if(session) fail("Pause the current session first.");
       db.syncOwner=window;
       let secret;
       try{
         if(!create && !await IOUtils.exists(file(folder,marker))) fail("Sync folder unavailable. Reconnect the drive or restore the folder.");
-        const stored=resuming?await resumeKey():null;
+        const stored=provided?await aes(provided):resuming?await resumeKey():null;
         const unlocked=await unlock(folder,password,create,windows && saveKey,stored);
-        secret=unlocked.secret;delete unlocked.secret;
+        secret=provided&&saveKey&&windows?provided.slice():unlocked.secret;delete unlocked.secret;
         if(checkpoint() && unlocked.vault!==checkpoint().vault) fail("Different vault found. Restore the original sync folder.");
         if(window.closed) fail(retry);
         if(!resuming && !secret && remembered()) await forget();
@@ -991,7 +1016,7 @@
     else render();
   }
   m.confirmSync=confirmation;
-  m.folderSync={connect,sync,pause,resolve,resume,send,
+  m.folderSync={connect,sync,pause,resolve,resume,send,recover,
     devices:()=>other()?ownerSync()?.devices()||[]:visiblePeers(session).map(({device,name,platform})=>({device,name,platform})),
     async received(){return (await localMailbox())?.received||[];},
     async dismiss(x){
@@ -1046,7 +1071,7 @@
       const wait=fn("WaitForSingleObject",u,ptr,u);
       const next=fn("FindNextChangeNotification",c.int,ptr);
       close=fn("FindCloseChangeNotification",c.int,ptr);
-      const h=fn("FindFirstChangeNotificationW",ptr,str,c.int,u)(s.folder,0,0x19);
+      const h=fn("FindFirstChangeNotificationW",ptr,str,c.int,u)(s.store,0,0x19);
       if(h.isNull()||c.cast(h,c.intptr_t).value.toString()==="-1")return dispose();
       handle=h;
       stopWatch=dispose;
@@ -1263,7 +1288,208 @@
     });
     return approved && start;
   }
-  async function setup(rememberOnly=false){
+  // A recovery key is a paper copy of this generation's key. Never put
+  // the formatted value in sync state, activity, or the shared directory.
+  async function accessBytes(s){
+    await verifyFolder(s);
+    let bytes;
+    if(remembered())bytes=await resumeKey(true);
+    else{
+      const r=await m.passwordDialog({id:"sync",title:"Confirm access",
+        description:"Unlock sensitive device controls for this operation.",
+        label:"Current passphrase or K43 recovery key",submit:"Continue"});
+      if(!r)return;
+      bytes=/^K43-[a-f0-9-]{79}$/i.test(r.password)?recoveryBytes(r.password):await derive(r.password,s.header);
+    }
+    try{
+      const check=await unlock(s.folder,null,false,false,await aes(bytes));
+      if(check.vault!==s.vault||!same([...check.header],[...s.header]))fail(retry);
+      return bytes;
+    }catch(e){bytes.fill(0);throw e;}
+  }
+  async function recover(folder,code,save=false,approve=reviewMerge){
+    const raw=recoveryBytes(code);
+    try{return await connect(folder,null,false,approve,save,false,raw);}
+    finally{raw.fill(0);}
+  }
+  async function saveSheet(s,code){
+    const fp=Cc["@mozilla.org/filepicker;1"].createInstance(Ci.nsIFilePicker);
+    fp.init(window.browsingContext,"Save printable recovery key outside sync",Ci.nsIFilePicker.modeSave);
+    fp.defaultString="Kivo recovery key.txt";
+    fp.appendFilter("Text file","*.txt");
+    if(await new Promise(done=>fp.open(done))===Ci.nsIFilePicker.returnCancel)return "";
+    const dir=Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
+    dir.initWithPath(s.folder);dir.normalize();
+    const parent=fp.file.parent;parent.normalize();
+    if(parent.equals(dir)||dir.contains(parent)||!fp.file.leafName.toLowerCase().endsWith(".txt"))
+      return "Choose a .txt file outside your sync folder.";
+    await verifyFolder(s);
+    const sheet=["Kivo Sync recovery key",new Date().toISOString().slice(0,10),"",
+      code,"","Keep private. Anyone with this key and the encrypted folder can read your data.",
+      "In Kivo Settings > Sync, choose Recover with key and select the encrypted folder.",
+      "Replace this sheet after rotating the key. Keep a separate backup of the folder."];
+    await IOUtils.write(fp.file.path,encode.encode(sheet.join("\r\n")),{mode:"create",flush:true});
+    return "Saved. Print the file and keep it somewhere private.";
+  }
+  async function recovery(s,provided){
+    const bytes=provided||await accessBytes(s);
+    if(!bytes)return;
+    try{
+      const code="K43-"+group(hex(bytes));
+      if(!await confirmation("Save your recovery key","Verify saved copy",d=>{
+        el(d,"p","This key unlocks the whole vault. Write it down or save it in a password manager outside this folder. Never share it with support.");
+        el(d,"strong",code,"sync-code");
+        el(d,"p","Keep a separate backup of the encrypted folder. Losing the folder cannot be fixed with this key.");
+        const save=action(d,"Save printable key (.txt)…",async()=>{
+          save.disabled=true;
+          try{status.textContent=await saveSheet(s,code);}
+          catch{status.textContent="Could not save. Choose a new file in a private folder.";}
+          finally{save.disabled=false;}
+        });
+        const status=el(d,"small","This saves an unencrypted file. Choose a private location.");
+        status.setAttribute("role","status");
+      }))return;
+      const result=await m.passwordDialog({id:"sync",title:"Verify recovery key",
+        description:"Enter the key from your saved copy to check that it unlocks this vault.",
+        label:"Recovery key",submit:"Verify key"});
+      if(!result)return;
+      const check=recoveryBytes(result.password);
+      try{
+        await verifyFolder(s);
+        await unlock(s.folder,null,false,false,await aes(check));
+        record("Recovery key verified");
+        await confirmation("Recovery key verified","Done",d=>el(d,"p","Your saved copy unlocks the current vault. Replace it after any key rotation."));
+      }finally{check.fill(0);}
+    }finally{if(!provided)bytes.fill(0);}
+  }
+  const rsa={name:"RSA-OAEP",hash:"SHA-256"};
+  const fingerprint=async data=>hex(new Uint8Array(await crypto.subtle.digest("SHA-256",data))).slice(0,32);
+  async function approvePair(s){
+    const r=await m.passwordDialog({id:"sync",title:"Approve a new device",
+      description:"Enter the code shown directly on your other device. Never use a code sent by someone else. This grants full vault access.",
+      label:"Pairing code",submit:"Approve device"});
+    if(!r)return;
+    const code=r.password.toLowerCase().replace(/[\s-]/g,"");
+    if(!/^[a-f0-9]{32}$/.test(code))fail("Check the pairing code.");
+    const path=file(s.folder,code+".request");
+    if(!await IOUtils.exists(path))fail("Pairing request missing. Wait for the shared folder to update and retry.");
+    const data=await read(path,2048);
+    if(await fingerprint(data)!==code)fail("Pairing code mismatch.");
+    const request=JSON.parse(decode.decode(data));
+    const valid=()=>request.expires>Date.now() && request.expires<=Date.now()+660000 &&
+      request.header===hex(s.header.slice(0,23));
+    if(!valid())fail("Pairing expired or belongs to another vault. Request a new code.");
+    const pub=await crypto.subtle.importKey("spki",Uint8Array.from(request.key),rsa,false,["encrypt"]);
+    if(pub.algorithm.modulusLength!==3072)fail("Invalid pairing key.");
+    const bytes=await accessBytes(s);
+    if(!bytes)return;
+    try{
+      const wrapped=await crypto.subtle.encrypt({name:rsa.name,label:s.header},pub,bytes);
+      await verifyFolder(s);
+      if(!valid())fail("Pairing expired.");
+      await put(file(s.folder,code+".answer"),new Uint8Array(wrapped),true);
+      record("Pairing approved");
+    }finally{bytes.fill(0);}
+  }
+  async function pair(folder){
+    const header=await read(file(folder,marker),headerLimit);
+    const keys=await crypto.subtle.generateKey({...rsa,modulusLength:3072,publicExponent:new Uint8Array([1,0,1])},false,["encrypt","decrypt"]);
+    const key=Array.from(new Uint8Array(await crypto.subtle.exportKey("spki",keys.publicKey)));
+    const expires=Date.now()+600000;
+    const data=encode.encode(json({key,expires,header:hex(header.slice(0,23))}));
+    const code=await fingerprint(data);
+    const request=file(folder,code+".request"),answer=file(folder,code+".answer");
+    await put(request,data,true);
+    try{
+      let save,dialog;
+      const result=confirmation("Pair with a trusted device","Finish pairing",d=>{
+        dialog=d;
+        el(d,"p","On your unlocked device, open Settings → Sync → Approve device and enter this code. It expires in 10 minutes.");
+        el(d,"strong",group(code),"sync-code");
+        el(d,"p","After approval, wait for the folder to sync, then finish pairing here.");
+        const label=el(d,"label",null,"remember-device");
+        save=m.checkbox(label);save.checked=windows;label.hidden=!windows;
+        label.append("Remember this device on this Windows account");
+      });
+      const finish=dialog.querySelector(".primary");
+      finish.disabled=true;finish.textContent="Waiting for approval…";
+      const poll=setInterval(async()=>{
+        if(Date.now()>=expires){dialog.close();return;}
+        if(await IOUtils.exists(answer).catch(()=>false)){
+          finish.disabled=false;finish.textContent="Finish pairing";
+        }
+      },1000);
+      const yes=await result;
+      clearInterval(poll);
+      if(!yes)return;
+      if(Date.now()>=expires||!await IOUtils.exists(answer))fail("Approval unavailable. Start pairing again after the folder syncs.");
+      const raw=new Uint8Array(await crypto.subtle.decrypt({name:rsa.name,label:header},keys.privateKey,await read(answer,384)));
+      return {raw,save:save.checked};
+    }finally{
+      for(const path of [request,answer])await IOUtils.remove(path,{ignoreAbsent:true}).catch(()=>{});
+    }
+  }
+  // Publish the new header last. Readers see the old vault until every
+  // replica and encrypted attachment has been copied and checked.
+  async function rotate(s,peer){
+    if(!await confirmation(peer?"Remove "+peer.name+"?":"Rotate vault key?","Continue",d=>{
+      el(d,"p","Pause all other profiles and let folder replication finish first. Make a backup. Only rotate from one device.");
+      el(d,"p","All other profiles must pair again. Existing copies stay readable with the old key. Remove lost devices from your storage provider too.");
+      el(d,"p","This creates another encrypted copy in the same folder. Use a new passphrase and save a new recovery key.");
+    }))return;
+    const r=await m.passwordDialog({id:"sync",title:"Choose a new passphrase",
+      description:"Use a unique passphrase of at least 12 characters. Older versions of Kivo cannot join this vault afterward.",
+      label:"New passphrase",confirm:"Confirm passphrase",minLength:12,submit:"Rotate key"});
+    if(!r)return;
+    const old=await derive(r.password,s.header);
+    try{
+      let reused=false;
+      try{await crypt(await aes(old),marker,s.header.slice(23),false);reused=true;}catch{}
+      if(reused)fail("Choose a different passphrase.");
+    }finally{old.fill(0);}
+    await pass(s);
+    await db.snapshot();
+    const before=await inventory(s.store);
+    if(peer&&!before.names.includes(peer.device+".replica"))fail(retry);
+    const prefix=crypto.getRandomValues(new Uint8Array(23));prefix.set(rotated);
+    const store=file(s.folder,"generation-"+hex(prefix.slice(7)));
+    const raw=await derive(r.password,prefix);
+    try{
+      const key=await aes(raw);
+      const info={vault:s.vault,epoch:s.epoch+1,required:before.names};
+      const check=await crypt(key,marker,encode.encode(json(info)),true);
+      const header=new Uint8Array(23+check.length);header.set(prefix);header.set(check,23);
+      if(header.length>headerLimit)fail("Too many profiles to rotate.");
+      await IOUtils.makeDirectory(store,{ignoreExisting:false});
+      const files=before.names.concat([...before.entries].filter(n=>/^[a-f0-9-]{36}\.asset$/.test(n)));
+      for(const [i,name] of files.entries()){
+        progress="Rotating key · "+(i+1)+" of "+files.length;render();
+        const label=s.vault+"/"+name,limit=name.endsWith(".asset")?m.files.limit+28:metaLimit;
+        let bytes=await crypt(s.key,label,await read(file(s.store,name),limit),false);
+        // Keep historical rows for merging, but only show peers that have
+        // actually unlocked and published in the new generation.
+        if(name.endsWith(".replica")&&name!==s.device+".replica"){
+          const data=JSON.parse(decode.decode(bytes));
+          data.retired=true;bytes=encode.encode(json(data));
+        }
+        const dest=file(store,name);
+        await put(dest,await crypt(key,label,bytes,true),true);
+        await crypt(key,label,await read(dest,limit),false);
+      }
+      const after=await inventory(s.store);
+      if(!same(before.names,after.names)||!same(before.tags,after.tags)||window.closed)fail(retry);
+      await put(file(s.folder,"previous-"+id()+".header"),s.header,true);
+      await verifyFolder(s);
+      await put(file(s.folder,marker),header);
+      stopWatching();
+      Object.assign(s,info,{key,header,store,verified:new Set(),cache:new Map(),stable:null,peers:[]});
+      if(remembered())await remember(raw);
+      await pass(s);
+      record("Key rotated · pair remaining devices again");
+      await recovery(s,raw);
+    }finally{raw.fill(0);}
+  }
+  async function setup(rememberOnly=false,mode="password"){
     const saved=checkpoint();
     let folder=saved?.folder;
     if(!folder){
@@ -1273,6 +1499,26 @@
       folder=picker.file.path;
     }
     const create=!saved && !await IOUtils.exists(file(folder,marker));
+    if(mode!=="password"){
+      if(create)fail("Choose an existing encrypted folder.");
+      let access;
+      if(mode==="pair"){
+        if(!await job(async()=>{access=await pair(folder);})||!access)return;
+      }else{
+        const r=await m.passwordDialog({id:"sync",title:"Recover this vault",label:"K43 recovery key",
+          description:"Use your saved recovery key instead of the passphrase. Recovery requires the encrypted folder.",
+          submit:"Unlock",extra(form){
+            const label=el(form,"label",null,"remember-device"),auto=m.checkbox(label);
+            label.hidden=!windows;label.append("Remember this device");
+            return ()=>({save:auto.checked});
+          }});
+        if(!r)return;
+        return recover(folder,r.password,r.save);
+      }
+      try{await connect(folder,null,false,reviewMerge,access.save,false,access.raw);}
+      finally{access.raw.fill(0);}
+      return;
+    }
     const result=await m.passwordDialog({
       id:"sync",title:rememberOnly?"Remember this device":create?"Create encrypted folder":"Unlock folder sync",
       description:create?"Choose a shared passphrase of at least 12 characters. Save it somewhere safe. It cannot be reset.":"Enter the passphrase you chose on the first profile.",
@@ -1299,10 +1545,15 @@
         record("Automatic unlock enabled");
       }finally{unlocked.secret.fill(0);}
     });
-    else connect(folder,password,create,reviewMerge,save);
+    else if(await connect(folder,password,create,reviewMerge,save)&&create){
+      await job(async()=>{
+        const bytes=await derive(password,session.header);
+        try{await recovery(session,bytes);}finally{bytes.fill(0);}
+      });
+    }
   }
   m.syncSettings=section=>{
-    const configure=()=>setup().catch(()=>{notice="Could not open that folder.";render();});
+    const configure=(mode="password")=>setup(false,mode).catch(e=>{notice=e.notice||"Could not open that folder.";render();});
     const badge=action(document.getElementById("flow-dock"),"",()=>{
       const menu=document.getElementById("card-options");
       if(!menu.matches(":popover-open")) menu.showPopover();
@@ -1327,7 +1578,13 @@
     const metrics=el(manage,"div",null,"sync-row sync-metrics");
     const metric=name=>{const col=el(metrics,"div");el(col,"small",name);return el(col,"b");};
     const last=metric("Last successful sync"),size=metric("Linked attachments");
-    el(manage,"h3","Devices in this folder");
+    el(manage,"h3","Trusted devices and recovery");
+    const trust=el(manage,"div",null,"sync-trust");
+    el(trust,"small","Pair only devices you control. Forget hides a profile locally. Remove access rotates the key for everyone.");
+    const tools=el(trust,"div",null,"sync-controls");
+    action(tools,"Approve device…",()=>job(()=>approvePair(session)),"sync-approve");
+    action(tools,"Recovery key…",()=>job(()=>recovery(session)),"sync-recovery");
+    action(tools,"Rotate key…",()=>job(()=>rotate(session)),"sync-rotate");
     const local=el(manage,"label",null,"sync-row");
     el(local,"span","This profile’s name");
     const name=el(local,"input");name.maxLength=40;name.placeholder="Profile name";
@@ -1344,8 +1601,10 @@
     const {recent,count,log}=m.activityPanel(manage);
     ui={section,conflicts,badge,status,path,detail,name,manage,memory,peers,last,size,recent,log,count,
       compare:button("Review changes",()=>reviewChange(review)),
-      connect:button("Choose sync folder…",configure),
-      resume:button("Resume sync",resume),unlock:button("Use passphrase…",configure),
+      trust,connect:button("Create or unlock folder…",()=>configure()),
+      pair:button("Pair with device…",()=>configure("pair")),
+      recover:button("Recover with key…",()=>configure("recover")),
+      resume:button("Resume sync",resume),unlock:button("Use passphrase…",()=>configure()),
       now:button("Sync now",sync),pause:button("Pause and lock",pause),
       remember:action(access,"Remember this device…",()=>setup(true)),
       forget:action(access,"Forget saved key",()=>job(async()=>{
