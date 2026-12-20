@@ -22,6 +22,10 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
     profile=Path(tmp)/"appearance"
     with browser(profile) as js:
         appearance(js)
+        assert js("""return ['#setting-sidebar-shadow','#setting-float-key','#zoom-to-flows','#confirm-close-cards'].every(s=>{
+          const input=q(s),style=getComputedStyle(input);
+          return input.classList.contains('kivo-check') && style.width==='17px' && style.height==='17px' && input.labels.length;
+        })""")
         assert js("return !toggleShadow.checked && shadow()==='none'")
         js("toggleShadow.click()")
         wait(js,"shadow().includes('40px')")

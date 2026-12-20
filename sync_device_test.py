@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
             assert js("return !m.database.syncOwner && document.querySelector('.sync-state').textContent==='Paused'")
             assert run(js,"return await m.folderSync.resume()")
             js("""document.getElementById('sync-indicator').click();
-              [...document.querySelectorAll('#settings-sync button')].find(b=>b.textContent==='Forget this device').click()""")
+              [...document.querySelectorAll('#settings-sync button')].find(b=>b.textContent==='Forget saved key').click()""")
             wait(js,"document.querySelector('#settings-sync').textContent.includes('Passphrase required')")
             assert not run(js,"return await Cc['@mozilla.org/security/oskeystore;1'].getService(Ci.nsIOSKeyStore).asyncSecretAvailable("+json.dumps(label)+")")
             label=None

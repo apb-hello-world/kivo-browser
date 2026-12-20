@@ -45,14 +45,25 @@
   async function readFile(path,password,confirmFiles=null) {
     const decode=bytes=>new TextDecoder("utf-8",{fatal:true}).decode(bytes);
     const header=await IOUtils.read(path,{maxBytes:9});
-    if(decode(header.slice(0,5))!=="KIVOF") return decode(await crypt(await IOUtils.read(path),password,false));
-    const length=new DataView(header.buffer,header.byteOffset).getUint32(5);
+    const format=decode(header.slice(0,5));
+    if(format==="KIVO1")return decode(await crypt(await IOUtils.read(path),password,false));
+    if(format!=="KIVOF" || header.length!==9)throw Error("Unknown backup format.");
+    const size=(await IOUtils.stat(path)).size;
+    const length=new DataView(header.buffer,header.byteOffset,9).getUint32(5);
+    if(length<49 || length>size-9)throw Error("Invalid backup length");
     const data=decode(await crypt(await IOUtils.read(path,{offset:9,maxBytes:length}),password,false));
-    if(confirmFiles && !confirmFiles(JSON.parse(data))) return null;
-    let offset=9+length;
-    for(const a of m.files.unique(JSON.parse(data))){
+    const state=JSON.parse(data),files=m.files.unique(state);
+    let expected=9+length;
+    for(const a of files){
       if(!Number.isSafeInteger(a.size)||a.size<0||a.size>m.files.limit||!/^[a-f0-9]{64}$/.test(a.hash))
         throw Error("Invalid attachment");
+      expected+=a.size+49;
+    }
+    // Check the entire layout before prompting or importing any payload.
+    if(expected!==size)throw Error("Incomplete file backup");
+    if(confirmFiles && !confirmFiles(state))return null;
+    let offset=9+length;
+    for(const a of files){
       const encrypted=await IOUtils.read(path,{offset,maxBytes:a.size+49});
       await m.files.store(await crypt(encrypted,password,false),a.hash);
       offset+=a.size+49;
@@ -61,49 +72,14 @@
     return data;
   }
   m.backup={exportFile,readFile};
-  function askPassword(save){
-    return new Promise(resolve=>{
-      const dialog=el(document.documentElement,"dialog");
-      dialog.id="backup-password";
-      dialog.setAttribute("aria-labelledby","backup-heading");
-      const form=el(dialog,"form");
-      form.autocomplete="off";
-      el(form,"h2",save?"Encrypt your backup":"Unlock your backup").id="backup-heading";
-      el(form,"p",save?"You’ll need this password to restore the backup. Kivo can’t recover a forgotten password.":"Enter the password you chose when you exported this backup.");
-      function field(label){
-        const input=el(el(form,"label",label),"input");
-        input.type="password";
-        input.autocomplete="off";
-        input.required=true;
-        return input;
-      }
-      const password=field("Backup password");
-      const repeat=save?field("Confirm password"):null;
-      const error=el(form,"small");
-      error.setAttribute("role","alert");
-      form.oninput=()=>{error.textContent="";};
-      const footer=el(form,"footer");
-      action(footer,"Cancel",()=>dialog.close());
-      el(footer,"button",save?"Choose save location…":"Unlock backup").type="submit";
-      let result=null;
-      form.onsubmit=e=>{
-        e.preventDefault();
-        if(repeat && password.value!==repeat.value){
-          error.textContent="Passwords don’t match. Try again.";
-          repeat.select();
-          return;
-        }
-        result=password.value;
-        dialog.close();
-      };
-      dialog.onclose=()=>{
-        form.reset();
-        dialog.remove();
-        resolve(result);
-      };
-      dialog.showModal();
-      password.focus();
+  async function askPassword(save){
+    const result=await m.passwordDialog({
+      id:"backup",title:save?"Encrypt your backup":"Unlock your backup",
+      description:save?"You’ll need this password to restore the backup. Kivo can’t recover a forgotten password.":"Enter the password you chose when you exported this backup.",
+      label:"Backup password",confirm:save?"Confirm password":null,
+      submit:save?"Choose save location…":"Unlock backup"
     });
+    return result?.password;
   }
   async function choose(save) {
     let password=save?await askPassword(true):null;

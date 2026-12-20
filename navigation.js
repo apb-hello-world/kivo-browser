@@ -27,8 +27,7 @@
     el(canvas,"h3","Peek");
     for (const [id,text] of [["external","Peek at external and new-tab links from pinned cards"],["shift","Shift+click to open Peek"]]) {
       const line=el(canvas,"label",null,"setting-line");
-      const input=el(line,"input");
-      input.type="checkbox";
+      const input=m.checkbox(line);
       input.id="peek-"+id;
       input.checked=prefs.getBoolPref("cardbrowser.peek."+id,true);
       input.onchange=()=>prefs.setBoolPref("cardbrowser.peek."+id,input.checked);
@@ -36,8 +35,7 @@
     }
     el(parent,"h3","Cards sidebar");
     const zoomLine=el(canvas,"label",null,"setting-line");
-    const zoom=el(zoomLine,"input");
-    zoom.type="checkbox";
+    const zoom=m.checkbox(zoomLine);
     zoom.id="zoom-to-flows";
     const syncZoom=()=>{zoom.checked=prefs.getBoolPref("cardbrowser.zoomToFlows",false);};
     by("card-options").addEventListener("beforetoggle",syncZoom);
@@ -69,7 +67,7 @@
     el(canvas,"h3","Connections");
     for (const [id,label] of [["autoConnect","Connect links opened in new cards"],["showConnections","Show connections on canvas"],["followCard","Follow active card in sidebar"]]) {
       const row=el(id==="followCard"?parent:canvas,"label",null,"setting-line");
-      const input=el(row,"input");input.type="checkbox";
+      const input=m.checkbox(row);
       if(id==="followCard") input.id="follow-active-card";
       input.checked=prefs.getBoolPref("cardbrowser."+id,true);
       input.onchange=()=>{prefs.setBoolPref("cardbrowser."+id,input.checked);m.redrawBoard();};
@@ -168,8 +166,7 @@
       }
     }
     const follow=el(box,"label","Follow active card","frame-line");
-    const toggle=el(follow,"input");
-    toggle.type="checkbox";
+    const toggle=m.checkbox(follow);
     toggle.checked=prefs.getBoolPref("cardbrowser.followCard",true);
     toggle.onchange=()=>{
       prefs.setBoolPref("cardbrowser.followCard",toggle.checked);
@@ -206,11 +203,9 @@
       };
     }
     const grad=el(box,"label","Gradient header","frame-line");
-    const check=el(grad,"input");
-    check.type="checkbox";
+    const check=m.checkbox(grad);
     check.onchange=()=>{data.native=false;data.gradient=check.checked;save();};
-    const blend=el(el(box,"label","Blend sidebar into header","frame-line"),"input");
-    blend.type="checkbox";
+    const blend=m.checkbox(el(box,"label","Blend sidebar into header","frame-line"));
     blend.onchange=()=>{data.blend=blend.checked;save();};
     m.sidebarShadowControl(box,"frame-line");
     el(box,"small","Light colors are darkened for contrast.");

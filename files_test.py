@@ -60,6 +60,13 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         print('Slash command, embedded image and backlink OK')
         run(js,"await m.backup.exportFile("+dest+",'temporary test')")
         print('Saved encrypted export')
+        damaged=root/"truncated.kivo"
+        damaged.write_bytes((root/"test.kivo").read_bytes()[:-1])
+        assert run(js,"""let asked=false;
+          try{await m.backup.readFile("""+json.dumps(str(damaged))+""",'temporary test',()=>{asked=true;return true;});}
+          catch(e){return !asked && e.message.includes('Incomplete');}
+          return false;""")
+        print("PASS incomplete archive rejected before confirmation")
     with browser(root/"first") as js:
         assert js("return m.noteBoxes().length===3")
         print('Restart OK')

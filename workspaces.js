@@ -150,8 +150,7 @@
         ()=>dest.id,id=>dest=flows().find(f=>f.id===id));
     }
     const label=el(box,"label",null,"close-option");
-    const close=el(label,"input");
-    close.type="checkbox";
+    const close=m.checkbox(label);
     el(label,"span","Close "+count+(canMove?" instead":""));
     label.hidden=!tabs.length;
     const warning=el(box,"p","This closes every page, including pinned and sleeping pages. Save any edits first.","close-warning");

@@ -110,10 +110,19 @@
     menu.append(node);
     return node;
   }
-  function toggle(text,change) {
-    const label=option("label",text);
+  // Native semantics and label activation for all Kivo chrome checkboxes.
+  // Layout belongs to the surrounding row, sizing to .kivo-check.
+  function checkbox(parent,extra="") {
     const input=document.createElement("input");
     input.type="checkbox";
+    input.classList.add("kivo-check");
+    if(extra)input.classList.add(extra);
+    parent.append(input);
+    return input;
+  }
+  function toggle(text,change) {
+    const label=option("label",text);
+    const input=checkbox(label);
     input.onchange=()=>change(input.checked);
     label.prepend(input);
     return input;
@@ -767,7 +776,7 @@
     save();
     return next;
   }
-  window.CardFlows={get flows(){return flows;},spaces,makeSpace,activeSpace,switchSpace,newContext,owner,heights,
+  window.CardFlows={get flows(){return flows;},spaces,makeSpace,activeSpace,switchSpace,newContext,owner,heights,checkbox,
     defaultFlow,defaultKey,prepareNewCard,
     links,coordinates,wakePage:t=>store.wakeKivoPage(t),wirePins,pageIcon,pinLink,configurePins,reorderPins,workspacePins:()=>[...pins].filter(t=>flows.includes(find(t))),identity,applySelection,savePositions,renderPins,reopen,planDelete,moveCard,moveFlow,moveAllCards,rows,find,current,neighbor,make,save,insert,newCard,picker,
     widths,saveWidth,remember,fresh,togglePin,isFavorite,toggleFavorite,isPinned:tab=>!!pinFor(tab),group,members,representative,join,ungroup,renameGroup,

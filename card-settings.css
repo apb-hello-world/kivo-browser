@@ -30,7 +30,12 @@
 #card-options .preferences {display:grid;gap:3px;grid-template-columns:minmax(0,1fr);align-content:start;}
 #card-options .preferences[hidden] {display:none;}
 #card-options .preferences label {justify-content:space-between;flex-direction:row-reverse;}
-#card-options .preferences input {width:16px;height:16px;}
+input.kivo-check[type=checkbox] {
+  box-sizing:border-box;flex:none;width:17px;height:17px;min-height:0;
+  margin:0;padding:0;accent-color:var(--mint,var(--card-accent));cursor:pointer;
+}
+input.kivo-check:disabled {cursor:default;}
+input.kivo-check:focus-visible {outline:2px solid var(--mint,var(--card-text));outline-offset:2px;}
 #card-options #snapshot-count {width:86px;height:32px;box-sizing:border-box;padding:3px 8px;text-align:center;font-variant-numeric:tabular-nums;}
 :is(#backup-password,#sync-password,#sync-review,#extension-recovery) {
   width:min(400px,90vw);box-sizing:border-box;padding:24px;margin:auto;border:1px solid #465670;
@@ -41,7 +46,7 @@
 :is(#backup-password,#sync-password,#sync-review,#extension-recovery) h2 {margin:0;font-size:20px;}
 :is(#backup-password,#sync-password,#sync-review,#extension-recovery) p {color:#bcc9dd;margin:8px 0 20px;}
 :is(#backup-password,#sync-password,#sync-review,#extension-recovery) label {display:block;margin-top:12px;font-weight:550;}
-:is(#backup-password,#sync-password,#sync-review,#extension-recovery) input {
+:is(#backup-password,#sync-password,#sync-review,#extension-recovery) input:not([type=checkbox]) {
   display:block;width:100%;box-sizing:border-box;margin-top:5px;padding:10px;
   background:#0c1424;border:1px solid #465670;border-radius:8px;font:inherit;color:inherit;
 }
@@ -58,7 +63,7 @@
 #card-options h3:first-child {border:0;padding-top:0;}
 #card-options .preferences small {padding-bottom:4px;}
 #card-options .preferences label {box-sizing:border-box;min-height:35px;padding:5px 8px;}
-#card-options .preferences input[type=checkbox] {flex:none;}
+
 #card-options .preferences h3 {margin-top:6px;padding-top:10px;}
 #card-options .preferences h3:first-child {margin-top:0;padding-top:2px;}
 #card-options .preferences > button::after {content:"›";margin-left:auto;color:#aebfdb;}
@@ -76,9 +81,6 @@
   border:none;border-radius:inherit;background:currentColor;box-shadow:inset 0 0 0 1px #ffffff36;
 }
 :is(#card-options,#sidebar-options) input[type=color]:disabled {opacity:.5;cursor:default;}
-:is(#card-options,#sidebar-options) input.sidebar-shadow-control {
-  width:16px;height:16px;flex:none;accent-color:var(--card-accent);cursor:pointer;
-}
 #card-options input[type=text] {width:77px;font:13px monospace;color:#f6f8ff;background:#0b1322;border:1px solid #465670;padding:6px;border-radius:6px;}
 #card-options input[type=range] {width:42%;}
 #card-options output {width:46px;text-align:right;font-variant-numeric:tabular-nums;}
@@ -206,7 +208,7 @@
 #card-options #settings-sync .sync-activity small {margin:0;padding:0;color:#aabbd5;font-variant-numeric:tabular-nums;}
 #settings-sync .sync-row small {margin:0;}
 #sync-password .remember-device {display:flex;align-items:center;gap:9px;margin:16px 0 4px;}
-#sync-password .remember-device input {margin:0;padding:0;width:16px;height:16px;accent-color:var(--card-accent);}
+
 #sync-password .sync-info {font-size:12px;margin-top:4px;}
 #sync-password form > small:first-of-type {color:#bcc9dd;}
 #settings-sync .sync-providers {margin-top:14px;padding:4px 14px 14px;border-radius:12px;background:#111c2c66;border:1px solid #879eca33;}
@@ -238,10 +240,10 @@
   #sync-review .library-summary {grid-template-columns:1fr;gap:3px;}
 }
 #sync-review.library-review label {display:block;margin:0;cursor:pointer;overflow-wrap:anywhere;}
-#sync-review.library-review input[type=checkbox] {all:revert;float:left;margin:2px 10px 0 0;width:16px;height:16px;accent-color:var(--card-accent);}
+#sync-review.library-review input[type=checkbox] {float:left;margin:2px 10px 0 0;}
 #sync-review.library-review .extension-option span {margin-left:26px;}
 #sync-review.extension-review label {display:flex;align-items:center;gap:12px;margin:0;cursor:pointer;}
-#sync-review.extension-review input[type=checkbox] {all:revert;box-sizing:border-box;width:17px;height:17px;flex:none;margin:0;accent-color:var(--card-accent);cursor:pointer;}
+
 #sync-review .extension-list {display:flex;flex-direction:column;gap:8px;overflow:auto;max-height:50vh;}
 #sync-review .extension-option {padding:14px;border-radius:11px;background:#10192b;border:1px solid #ffffff1a;}
 #sync-review .extension-option:has(:checked) {border-color:var(--card-accent);background:color-mix(in srgb,var(--card-accent) 8%,#10192b);}

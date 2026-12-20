@@ -26,7 +26,7 @@
 #close-card p {font-size:13px;margin:3px 0 18px;color:#b7c8df;overflow-wrap:anywhere;}
 #close-card label[hidden] {display:none;}
 #close-card label {display:flex;align-items:center;gap:9px;cursor:pointer;}
-#close-card input {margin:0;accent-color:var(--card-text);}
+
 #close-card footer {display:flex;justify-content:flex-end;gap:10px;margin-top:24px;}
 #close-card button {cursor:pointer;border:1px solid #425372;border-radius:8px;
   background:#24314a;color:inherit;font:600 13px system-ui;padding:8px 16px;}
@@ -41,7 +41,7 @@
   background:#25314a;border:1px solid #3c4962;padding:7px 10px;min-height:34px;
 }
 .card-popup :is(input,select) {background:#0e1626;}
-.card-popup input {width:100%;}
+.card-popup input:not([type=checkbox]) {width:100%;}
 .card-popup input[type=number] {appearance:textfield;font-variant-numeric:tabular-nums;}
 .card-popup :is(button,summary,select) {cursor:pointer;}
 .card-popup button {overflow-wrap:anywhere;}
@@ -74,7 +74,7 @@
 #fly-settings:has(.confirm-move) .fly-settings-title button {background:transparent;color:inherit;}
 #fly-settings .fly-settings-title strong {font-size:15px;}
 .card-popup small {white-space:nowrap;color:#acbdd6;font-size:12px;}
-.card-popup :is(.field-line button,label>input:not(form input)) {width:56%;flex:none;}
+.card-popup :is(.field-line button,label>input:not(form input,[type=checkbox])) {width:56%;flex:none;}
 .field-line {display:flex;align-items:center;justify-content:space-between;gap:8px;margin:6px 0;}
 .field-line span {overflow-wrap:anywhere;}
 .card-popup .field-line button {position:relative;text-align:left;padding-right:26px;background:#0e1626;}
@@ -153,7 +153,7 @@
 :is(#fly-settings,#workspace-menu) .fly-color {display:grid;grid-template-columns:1fr 36px 86px;align-items:center;gap:8px;margin:7px 0;}
 :is(#fly-settings,#workspace-menu) .fly-color[hidden] {display:none;}
 :is(#fly-settings,#workspace-menu) input[type=color] {height:32px;padding:2px;cursor:pointer;}
-#fly-settings input[type=checkbox] {accent-color:var(--card-accent);width:17px;min-height:17px;}
+
 :is(#fly-settings,#workspace-menu) .fly-color input[type=text] {font:13px monospace;}
 #fly-settings :is(.fly-sizes,.fly-swatches) {display:flex;gap:6px;}
 #fly-settings .fly-sizes button {flex:1;padding-inline:5px;}
@@ -179,7 +179,7 @@
 #delete-collection .delete-target strong {color:var(--card-text);}
 #delete-collection .field-line button {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
 #delete-collection .close-option {justify-content:start;cursor:pointer;margin:16px 0 8px;}
-#delete-collection .close-option input {width:17px;height:17px;min-height:0;margin:0;padding:0;accent-color:#ffadb4;}
+#delete-collection .close-option input {accent-color:#ffadb4;}
 #delete-collection .close-warning {color:#ffbec4;}
 .delete-actions {display:flex;flex-wrap:wrap;gap:8px;justify-content:end;margin-top:20px;}
 #delete-collection .delete-actions button {width:auto;flex:none;}

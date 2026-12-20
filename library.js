@@ -61,7 +61,9 @@ function select(parent,options,value,change){
   s.value=value;s.onchange=()=>change(s.value);return s;
 }
 function input(parent,label,value="",type="text"){
-  const row=el(parent,"label",label),i=el(row,"input");
+  const row=el(parent,"label",label);
+  if(type==="checkbox")return m.checkbox(row);
+  const i=el(row,"input");
   i.type=type;i.value=value;i.maxLength=4096;return i;
 }
 function dialog(title,build){

@@ -15,6 +15,7 @@
 !/build.ps1
 !/Launch *.cmd
 !/*.js
+!/sync_merge_test.cjs
 !/*.mjs
 !/*.xhtml
 !/*.css

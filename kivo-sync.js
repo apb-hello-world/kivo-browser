@@ -8,7 +8,22 @@
   const json=JSON.stringify;
   const canonical=v=>json(v,(_,x)=>x && typeof x==="object" && !Array.isArray(x)
     ?Object.fromEntries(Object.keys(x).sort().map(k=>[k,x[k]])):x);
-  const same=(a,b)=>canonical(a)===canonical(b);
+  // Compare plain JSON without allocating sorted copies of every note and
+  // attachment descriptor. Missing optional properties serialize as undefined.
+  // Keep canonical encoding for deterministic ordering and decision tokens.
+  function same(a,b){
+    if(a===b)return true;
+    if(!a || !b || typeof a!=="object" || typeof b!=="object")return false;
+    if(Array.isArray(a)){
+      if(!Array.isArray(b)||a.length!==b.length)return false;
+      for(let i=0;i<a.length;i++)if(!same(a[i],b[i]))return false;
+      return true;
+    }
+    if(Array.isArray(b))return false;
+    for(const k of Object.keys(a))if(!same(a[k],Object.hasOwn(b,k)?b[k]:undefined))return false;
+    for(const k of Object.keys(b))if(!Object.hasOwn(a,k)&&b[k]!==undefined)return false;
+    return true;
+  }
   const marker="kivo-sync-31.vault";
   const signature=encode.encode("KIVOS31");
   const metaLimit=64*1024*1024;
@@ -351,11 +366,18 @@
       if(same(own.data,incoming.data)){rows.set(k,{...own,clock});continue;}
       // Both changed. Preserve two drafts with a stable ID even if both devices
       // discover the conflict before seeing the other's reconciliation.
-      const [first,last]=[own,incoming].sort((a,b)=>canonical(a)<canonical(b)?-1:1);
-      if(k.startsWith("note/") && first.data && last.data){
+      const note=k.startsWith("note/") && own.data && incoming.data;
+      // An intermediate merge changes the clock, not the winning draft.
+      // Rank only the payload for notes so every merge order picks the same
+      // original. A third writer must never reuse a sibling's copy ID.
+      const rank=r=>canonical(note?r.data:r);
+      const [first,last]=rank(own)<rank(incoming)?[own,incoming]:[incoming,own];
+      if(note){
         const n=last.data;
-        const suffix=Object.entries(last.clock).sort().find(([d,v])=>v>(first.clock[d]||0));
-        if(!suffix) fail("Duplicate profile identity. Connect a fresh profile.");
+        const newer=Object.entries(last.clock).sort().find(([d,v])=>v>(first.clock[d]||0));
+        if(!newer) fail("Duplicate profile identity. Connect a fresh profile.");
+        const suffix=uuid.test(last.writer)&&Object.hasOwn(last.clock,last.writer)
+          ?[last.writer,last.clock[last.writer]]:newer;
         const copyId=n.id.slice(0,36)+"-"+suffix.join("-");
         if(!rows.has("note/"+copyId)) rows.set("note/"+copyId,{...last,clock,conflictOf:k,displaced:true,data:{...n,id:copyId,
           title:(n.title||"Untitled note")+" (conflict copy)",x:n.x+32,y:n.y+32}});
@@ -515,7 +537,7 @@
       const list=el(box,"div",null,"extension-list");
       for(const d of duplicates){
         const row=el(list,"label",null,"extension-option");
-        d.input=el(row,"input");d.input.type="checkbox";
+        d.input=m.checkbox(row);
         d.input.checked=d.title===(d.remote.title||d.remote.url);
         d.input.onchange=preview;
         row.append(d.title);
@@ -650,9 +672,12 @@
     const share=enableLibrary||options.booksEnabled()&&!!prior?.library;
     if(enableLibrary&&(!prior||options.fxBooks()))fail("Unlock sync and turn off Firefox bookmark sync first.");
     const profileTag=json([s.mail.revision,enabled,extensions,share?library.revision:null]);
-    if(!automatic) s.verified.clear();
+    // A file can be replaced in place without changing the directory entry.
+    // Bound trust in cached bytes even during a long uninterrupted session.
+    const fullCheck=!automatic || !s.checkedAt || Date.now()-s.checkedAt>=300000;
+    if(fullCheck)s.verified.clear();
     for(const name of s.verified) if(!entries.has(name)) s.verified.delete(name);
-    if(automatic && Date.now()-s.published<300000 && s.profileTag===profileTag && s.stable===original && s.label===label && s.verified.size===s.assets &&
+    if(!fullCheck && Date.now()-s.published<300000 && s.profileTag===profileTag && s.stable===original && s.label===label && s.verified.size===s.assets &&
         s.cache.size===names.length && names.every((n,i)=>s.cache.get(n)?.tag===tags[i])){
       s.last=Date.now();
       return;
@@ -667,7 +692,7 @@
     for(const [i,name] of names.entries()){
       const path=file(folder,name),tag=tags[i];
       let cached=s.cache.get(name);
-      if(!automatic || !cached || cached.tag!==tag){
+      if(fullCheck || !cached || cached.tag!==tag){
         let data;
         try{data=JSON.parse(decode.decode(await crypt(key,vault+"/"+name,await read(path,metaLimit),false)));}
         catch{fail("A profile file could not be verified. Wait for the folder to finish updating or restore a known good copy.");}
@@ -776,6 +801,7 @@
       s.cache.delete(target);
     }
     await options.scan(replicas.filter(r=>r!==own)).catch(()=>{});
+    if(fullCheck)s.checkedAt=lastSync;
     s.published=update?lastSync:own.last;
     s.profileTag=profileTag;
     s.stable=nextState;
@@ -1247,49 +1273,33 @@
       folder=picker.file.path;
     }
     const create=!saved && !await IOUtils.exists(file(folder,marker));
-    const dialog=el(document.documentElement,"dialog");
-    dialog.id="sync-password";
-    dialog.setAttribute("aria-labelledby","sync-heading");
-    const form=el(dialog,"form");
-    form.autocomplete="off";
-    el(form,"h2",rememberOnly?"Remember this device":create?"Create encrypted folder":"Unlock folder sync").id="sync-heading";
-    el(form,"p",create?"Choose a shared passphrase of at least 12 characters. Save it somewhere safe. It cannot be reset.":"Enter the passphrase you chose on the first profile. ");
-    el(form,"small",folder);
-    function field(label){
-      const input=el(el(form,"label",label),"input");
-      input.type="password";input.required=true;input.autocomplete="off";
-      input.minLength=12;
-      return input;
-    }
-    const first=field("Sync passphrase"),second=create?field("Confirm passphrase"):null;
-    const choice=el(form,"label",null,"remember-device");
-    const auto=el(choice,"input");auto.type="checkbox";
-    choice.append("Remember this device");
-    choice.hidden=!windows || rememberOnly;
-    auto.checked=rememberOnly || !!remembered();
-    const info=el(form,"p","Anyone using this Windows account can resume sync. Keep your passphrase for other devices.","sync-info");
-    info.hidden=!windows;
-    const error=el(form,"small");error.setAttribute("role","alert");
-    const footer=el(form,"footer");
-    action(footer,"Cancel",()=>dialog.close());
-    el(footer,"button",rememberOnly?"Remember":saved?"Unlock":"Review merge").type="submit";
-    dialog.onclose=()=>{form.reset();dialog.remove();};
-    form.onsubmit=e=>{
-      e.preventDefault();
-      if(second && first.value!==second.value){error.textContent="Passphrases don’t match.";return;}
-      const password=first.value,save=auto.checked;
-      dialog.close();
-      if(rememberOnly) job(async()=>{
-        const unlocked=await unlock(folder,password,false,true);
-        try{
-          if(unlocked.vault!==session?.vault) fail("The sync folder changed.");
-          await remember(unlocked.secret);
-          record("Automatic unlock enabled");
-        }finally{unlocked.secret.fill(0);}
-      });
-      else connect(folder,password,create,reviewMerge,save);
-    };
-    dialog.showModal();first.focus();
+    const result=await m.passwordDialog({
+      id:"sync",title:rememberOnly?"Remember this device":create?"Create encrypted folder":"Unlock folder sync",
+      description:create?"Choose a shared passphrase of at least 12 characters. Save it somewhere safe. It cannot be reset.":"Enter the passphrase you chose on the first profile.",
+      detail:folder,label:"Sync passphrase",confirm:create?"Confirm passphrase":null,minLength:12,
+      submit:rememberOnly?"Remember":saved?"Unlock":"Review merge",
+      extra(form){
+        const choice=el(form,"label",null,"remember-device");
+        const auto=m.checkbox(choice);
+        choice.append("Remember this device");
+        choice.hidden=!windows || rememberOnly;
+        auto.checked=rememberOnly || !!remembered();
+        const info=el(form,"p","Anyone using this Windows account can resume sync. Keep your passphrase for other devices.","sync-info");
+        info.hidden=!windows;
+        return ()=>({save:auto.checked});
+      }
+    });
+    if(!result)return;
+    const {password,save}=result;
+    if(rememberOnly) job(async()=>{
+      const unlocked=await unlock(folder,password,false,true);
+      try{
+        if(unlocked.vault!==session?.vault) fail("The sync folder changed.");
+        await remember(unlocked.secret);
+        record("Automatic unlock enabled");
+      }finally{unlocked.secret.fill(0);}
+    });
+    else connect(folder,password,create,reviewMerge,save);
   }
   m.syncSettings=section=>{
     const configure=()=>setup().catch(()=>{notice="Could not open that folder.";render();});

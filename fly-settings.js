@@ -242,8 +242,7 @@
     const add=(key,title)=>colors[key]=color(box,key,title,values[key],v=>{values[key]=v;save();});
     add("base","Base color");
     const label=el(box,"label","Gradient overlay");
-    const toggle=el(label,"input");
-    toggle.type="checkbox";
+    const toggle=m.checkbox(label);
     toggle.onchange=()=>{values.gradient=toggle.checked;save();};
     add("start","Upper left");
     add("end","Lower right");

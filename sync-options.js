@@ -161,7 +161,7 @@
         el(box,"p","Choose which extensions to install on this profile from Mozilla Add-ons. Sign-ins and private browsing access stay local.");
         const bar=el(box,"div",null,"extension-bar");
         const label=el(bar,"label");
-        all=el(label,"input");all.type="checkbox";
+        all=m.checkbox(label);
         el(label,"strong","Select all");
         count=el(bar,"span");
         count.setAttribute("aria-live","polite");
@@ -169,7 +169,7 @@
         for(const id of ids){
           const box=el(list,"div",null,"extension-option");
           const line=el(box,"label");
-          const input=el(line,"input");input.type="checkbox";input.disabled=true;
+          const input=m.checkbox(line);input.disabled=true;
           const text=el(line,"div");
           const title=el(text,"strong",id);
           const status=el(text,"span","Looking up extension…");

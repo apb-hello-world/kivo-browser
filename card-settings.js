@@ -159,11 +159,51 @@
   function save() {
     prefs.setStringPref(pref,JSON.stringify({...theme,bindings}));
   }
+  // Backup and Sync share validation, keyboard handling and cleanup. Keep
+  // passwords out of settings and clear the fields even on native Escape.
+  m.passwordDialog=({id,title,description,detail,label,confirm,minLength=1,submit,extra})=>
+    new Promise(resolve=>{
+      const dialog=el(document.documentElement,"dialog");
+      dialog.id=id+"-password";
+      dialog.setAttribute("aria-labelledby",id+"-heading");
+      const form=el(dialog,"form");
+      form.autocomplete="off";
+      el(form,"h2",title).id=id+"-heading";
+      el(form,"p",description);
+      if(detail)el(form,"small",detail);
+      function field(text){
+        const input=el(el(form,"label",text),"input");
+        input.type="password";input.autocomplete="off";input.required=true;
+        input.minLength=minLength;
+        return input;
+      }
+      const first=field(label),second=confirm?field(confirm):null;
+      const readExtra=extra?.(form);
+      const error=el(form,"small");
+      error.setAttribute("role","alert");
+      form.oninput=()=>{error.textContent="";};
+      const footer=el(form,"footer");
+      action(footer,"Cancel",()=>dialog.close());
+      el(footer,"button",submit).type="submit";
+      let result=null;
+      form.onsubmit=e=>{
+        e.preventDefault();
+        if(second && first.value!==second.value){
+          error.textContent="Entries don’t match. Try again.";
+          second.select();return;
+        }
+        result={password:first.value,...readExtra?.()};
+        dialog.close();
+      };
+      dialog.onclose=()=>{
+        form.reset();dialog.remove();resolve(result);result=null;
+      };
+      dialog.showModal();first.focus();
+    });
   m.sidebarShadowControl=(parent,rowClass)=>{
     const row=el(parent,"label",null,rowClass);
     el(row,"span","Sidebar shadow");
-    const input=el(row,"input",null,"sidebar-shadow-control");
-    input.type="checkbox";
+    const input=m.checkbox(row,"sidebar-shadow-control");
     input.checked=theme.sidebarShadow;
     input.onchange=()=>{theme.sidebarShadow=input.checked;save();};
     return input;
@@ -386,8 +426,7 @@
     action(look,"Reset global defaults",()=>{scope="Defaults";theme={...defaults};save();},"reset");
     const floatRow=el(keyboard,"label",null,"setting-line");
     el(floatRow,"span","Kivo Float · Ctrl+Alt+K (Windows)");
-    const floatKey=el(floatRow,"input",null,"sidebar-shadow-control");
-    floatKey.type="checkbox";
+    const floatKey=m.checkbox(floatRow);
     floatKey.id="setting-float-key";
     floatKey.onchange=()=>prefs.setBoolPref("cardbrowser.float.global",floatKey.checked);
     const floatStatus=el(keyboard,"p");

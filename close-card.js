@@ -12,8 +12,7 @@
   const context=m.el(dialog,"p");
   context.id="close-context";
   const label=m.el(dialog,"label");
-  const skip=m.el(label,"input");
-  skip.type="checkbox";
+  const skip=m.checkbox(label);
   label.append("Do not show this again");
   const actions=m.el(dialog,"footer");
   let target=null;
