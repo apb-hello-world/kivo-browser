@@ -142,14 +142,25 @@ try {
   # original principal, load flags and policy container intact.
   # Command-line URL lists arrive before the workspace database opens. Defer
   # plain web links only, leaving explicit window parameters to Gecko.
+  $initPath=(Resolve-Path 'browser/base/content/browser-init.js').Path
+  $init=[IO.File]::ReadAllText($initPath)
+  # Replace the previous routing hook as a unit on incremental builds.
+  if ($init.Contains('window.kivoOpenExternal = open;') -and !$init.Contains('!Services.prefs.getBoolPref("cardbrowser.seedDemo", false)')) {
+    $start=$init.IndexOf('      if (Array.isArray(uriToLoad) && window.arguments.length === 1 &&')
+    $end=$init.IndexOf('      if (Array.isArray(uriToLoad)) {',$start)
+    if ($end -lt 0 -or $init.Substring($start,$end-$start) -notmatch 'window\.setTimeout\(open, 30000\);\s*return;\s*\}\s*$') {throw "Unexpected external URL hook"}
+    [IO.File]::WriteAllText($initPath,$init.Remove($start,$end-$start))
+  }
   Add-FlyHook 'browser/base/content/browser-init.js' '      if (Array.isArray(uriToLoad)) {' '      if (Array.isArray(uriToLoad) && window.arguments.length === 1 &&
           uriToLoad.length && uriToLoad.every(url => /^https?:\/\//i.test(url)) &&
           Services.prefs.getBoolPref("cardbrowser.flyMode", false) &&
-          Services.prefs.getStringPref("cardbrowser.defaultFlow", "") &&
+          !Services.prefs.getBoolPref("cardbrowser.seedDemo", false) &&
+          (uriToLoad.length === 1 || Services.prefs.getStringPref("cardbrowser.defaultFlow", "")) &&
           !PrivateBrowsingUtils.isWindowPrivate(window) && window.toolbar.visible) {
         const open = () => {
           if (window.closed || window.kivoOpenExternal !== open) return;
           delete window.kivoOpenExternal;
+          window.kivoOpeningList = uriToLoad.length > 1;
           for (const url of uriToLoad) {
             try {
               window.browserDOMWindow.openURI(Services.io.newURI(url), null,
@@ -157,14 +168,22 @@ try {
                 Services.scriptSecurityManager.getSystemPrincipal(), null);
             } catch (error) { console.error(error); }
           }
+          delete window.kivoOpeningList;
         };
         window.kivoOpenExternal = open;
         window.setTimeout(open, 30000);
         return;
       }'
-  Add-FlyHook 'browser/modules/BrowserDOMWindow.sys.mjs' '    if (aWhere == Ci.nsIBrowserDOMWindow.OPEN_NEWTAB_AFTER_CURRENT) {' '    if (aIsExternal && !aIsPrivate && !aOpenWindowInfo && !aSkipLoad && !aUserContextId) {
+  $domPath=(Resolve-Path 'browser/modules/BrowserDOMWindow.sys.mjs').Path
+  $dom=[IO.File]::ReadAllText($domPath)
+  $old='    if (aIsExternal && !aIsPrivate && !aOpenWindowInfo && !aSkipLoad && !aUserContextId) {'
+  if ($dom.Contains($old)) {[IO.File]::WriteAllText($domPath,$dom.Replace($old,'    if (aIsExternal && !aIsPrivate && !aOpenWindowInfo && !aSkipLoad) {'))}
+  if (!$dom.Contains('win.CardFlows?.library?.route(uriString, tabOptions);')) {
+    Add-FlyHook 'browser/modules/BrowserDOMWindow.sys.mjs' '    if (aWhere == Ci.nsIBrowserDOMWindow.OPEN_NEWTAB_AFTER_CURRENT) {' '    if (aIsExternal && !aIsPrivate && !aOpenWindowInfo && !aSkipLoad) {
       win.CardFlows?.library?.route(uriString, tabOptions);
     }'
+  }
+  Add-FlyHook 'browser/modules/BrowserDOMWindow.sys.mjs' '      win.CardFlows?.library?.route(uriString, tabOptions);' '      if (win.CardFlows?.library?.externalFloat(uriString, tabOptions)) return null;'
   Add-FlyHook 'browser/modules/BrowserDOMWindow.sys.mjs' '      openerBrowser: aOpenerBrowser,' '      eventDetail: !aIsExternal && aWhere === Ci.nsIBrowserDOMWindow.OPEN_NEWTAB &&
         (!aName || aName.toLowerCase() === "_blank") && aTriggeringPrincipal?.isContentPrincipal
         ? { kivoSiteTab: { browser: aOpenerBrowser, uri: uriString } } : undefined,'

@@ -301,9 +301,15 @@
     el(target,"span","Default flow for new cards");
     const flowPicker=el(target,"select");
     flowPicker.id="default-card-flow";
-    const hint=el(general,"small","External links use this destination unless a routing rule matches. A flow’s + button always opens there.");
-    startup.after(target,hint);
+    const hint=el(general,"small","External links use this destination when kept or opened directly, unless a routing rule matches.");
+    const external=el(general,"label",null,"setting-line");
+    el(external,"span","Open links from other apps in Kivo Float");
+    const floatLinks=m.checkbox(external);
+    floatLinks.id="external-float";
+    floatLinks.onchange=()=>prefs.setBoolPref("cardbrowser.float.external",floatLinks.checked);
+    startup.after(target,hint,external);
     function refreshDestinations() {
+      floatLinks.checked=prefs.getBoolPref("cardbrowser.float.external",true);
       flowPicker.replaceChildren();
       el(flowPicker,"option","Current flow").value="";
       for(const w of m.spaces) {

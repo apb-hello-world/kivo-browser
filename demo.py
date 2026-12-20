@@ -28,7 +28,7 @@ user_pref("browser.sessionstore.resume_from_crash", false);
 
 def launch(profile, testing=False, desktop=False, *, purge=True, urls=None):
     profile.mkdir(exist_ok=True)
-    seed = not (profile / "prefs.js").exists()
+    seed = urls is None and not (profile / "prefs.js").exists()
     prefs = PREFS + 'user_pref("cardbrowser.seedDemo", '+str(seed).lower()+');\n'
     # Frontend-only builds can reuse the same Firefox build ID.
     args = [str(EXE), "-no-remote", "-profile", str(profile)]

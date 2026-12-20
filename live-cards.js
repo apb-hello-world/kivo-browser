@@ -187,6 +187,13 @@
     if (wheelFocus && model.members(e.target).includes(wheelFocus.tab)) wheelFocus.tab=e.target;
     if (wheelFocus?.tab!==e.target) wheelFocus=null;
     if (fitRequest?.tab!==e.target) fitRequest=null;
+    // Request Page view only on foreground selection. Calling align() here
+    // would take keyboard focus away from the new tab's address field.
+    if (model.fresh.has(e.target) && !model.keepingView && !model.applyingStorage &&
+        !model.changingSleepSelection && !model.group(e.target)) {
+      canvas=null;
+      fitRequest={tab:e.target,forceFit:true};
+    }
     revealExtension(e.target);
     if (draft && draft.tab!==e.target) draft=null;
     if (choices.matches(":popover-open")) choices.hidePopover();

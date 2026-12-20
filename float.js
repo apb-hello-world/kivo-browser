@@ -33,8 +33,10 @@
   };
   window.addEventListener("unload",()=>{if(live())m.floatWindow.close();},{once:true});
 
-  m.openFloat=(url="about:blank",params={})=>{
+  let keepFlow;
+  m.openFloat=(url="about:blank",params={},destination=null)=>{
     if(!m.ready||!/^https?:\/\//i.test(url)&&url!=="about:blank")return;
+    if(url!=="about:blank"||!live())keepFlow=destination;
     params={userContextId:m.newContext(),
       triggeringPrincipal:url==="about:blank"?Services.scriptSecurityManager.getSystemPrincipal():gBrowser.selectedBrowser.contentPrincipal,
       ...params};
@@ -47,7 +49,7 @@
       }else{
         if(!w.BrowserCommands.tryToCloseWindow())return;
         m.floatWindow=null;
-        m.openFloat(url,params);
+        m.openFloat(url,params,destination);
       }
       return;
     }
@@ -127,6 +129,10 @@
       m.library?.close();m.closeOverview();
       const tab=gBrowser.adoptTab(gb.selectedTab,{tabIndex:gBrowser.tabs.length,selectTab:true});
       if(!tab)return;
+      if(keepFlow&&m.owner(keepFlow)&&m.find(tab)!==keepFlow){
+        m.insert(tab,keepFlow);
+        m.applySelection();
+      }
       if(!w.closed)w.close();
       if(window.windowState===window.STATE_MINIMIZED)window.restore();
       window.focus();

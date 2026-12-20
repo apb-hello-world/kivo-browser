@@ -42,15 +42,31 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as te
           window.plus=()=>Array.from(document.querySelectorAll('.side-flow')).find(h=>h.flow===chosen).nextElementSibling;
           plus().click()""")
         wait(js,"m.current()===chosen && !m.activeSpace().folded.includes(chosen.id)")
+        wait(js,"m.isFitted(gBrowser.selectedTab)")
         js("q('.side-footer button').click()")
         wait(js,"m.activeSpace()===work && m.current()===inbox && m.context(gBrowser.selectedTab)===work.context")
         js("m.switchSpace(original);window.BrowserCommands.openTab()")
         wait(js,"m.current()===inbox && inbox.tabs.length===2")
+        wait(js,"m.isFitted(gBrowser.selectedTab) && gBrowser.tabpanels.hasAttribute('data-page-view')")
+        js("""gURLBar.value='https://example.invalid/first';gURLBar.handleCommand()""")
+        wait(js,"gBrowser.currentURI.spec.includes('example.invalid/first') && m.isFitted(gBrowser.selectedTab)")
+        print("PASS new tab and first address open edge to edge")
         js("""m.switchSpace(original);
+          window.externalLink=()=>window.browserDOMWindow.openURI(Services.io.newURI('https://external.invalid/'),null,
+            Ci.nsIBrowserDOMWindow.OPEN_NEWTAB,Ci.nsIBrowserDOMWindow.OPEN_EXTERNAL,
+            Services.scriptSecurityManager.getSystemPrincipal(),null);
+          externalLink()""")
+        wait(js,"m.floatWindow?.document.getElementById('float-keep') && !m.floatWindow.document.getElementById('float-keep').disabled")
+        assert js("return inbox.tabs.length===2 && m.context(m.floatWindow.gBrowser.selectedTab)===work.context")
+        js("m.floatWindow.document.getElementById('float-keep').click()")
+        wait(js,"m.current()===inbox && inbox.tabs.length===3 && m.isFitted(gBrowser.selectedTab)")
+        print("PASS external Float and Keep into routed flow")
+        js("""m.switchSpace(original);
+          q('#card-options').showPopover();q('#external-float').click();q('#card-options').hidePopover();
           window.browserDOMWindow.openURI(Services.io.newURI('https://external.invalid/'),null,
             Ci.nsIBrowserDOMWindow.OPEN_NEWTAB,Ci.nsIBrowserDOMWindow.OPEN_EXTERNAL,
             Services.scriptSecurityManager.getSystemPrincipal(),null)""")
-        wait(js,"inbox.tabs.length===3 && inbox.tabs.every(t=>m.context(t)===work.context)")
+        wait(js,"inbox.tabs.length===4 && inbox.tabs.every(t=>m.context(t)===work.context) && m.isFitted(gBrowser.selectedTab)")
         js("""m.switchSpace(original);Services.prefs.setStringPref(m.defaultKey,'missing');
           window.previousFlow=m.current();m.newCard()""")
         assert js("return !m.defaultFlow() && m.current()===previousFlow")
@@ -58,4 +74,10 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as te
         print("Explicit plus, default workspace, new tab, external link, container and stale preference passed")
     with browser(Path(temp),urls=["https://cold.invalid/start"]) as js:
         wait(js,"m.defaultFlow()?.tabs.some(t=>t.linkedBrowser.currentURI.spec.includes('cold.invalid') && m.context(t)===m.owner(m.defaultFlow()).context)")
+        wait(js,"m.isFitted(gBrowser.selectedTab)")
+        js("Services.prefs.clearUserPref(m.defaultKey);Services.prefs.clearUserPref('cardbrowser.float.external')")
         print("External link on cold launch passed")
+    # The active automation window can be Float itself on a cold start.
+    with browser(Path(temp),legacy=True,urls=["https://cold-float.invalid/start"]) as js:
+        wait(js,"Array.from(Services.wm.getEnumerator('navigator:browser')).some(w=>w.CardFlows?.floatWindow?.gBrowser?.currentURI.spec.includes('cold-float.invalid/start'))")
+        print("Cold launch opens an external link in Float by default")

@@ -319,6 +319,7 @@
         gBrowser.selectedTab = tab;
         v.previous = null;
       }
+      if (commit && !scroll && tab===gBrowser.selectedTab) model.focusCard(tab,true);
       if (scroll) {
         model.zoomFromFly(scroll,tab,source);
         v.live=true;

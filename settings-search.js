@@ -39,6 +39,7 @@
       for (const label of section.querySelectorAll("label")) {
         register(label.querySelector("select")?label.firstChild.textContent:label.textContent,tab,label.querySelector("input,select"),({
           "default-card-flow":"workspace routing external links new tab destination",
+          "external-float":"external links windows browser",
           "confirm-close-cards":"warning prompt confirmation delete",
           "snap-cards":"snap align panning",
           "zoom-to-flows":"minimum zoom scroll wheel navigation"

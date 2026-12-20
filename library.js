@@ -1172,6 +1172,19 @@ m.library={navigate,get handlesDownloads(){return !initializing;},sendLink,notif
   openStartupLinks(){
     libraryReady.then(window.kivoOpenExternal,window.kivoOpenExternal);
   },
+  externalFloat(url,options){
+    if(!m.ready||!m.openFloat||window.kivoOpeningList||options.inBackground||!web(url)||
+       !Services.prefs.getBoolPref("cardbrowser.float.external",true))return false;
+    const route=matchRoute(url);
+    const flow=route?.f||m.current();
+    const context=route?.context??(options.userContextId||m.newContext(flow));
+    // Never discard a busy Float or switch an existing page's cookie jar.
+    const w=m.floatWindow;
+    if(w&&!w.closed&&(!w.gBrowser?.selectedBrowser||
+        m.context(w.gBrowser.selectedTab)!==context))return false;
+    m.openFloat(url,{...options,userContextId:context},flow);
+    return true;
+  },
   route(url,options){
     const result=matchRoute(url);if(!result)return;
     options.eventDetail={kivoFlow:result.f.id};options.userContextId=result.context;

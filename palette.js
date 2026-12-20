@@ -81,7 +81,7 @@
     // TabSelect enters the owning workspace, expands the flow and picks
     // the actual group member. Align after its saved camera is restored.
     gBrowser.selectedTab=t;
-    m.focusCard(t);
+    m.focusCard(t,true);
   }
   function commands() {
     const t=invoker;
