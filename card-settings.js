@@ -2,6 +2,11 @@
 (() => {
   const m=window.CardFlows, {el,action}=m, prefs=Services.prefs;
   const menu=document.getElementById("card-options");
+  m.activityPanel=parent=>{
+    const recent=el(parent,"details",null,"sync-activity");
+    const summary=el(recent,"summary","Recent activity");
+    return {recent,count:el(summary,"span"),log:el(recent,"div")};
+  };
   const pref="cardbrowser.settings.v1";
   const defaults={accent:"#7af2db",surface:"#080e1a",gap:10,radius:12,sidebarShadow:false};
   const commands={

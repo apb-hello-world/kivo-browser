@@ -303,7 +303,7 @@
 }
 /* Shared disclosure icon. Rotate the same SVG for back and expanded states. */
 #card-options .preferences > button::after,
-#settings-sync .sync-activity summary::before,
+:is(#settings-sync,#settings-mcp) .sync-activity summary::before,
 #kivo-start .nt-heading::after,#card-destination::after,
 #fly .row-arrow::before,#fly .section-head button[aria-expanded]::before,
 #pins-sidebar .side-flow::before,#pins-sidebar .side-filter::after,#pins-sidebar .side-pins-heading::after,

@@ -1341,10 +1341,7 @@
     el(manage,"h3","Automatic unlock");
     const memory=el(manage,"small");
     const access=el(manage,"div",null,"sync-controls");
-    const recent=el(manage,"details",null,"sync-activity");
-    const summary=el(recent,"summary","Recent activity");
-    const count=el(summary,"span");
-    const log=el(recent,"div");
+    const {recent,count,log}=m.activityPanel(manage);
     ui={section,conflicts,badge,status,path,detail,name,manage,memory,peers,last,size,recent,log,count,
       compare:button("Review changes",()=>reviewChange(review)),
       connect:button("Choose sync folder…",configure),

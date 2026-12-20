@@ -14,8 +14,11 @@
   & .mc-line>span{overflow-wrap:anywhere}
   & .mc-panel,& .mc-scopes{border:1px solid #ffffff20;border-radius:14px;background:#0b142477;padding:8px 16px;margin:12px 0}
   & .mc-danger{color:#ffacab;margin-left:auto}
-  & summary{cursor:pointer;padding:12px 0;color:var(--card-text,#7af2db);font-weight:600}
-  & details{margin-top:12px;border-top:1px solid #ffffff20}
+  & .mc-connections{margin:14px 0}
+  & .mc-stop[hidden]{display:none}
+  & .sync-row{gap:10px;overflow-wrap:anywhere}
+  & details:not(.sync-activity){margin-top:12px;border-top:1px solid #ffffff20}
+  & details:not(.sync-activity) summary{cursor:pointer;padding:12px 0;color:var(--card-text,#7af2db);font-weight:600}
   & svg{display:block;width:16px;height:16px;stroke:currentColor;stroke-width:2;stroke-linecap:round;fill:none}
 }
 .mc-dialog{

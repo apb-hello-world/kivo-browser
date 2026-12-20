@@ -7,7 +7,7 @@
   const vault=()=>Cc["@mozilla.org/security/oskeystore;1"].getService(Ci.nsIOSKeyStore);
   const label=id=>"Kivo MCP "+id;
   const sessions=new Map();
-  let section,rows,events,indicator,closing=false;
+  let section,rows,events,eventCount,indicator,pauseAll,closing=false;
   const permissionNames={view:"List items and layout",flows:"Create or edit flows",open:"Open web addresses",
     cards:"Pin and split cards",move:"Move between flows",layout:"Arrange and resize",links:"Connect items",
     read:"Read notes",notes:"Create notes",edit:"Edit existing notes",attach:"Attach files",files:"Read files",
@@ -27,12 +27,14 @@
   function history(){
     if(!events)return;
     events.replaceChildren();
-    for(const e of load(historyKey)){
-      const row=el(events,"div",null,"mc-line");
+    const entries=load(historyKey);
+    eventCount.textContent=String(entries.length);
+    for(const e of entries){
+      const row=el(events,"div",null,"sync-row");
       el(row,"span",e.name+" · "+e.tool);
       el(row,"small",e.status+" · "+new Date(e.at).toLocaleTimeString());
     }
-    if(!events.childElementCount)el(events,"small","No activity yet.");
+    if(!entries.length)el(events,"div","No activity yet.","sync-row");
   }
   const hex=bytes=>Array.from(bytes,x=>x.toString(16).padStart(2,"0")).join("");
   async function token(g){
@@ -292,6 +294,7 @@
     const list=load();
     rows.replaceChildren();
     const connected=list.filter(g=>sessions.get(g.id)?.client);
+    pauseAll.hidden=!list.some(g=>!g.paused);
     indicator.hidden=!connected.length;
     indicator.title=connected.map(g=>g.name).join(", ")+" · Pause all MCP connections";
     if(!list.length)el(rows,"p","No connections. MCP is off until you create one.");
@@ -332,11 +335,9 @@
     el(head,"strong","MCP connections");
     action(head,"New connection",()=>configure(),"mc-primary").id="mcp-create";
     el(root,"p","Give local agents access to selected flows. Web page contents, stored passwords and private windows are excluded. Reconnect your client after editing permissions.");
-    rows=el(root,"div");
-    action(root,"Pause all connections",()=>pause(null,true),"mc-stop");
-    const details=el(root,"details");
-    el(details,"summary","Recent activity");
-    events=el(details,"div");
+    rows=el(root,"div",null,"mc-connections");
+    pauseAll=action(root,"Pause all connections",()=>pause(null,true),"mc-stop");
+    ({log:events,count:eventCount}=m.activityPanel(root));
     indicator=action(document.querySelector("#flow-dock"),"MCP",()=>pause(null,true));
     indicator.id="mcp-indicator";indicator.setAttribute("aria-label","Pause all MCP connections");
     history();reconcile();

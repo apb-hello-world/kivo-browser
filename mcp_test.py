@@ -42,6 +42,8 @@ def exercise(js):
     except AssertionError:
         print(js("return [q('#mcp-config [role=alert]')?.textContent,q('#settings-mcp')?.textContent]"))
         raise
+    assert js("""const stop=q('#settings-mcp .mc-stop');
+        return !stop.hidden && stop.getBoundingClientRect().top-q('.mc-panel').getBoundingClientRect().bottom>=10""")
     token=run(js,"""const g=JSON.parse(Services.prefs.getStringPref("cardbrowser.mcp.connections.v1"))[0];
         const b=await Components.classes["@mozilla.org/security/oskeystore;1"].getService(Components.interfaces.nsIOSKeyStore).asyncDecryptBytes("Kivo MCP "+g.id,g.wrapped);
         return Array.from(b,x=>x.toString(16).padStart(2,'0')).join('')""")
@@ -126,6 +128,9 @@ def exercise(js):
         assert len(call("list_notes"))==1
     js("cmd('Revoke');cmd('Confirm revoke')")
     wait(js,"!q('.mc-panel')")
+    assert js("""const s=q('#settings-mcp .sync-activity summary');s.click();
+        return s.parentNode.open && Number(s.querySelector('span').textContent)>0 &&
+            getComputedStyle(s,'::before').maskImage.includes('kivo-chevron') && q('.mc-stop').hidden""")
     print("PASS scoped MCP, background card, note, file, links, layout, approvals, pause, resume and revoke")
 
 
