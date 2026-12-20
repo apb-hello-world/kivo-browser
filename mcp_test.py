@@ -2,7 +2,29 @@
 import base64, json, os, queue, subprocess, tempfile, threading
 from contextlib import contextmanager
 from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from storage_test import browser, demo, wait, run
+
+
+class Fixture(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        if self.path == "/redirect":
+            self.send_response(302)
+            self.send_header("Location", f"http://localhost:{self.server.server_port}/outside")
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(b"""<!doctype html><title>Background test</title><script>console.log("fixture")</script>
+          <h1>Preview fixture</h1><button onclick="this.textContent='Clicked'">Run</button>
+          <a href="/safe?token=hidden">Docs</a><div style="height:4000px">Tall</div>""")
+        if self.path == "/form":
+            self.wfile.write(b"""<input placeholder="Search" oninput="document.title=this.value"><input type=password value="hidden">
+              <select><option>First</option><option>Second</option></select>""")
 
 if os.getenv("KIVO_TEST_STAGE"):
     demo.EXE = Path(os.environ["KIVO_TEST_STAGE"]) / "runtime/Kivo.exe"
@@ -26,16 +48,17 @@ def client(token):
                 p.kill()
 
 
-def exercise(js):
+def exercise(js,site):
     js("""m.closeOverview();window.q=s=>document.querySelector(s);
       const work=m.make('Kivo Work');m.flows.splice(m.flows.length-1,0,work);m.save();
       window.orig=m.identity(gBrowser.selectedTab);
       q('#card-settings').click();q('[aria-controls=settings-mcp]').click();q('#mcp-create').click();
       const d=q('#mcp-config'),role=d.querySelectorAll('select')[1];
-      role.value='Organizer';role.onchange();
+      role.value='Developer';role.onchange();
+      d.querySelector("textarea").value='SITE';
       d.querySelectorAll('details select')[2].value='allow';
       [...d.querySelectorAll('input')].find(x=>x.value===work.id).click();
-      d.querySelector('.mc-primary').click()""")
+      d.querySelector('.mc-primary').click()""".replace('SITE',site))
     ready="q('#settings-mcp .mc-panel small')?.textContent==='Ready'"
     try:
         wait(js, ready)
@@ -69,6 +92,15 @@ def exercise(js):
                 return
             if button:
                 wait(js,"q('#mcp-request')")
+                assert js("return q('#mcp-request').matches(':popover-open') && q('#mcp-request').getBoundingClientRect().height>0")
+                if params.get("name")=="fill_field":
+                    # Exercise the actual keyboard path while an approval is pending.
+                    js.call("Marionette:SetContext",value="content")
+                    try:
+                        js.call("WebDriver:PerformActions",actions=[dict(type="key",id="typing",actions=[
+                            dict(type="keyDown",value="x"),dict(type="keyUp",value="x")])])
+                    finally:
+                        js.call("Marionette:SetContext",value="chrome")
                 js("q('#mcp-request "+button+"').click()")
             try:
                 response=out.get(timeout=6)
@@ -84,14 +116,78 @@ def exercise(js):
                 return json.loads(result["content"][0]["text"])
         rpc("initialize",dict(protocolVersion="2025-11-25",capabilities={},clientInfo=dict(name="test",version="1")))
         rpc("notifications/initialized")
-        print("Tools",len(rpc("tools/list")["tools"]))
+        names=[t['name'] for t in rpc("tools/list")["tools"]]
+        assert not set(names).intersection({"focus_card","close_card","switch_flow","show_canvas"})
+        print("Tools",len(names))
         flows=call("list_flows")
         assert [f["name"] for f in flows]==["Kivo Work"],flows
         flow=flows[0]["id"]
         call("list_cards",True,flowId=js("return m.flows[0].id"))
         call("update_card",True,id=js("return orig"),pinned=True)
         call("open_card",True,flowId=flow,url="file:///C:/")
-        card=call("open_card",flowId=flow,url="https://example.invalid/agent")
+        card=call("open_card",flowId=flow,url=site+"/")
+        cid=card["id"]
+        wait(js,"m.flows.find(f=>f.name==='Kivo Work').tabs[0]?.label==='Background test'")
+        js("""const input=q('#settings-search');input.focus();input.value='still typing';input.setSelectionRange(3,3);
+            window.kept=()=>document.activeElement===input&&input.selectionStart===3&&input.value==='still typing'""")
+        assert js("return kept()")
+        assert "Preview fixture" in call("read_page",id=cid)["text"]
+        assert call("find_on_page",id=cid,text="Tall")["found"]
+        assert call("get_links",id=cid)[0]["link"]==site+"/safe"
+        ref=call("inspect_page",id=cid)[0]["ref"]
+        assert call("get_element_bounds",id=cid,ref=ref)["bounds"]["width"]>0
+        assert "padding" in call("get_computed_styles",id=cid,ref=ref)
+        assert "resources" in call("get_performance",id=cid)
+        assert isinstance(call("get_network_requests",id=cid),list)
+        assert call("wait_for_element",id=cid,label="Run")["found"]
+        assert any(e['level']=='log' for e in call("get_console_logs",id=cid))
+        assert isinstance(call("get_page_errors",id=cid),list)
+        assert call("scroll_page",id=cid,delta=200)["scrollY"]>0
+        call("scroll_page",id=cid,delta=-200)
+        call("click_element",True,"button:not(.mc-primary)",id=cid,ref=ref)
+        call("press_key",button=".mc-primary",id=cid,ref=ref,key="ArrowDown")
+        call("click_element",button=".mc-primary",id=cid,ref=ref)
+        assert "Clicked" in call("read_page",id=cid)["text"]
+        image=rpc("tools/call",dict(name="screenshot_card",arguments=dict(id=cid)),".mc-primary")
+        assert image["content"][0]["type"]=="image",str(image)[:150]
+        crop=rpc("tools/call",dict(name="screenshot_element",arguments=dict(id=cid,ref=ref)),".mc-primary")
+        assert crop["content"][0]["type"]=="image",str(crop)[:150]
+        assert js("return kept()")
+        viewport=call("set_viewport",button=".mc-primary",id=cid,width=780,height=540)
+        print("Measured viewport",viewport["width"],viewport["height"])
+        assert viewport["matched"],viewport
+        assert js("return kept()")
+        js("q('#card-options').hidePopover();gBrowser.selectedBrowser.focus()")
+        def foreground(script):
+            js.call("Marionette:SetContext",value="content")
+            try:
+                return js.call("WebDriver:ExecuteScript",script=script,args=[])["value"]
+            finally:
+                js.call("Marionette:SetContext",value="chrome")
+        foreground("""const t=document.createElement("input");t.id="typing";
+            document.body.prepend(t);t.focus();t.value="foreground";t.setSelectionRange(4,4)""")
+        call("scroll_page",id=cid,delta=50)
+        assert call("set_viewport",button=".mc-primary",id=cid,width=390,height=720)["matched"]
+        call("navigate_card",True,id=cid,url="https://example.invalid")
+        call("navigate_card",button=".mc-primary",id=cid,url=site+"/form")
+        wait(js,"m.flows.find(f=>f.name==='Kivo Work').tabs[0].linkedBrowser.currentURI.pathQueryRef==='/form'")
+        controls=call("inspect_page",id=cid)
+        call("screenshot_card",True,".mc-primary",id=cid)
+        call("click_element",True,id=cid,ref=ref)
+        assert len([e for e in controls if e['tag']=='input'])==1,controls
+        call("fill_field",button=".mc-primary",id=cid,ref=next(e["ref"] for e in controls if e["tag"]=="input"),text="test")
+        assert call("get_page_info",id=cid)["title"]=="test"
+        call("select_option",button=".mc-primary",id=cid,ref=next(e["ref"] for e in controls if e["tag"]=="select"),index=1)
+        call("go_back",button=".mc-primary",id=cid)
+        wait(js,"m.flows.find(f=>f.name==='Kivo Work').tabs[0].linkedBrowser.currentURI.pathQueryRef==='/'")
+        call("go_forward",button=".mc-primary",id=cid)
+        wait(js,"m.flows.find(f=>f.name==='Kivo Work').tabs[0].linkedBrowser.currentURI.pathQueryRef==='/form'")
+        call("navigate_card",button=".mc-primary",id=cid,url=site+"/redirect")
+        wait(js,"m.flows.find(f=>f.name==='Kivo Work').tabs[0].linkedBrowser.currentURI.host==='localhost'")
+        call("read_page",True,id=cid)
+        assert foreground("""const t=document.getElementById('typing');
+          return document.activeElement===t&&t.value==='forexground'&&t.selectionStart===5""")
+        print("PASS background inspection, diagnostics, scroll, click, screenshot, form, focus, redirect isolation")
         assert js("return orig===m.identity(gBrowser.selectedTab)")
         assert call("list_cards")[0]["id"]==card["id"]
         call("update_card",id=card["id"],pinned=True)
@@ -110,9 +206,9 @@ def exercise(js):
         assert len(canvas["edges"])>=2 and any(b["x"]==55 for b in canvas["items"]),canvas
         call("read_file",True,"button:not(.mc-primary)",id=file["id"])
         assert call("read_file",button=".mc-primary",id=file["id"])["base64"]==data
-        js("q('#mcp-indicator').click()")
+        js("q('#mcp-indicator').click();q('#mcp-activity .mc-stop').click()")
         p.wait(timeout=6)
-    js("window.cmd=t=>[...document.querySelectorAll('.mc-buttons button')].find(x=>x.textContent===t).click();cmd('Resume')")
+    js("q('#card-settings').click();q('[aria-controls=settings-mcp]').click();window.cmd=t=>[...document.querySelectorAll('.mc-buttons button')].find(x=>x.textContent===t).click();cmd('Resume')")
     wait(js,ready)
     js("""cmd('Edit');const d=q('#mcp-config'),role=d.querySelectorAll('select')[1];
       role.value='Viewer';role.onchange();d.querySelector('.mc-primary').click()""")
@@ -123,6 +219,7 @@ def exercise(js):
         rpc("initialize",dict(protocolVersion="2025-11-25"))
         rpc("notifications/initialized")
         assert "read_note" not in [t["name"] for t in rpc("tools/list")["tools"]]
+        call("read_page",True,id=cid)
         call("read_note",True,id=note["id"])
         call("create_note",True,title="Denied",flowId=flow)
         assert len(call("list_notes"))==1
@@ -136,5 +233,12 @@ def exercise(js):
 
 if __name__=="__main__":
     with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tmp:
-        with browser(Path(tmp)/"mcp") as js:
-            exercise(js)
+        with ThreadingHTTPServer(("127.0.0.1",0),Fixture) as server:
+            threading.Thread(target=server.serve_forever,daemon=True).start()
+            site=f"http://127.0.0.1:{server.server_port}"
+            try:
+                demo.SITES=[site+"/front"]*3
+                with browser(Path(tmp)/"mcp") as js:
+                    exercise(js,site)
+            finally:
+                server.shutdown()

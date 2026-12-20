@@ -502,7 +502,7 @@
   }
   model.sizeCard=(t,w,h)=>{
     if (w!=null) w-=gapDelta();
-    wheelFocus=null;
+    if(t===gBrowser.selectedTab||model.group(t)?.pages.includes(gBrowser.selectedTab))wheelFocus=null;
     const group=model.group(t);
     if (group) group.width=w;
     else widths.set(t,w??"window");

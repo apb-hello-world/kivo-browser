@@ -237,5 +237,5 @@
     check(c.note(a.from).asset);return link(c,a);
   });
   tool("disconnect_items","unlink","Remove a connection or the matching inline reference.",{from:id,to:id},["from","to"],(c,a)=>link(c,a,true));
-  m.mcpTools={registry,Refused,context,validate};
+  m.mcpTools={registry,Refused,context,validate,tool,check,str,number,web};
 })();

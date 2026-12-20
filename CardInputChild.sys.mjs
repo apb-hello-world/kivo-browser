@@ -1,6 +1,10 @@
 // Native input can go directly to a remote frame without a chrome DOM event.
 export class CardInputChild extends JSWindowActorChild {
   receiveMessage({name,data}) {
+    if(name==="KivoPage"){
+      const {pageQuery}=ChromeUtils.importESModule("chrome://browser/content/KivoPage.sys.mjs");
+      return pageQuery(this,data);
+    }
     if (name==="peekMode") {this.peek=data;return;}
     if (name!=="captureBounds") return undefined;
     const w=this.contentWindow;
