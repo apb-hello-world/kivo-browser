@@ -15,7 +15,11 @@ Use the same Windows account that built the bootstrap. Leave off -Machine for a 
 
 Within about 15 seconds a regular browser window should show an update in Cards sidebar activity. Dismiss hides the notice for this session. The installer stays queued. Restart now requests a normal quit of the profile and reopens it through the launcher. Finish work in any other running profiles before updating. Launching another link or profile while Kivo is still running defers installation.
 
+After an explicit restart the launcher waits up to 15 seconds for remaining runtime processes and file locks to clear after the parent exits. If Kivo is still busy, the sidebar explains how to finish the update on a full exit. Ordinary link launches do not wait for this timeout.
+
 Windows requests elevation for a machine install. Canceling elevation leaves the package queued. Setup extracts to a temporary directory first and attempts to restore the previous files on a swap failure. Profiles are outside the install directory. A power interruption during the swap may require rerunning Setup.
+
+Run `python update_native_test.py` on the Windows build machine to test deferred launch, delayed shutdown, installer handoff and queue cleanup in a temporary per-user installation. The fixture installer only replaces a test configuration file. Use `python update_restart_test.py <stage>` separately to check the sidebar and profile restart.
 
 ## GitHub release workflow
 

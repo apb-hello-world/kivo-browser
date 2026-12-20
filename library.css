@@ -161,7 +161,8 @@
 .kl-notice progress::-moz-progress-bar,.kl-notice i{background:#7cebd6}
 
 @media(prefers-reduced-motion:no-preference){
- .kl-notice{animation:kl-appear .2s ease-out}
+ /* The persistent update row is remounted during startup sidebar refreshes. */
+ .kl-notice:not(.kl-update){animation:kl-appear .2s ease-out}
  @keyframes kl-appear{from{opacity:0;transform:translateY(12px)}}
 }
 

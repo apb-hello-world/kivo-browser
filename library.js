@@ -587,11 +587,18 @@ if(!PrivateBrowsingUtils.isWindowPrivate(window)){
   updates.observeUpdates(window,(info,restart,dismiss)=>{
     updateRow?.remove();
     if(!info)return;
-    const {row}=notice("Kivo update ready","Installs the next time you start Kivo.",restart);
+    const reason=Services.env.get("KIVO_UPDATE_DEFERRED");
+    const message={
+      busy:"Kivo is still in use. Close all profiles, then launch Kivo again.",
+      cancel:"Installation was canceled. Approve the Windows prompt on your next launch.",
+      setup:"Setup could not finish. Close all Kivo windows and launch again."
+    }[reason];
+    const {row}=notice(message?"Kivo update pending":"Kivo update ready",
+      message||"Installs the next time you start Kivo.",message?dismiss:restart);
     updateRow=row;
     row.classList.add("kl-delivery","kl-update");
     const actions=el(row,"div",null,"kl-row");
-    button(actions,"reset","Restart now",restart);
+    if(!message)button(actions,"reset","Restart now",restart);
     button(actions,"x","Dismiss",dismiss);
   });
 }

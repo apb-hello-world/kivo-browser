@@ -33,6 +33,12 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
                 f.initWithPath("""+json.dumps(tmp)+""");Services.dirsvc.undefine("LocalAppData");
                 Services.dirsvc.set("LocalAppData",f)""")
             wait(js,"document.querySelector('.kl-update')")
+            assert js("""for(let i=0;i<10;i++){
+                m.refreshSidebar();
+                const rows=document.querySelectorAll('.kl-update');
+                if(rows.length!==1||getComputedStyle(rows[0]).animationName!=='none')return false;
+            }return true""")
+            print("PASS update notice stays steady through repeated redraws")
             print("Restarting from sidebar")
             js("window.setTimeout(()=>document.querySelector('.kl-update .kl-row button').click(),50)")
             clicked=True

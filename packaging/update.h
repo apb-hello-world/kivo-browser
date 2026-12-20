@@ -80,7 +80,7 @@ static bool idle(const wstring& exe){
   Handle f(CreateFileW(exe.c_str(),GENERIC_READ,0,nullptr,OPEN_EXISTING,0,nullptr));
   return f.h!=INVALID_HANDLE_VALUE;
 }
-static void apply(const wstring& root,const wstring& exe){
+static void apply(const wstring& root,const wstring& exe,bool restarting){
   string config;
   if(!readLine(root+L"update.conf",config))return;
   auto c=fields(config);
@@ -101,12 +101,23 @@ static void apply(const wstring& root,const wstring& exe){
   if(result!=WAIT_OBJECT_0 && result!=WAIT_ABANDONED)return;
   struct Unlock { HANDLE h; ~Unlock(){ReleaseMutex(h);} } unlock{gate.h};
   string manifest;
-  if(!readLine(pending,manifest)||!idle(exe))return;
+  if(!readLine(pending,manifest))return;
   auto m=fields(manifest);
   if(m.size()!=7||!std::equal(c.begin(),c.begin()+3,m.begin())||m[3].size()!=14||
      !digits(m[3])||m[3]<=c[3]||!authentic(decode(c[4],72),decode(m[6],64),manifest.substr(0,manifest.rfind('|'))))return;
   auto digest=decode(m[5],32);
   if(digest.empty())return;
+  // The parent can exit before content processes and file handles drain.
+  // Ordinary links to a running browser must still be forwarded immediately.
+  const auto deadline=GetTickCount64()+(restarting?15000:0);
+  while(!idle(exe)){
+    if(GetTickCount64()>=deadline){
+      if(restarting)SetEnvironmentVariableW(L"KIVO_UPDATE_DEFERRED",L"busy");
+      return;
+    }
+    Sleep(150);
+  }
+  SetEnvironmentVariableW(L"KIVO_UPDATE_DEFERRED",L"setup");
   auto path=folder+wstring(m[5].begin(),m[5].end())+L".exe";
   {
     Handle file(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_SEQUENTIAL_SCAN,nullptr));
@@ -121,13 +132,17 @@ static void apply(const wstring& root,const wstring& exe){
     launch.lpParameters=L"/S";
     launch.lpDirectory=root.c_str();
     launch.nShow=SW_HIDE;
-    if(!ShellExecuteExW(&launch))return;
+    if(!ShellExecuteExW(&launch)){
+      if(GetLastError()==ERROR_CANCELLED)SetEnvironmentVariableW(L"KIVO_UPDATE_DEFERRED",L"cancel");
+      return;
+    }
     Handle setup(launch.hProcess);
     DWORD code=1;
     if(WaitForSingleObject(setup.h,INFINITE)!=WAIT_OBJECT_0||!GetExitCodeProcess(setup.h,&code)||code)return;
   }
   string installed,latest;
   if(readLine(root+L"update.conf",installed)&&fields(installed).size()==5&&fields(installed)[3]==m[3]){
+    SetEnvironmentVariableW(L"KIVO_UPDATE_DEFERRED",nullptr);
     if(readLine(pending,latest)&&latest==manifest)DeleteFileW(pending.c_str());
     DeleteFileW(path.c_str());
   }

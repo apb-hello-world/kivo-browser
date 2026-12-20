@@ -98,7 +98,8 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
   if(argc==2 && !wcscmp(argv[1],L"--default-settings"))
     return (INT_PTR)ShellExecuteW(nullptr,L"open",L"ms-settings:defaultapps?registeredAppUser=Kivo",nullptr,nullptr,SW_SHOWNORMAL)>32?0:1;
   wstring command=quote(exe);
-  if(argc==4 && !wcscmp(argv[1],L"--restart-update")){
+  const bool restarting=argc==4 && !wcscmp(argv[1],L"--restart-update");
+  if(restarting){
     updates::Handle parent(OpenProcess(SYNCHRONIZE,FALSE,wcstoul(argv[2],nullptr,10)));
     if(parent.h && WaitForSingleObject(parent.h,120000)!=WAIT_OBJECT_0)return 1;
     command+=L" -profile "+quote(argv[3]);
@@ -122,7 +123,8 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
   const auto root=wstring(self).substr(0,wstring(self).find_last_of(L'\\')+1);
   // A restart can inherit runtime as its working directory, blocking the swap.
   SetCurrentDirectoryW(root.c_str());
-  updates::apply(root,exe);
+  SetEnvironmentVariableW(L"KIVO_UPDATE_DEFERRED",nullptr);
+  updates::apply(root,exe,restarting);
   for(auto name:{L"XUL_APP_FILE",L"XRE_PROFILE_PATH",L"XRE_PROFILE_LOCAL_PATH",L"MOZ_APP_REMOTINGNAME"})
     SetEnvironmentVariableW(name,nullptr);
   if(!SetEnvironmentVariableW(L"XUL_APP_FILE",ini.c_str())) return 1;
