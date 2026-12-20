@@ -45,18 +45,16 @@
   register("press_key","interact","Send an untrusted arrow, Home or End event to a page control only. Sites may ignore synthetic events.",{...ref,key:str(12)});
   register("screenshot_card","capture","Capture the viewport on simple pages without forms or frames. Always asks.");
   register("screenshot_element","capture","Capture a visible control on simple pages. Always asks.",ref);
-  async function run(c,name,a,ask){
+  async function run(c,name,a,ask,authorize){
     const t=c.card(a.id),b=t.linkedBrowser,wg=b.browsingContext?.currentWindowGlobal;
     const perm=registry.get(name).permission;
     const changes=["interact","browse"].includes(perm)||name==="set_viewport";
     const stale="Page changed, asleep or unavailable. Inspect again.";
     check(!t.hasAttribute("pending")&&wg,stale);
     const origin=web(b.currentURI.spec).origin;
-    const sites=c.grant.sites||[];
-    check(sites.includes(origin),"Site not authorized. Add the exact origin in Kivo MCP settings.");
     const dest=name==="navigate_card"?web(a.url):null;
-    if(dest)check(sites.includes(dest.origin),"Destination not authorized.");
     function guard(){
+      if(dest)check(!m.mcpSites.blocked(c.grant,dest),"Destination blocked.");
       check(c.refresh().card(a.id)===t&&t.linkedBrowser===b&&b.browsingContext?.currentWindowGlobal===wg&&
         wg.documentPrincipal.originNoSuffix===origin&&web(b.currentURI.spec).origin===origin,stale);
       if(changes)check(gBrowser.selectedTab!==t&&!m.group(t)&&!t.hasAttribute("pending"),
@@ -70,6 +68,9 @@
       return response;
     };
     guard();
+    await authorize(new URL(origin));
+    guard();
+    if(dest&&dest.origin!==origin){await authorize(dest);guard();}
     function historyTarget(){
       const h=b.browsingContext.sessionHistory;
       const index=h.index+(name==="go_back"?-1:1);

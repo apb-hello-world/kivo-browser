@@ -1,5 +1,17 @@
 # Preview 42 · Background page tools
 
+## Preview 42.1 · Website permissions
+
+**Ask for new websites** is the default for new connections. Existing Preview 42 connections keep **Approved websites only**. To switch, choose **Settings → MCP → Edit → Website access**, save and reconnect your MCP client. Page tools also require a preset or individual permissions that enable them.
+
+- **Ask for new websites** prompts in Kivo when an agent needs an unfamiliar site. Deny or allow one request, allow until this client disconnects, or remember an approval or block for this exact origin. Saved answers work immediately without a reconnect.
+- **Approved websites only** restricts website tools and opening web cards to your list.
+- **All websites except blocked** permits public websites, including signed-in content. Local, private or unresolved addresses still need explicit permission. DNS checks are a precaution, not network isolation.
+
+Enter one rule per line. `https://github.com` covers that precise origin, `localhost` covers the host across ports and both web schemes, and `*.example.com` covers subdomains only. To block an entire domain, list both `example.com` and `*.example.com`. **Blocked for all agents** applies across the current Kivo profile. Blocks override approvals. These rules restrict MCP access, not a site's own requests or redirects.
+
+Kivo requests native Windows attention when a permission prompt appears. Windows controls taskbar flashing. Requests expire after 45 seconds. If an agent asks to open a new site, the first prompt includes the URL and the requested site grant. Allow once covers only that request. Further page access can prompt again. Controls, screenshots and navigation keep their own approvals. When editing a connection, review **Individual permissions** to choose separate limits for reading and interacting.
+
 ## Try it in Kivo Work
 
 Existing connections retain their current permissions. Open **Settings → MCP → Codex → Edit**. Keep only Kivo Work checked. Enable **Background only**, select **Researcher** or **Developer**, and enter one exact site origin per line. Include the port when using a local development server. For example, `http://localhost:5173` and `http://127.0.0.1:5173` are separate grants. Save and reconnect the MCP client to refresh tool discovery.
@@ -10,7 +22,7 @@ Open your test site in the shared flow, then keep working in another flow. Try �
 
 ## Access
 
-- Viewer and Organizer have no page tools by default. Blank Website access disables all page tools. Opening a new card is still a separate Preview 41 permission.
+- Viewer and Organizer have no page tools by default. An empty approved list disables page tools in approved-only mode. Opening a new card also requires the Preview 41 permission.
 - Researcher adds text, selection, search, visible controls and links. Developer also adds timing and layout diagnostics, with scrolling allowed. Review individual permissions before saving.
 - Background only removes explicit focus, switch, show-canvas and close tools, and protects the selected card against pin, layout, move and split changes. Page actions that change a site require an awake, unselected standalone card. Sleeping cards must be woken manually.
 - Navigation, screenshots, viewport changes and control actions require approval each time. Review the origin and action in the corner prompt. It expires after 45 seconds. An unapproved destination blocks further inspection after a redirect. Site grants control agent access, not the website's own outgoing requests.

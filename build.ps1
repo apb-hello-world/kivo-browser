@@ -56,7 +56,7 @@ try {
 '
   Copy-Item "$PSScriptRoot/branding/star.svg" "browser/base/content/kivo-star.svg"
   Copy-Item "$PSScriptRoot/branding/kivo.svg" "browser/base/content/kivo.svg"
-  foreach ($asset in "kivo.svg","kivo-chevron.svg","onboarding.js","onboarding-art.js","onboarding.css","new-tab.js","new-tab.css","mcp.js","mcp-tools.js","mcp-pages.js","KivoPage.sys.mjs","mcp.css") {
+  foreach ($asset in "kivo.svg","kivo-chevron.svg","onboarding.js","onboarding-art.js","onboarding.css","new-tab.js","new-tab.css","mcp.js","mcp-tools.js","mcp-sites.js","mcp-pages.js","KivoPage.sys.mjs","mcp.css") {
     if ($asset -ne "kivo.svg") { Copy-Item "$PSScriptRoot/$asset" "browser/base/content/$asset" }
     Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' "        content/browser/$asset (content/$asset)"
   }

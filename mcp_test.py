@@ -55,6 +55,8 @@ def exercise(js,site):
       q('#card-settings').click();q('[aria-controls=settings-mcp]').click();q('#mcp-create').click();
       const d=q('#mcp-config'),role=d.querySelectorAll('select')[1];
       role.value='Developer';role.onchange();
+      if(q('#mc-site-mode').value!=='ask')throw Error("Unexpected website default");
+      q('#mc-site-mode').value='approved';
       d.querySelector("textarea").value='SITE';
       d.querySelectorAll('details select')[2].value='allow';
       [...d.querySelectorAll('input')].find(x=>x.value===work.id).click();
@@ -210,6 +212,70 @@ def exercise(js,site):
         p.wait(timeout=6)
     js("q('#card-settings').click();q('[aria-controls=settings-mcp]').click();window.cmd=t=>[...document.querySelectorAll('.mc-buttons button')].find(x=>x.textContent===t).click();cmd('Resume')")
     wait(js,ready)
+    assert run(js,"""const p=m.mcpSites;
+        const g={mode:'all',sites:[],blocked:p.parse('*.bank.example bank.example')};
+        const ask=s=>p.decision(g,new URL(s),new Set());
+        for(const bad of ['*','*.com','https://user:pass@site.example','https://site.example/path']){
+          try {p.parse(bad);return false;}catch{}
+        }
+        const sub={blocked:p.parse('*.bank.example')};
+        if(p.blocked(sub,new URL('https://bank.example'))||
+           !p.blocked(sub,new URL('https://a.b.bank.example')))return false;
+        if(await ask('http://100.64.0.1')!=='ask'||await ask('http://[fe80::1]')!=='ask'||
+           await ask('http://[::ffff:7f00:1]')!=='ask')return false;
+        return p.mode({})==='approved' && p.blocked(g,new URL('https://bank.example:8443')) &&
+          p.blocked(g,new URL('http://pay.bank.example.'))&&!p.blocked(g,new URL('http://notbank.example')) &&
+          await ask('http://127.0.0.1')==='ask' && await ask('http://192.168.0.1')==='ask' &&
+          await ask('https://[::1]')==='ask' && await ask('https://1.1.1.1')==='allow' &&
+          await p.decision({sites:p.parse('localhost')},new URL('http://localhost:4312'),new Set())==='allow'""")
+    js("""cmd('Edit');q('#mc-site-mode').value='ask';
+       q('#mcp-config textarea').value='';
+       q('#mcp-config').querySelectorAll('details select')[2].value='ask';
+       q('#mcp-config .mc-primary').click();
+       window.flashes=0;const request=window.getAttention.bind(window);
+       window.getAttention=()=>{window.flashes++;request()};""")
+    wait(js,ready)
+    def initialize():
+        threading.Thread(target=reader,daemon=True).start()
+        rpc("initialize",dict(protocolVersion="2025-11-25"))
+        rpc("notifications/initialized")
+    with client(token) as p:
+        out=queue.Queue()
+        initialize()
+        call("read_page",True,"button:not(.mc-primary)",id=cid)
+        assert call("read_page",button=".mc-primary",id=cid)["title"]=="Background test"
+        call("read_page",button=".mc-session",id=cid)
+        assert js("return !q('#mcp-request') && ![...document.querySelectorAll('.kl-notice')].some(x=>x.textContent.includes('needs permission'))")
+        call("read_page",id=cid)
+        assert js("return window.flashes")==3
+        call("open_card",button=".mc-primary",flowId=flow,url=site.replace('127.0.0.1','localhost')+"/extra")
+    wait(js,ready)
+    with client(token) as p:
+        out=queue.Queue()
+        initialize()
+        call("read_page",button=".mc-always",id=cid)
+        call("read_page",id=cid)
+        js("""q('#mc-global-edit').click();q('#mc-global textarea').value='localhost';
+           q('#mc-global .mc-primary').click()""")
+        call("read_page",True,id=cid)
+        assert not any(t["id"]==cid for t in call("list_cards"))
+        js("""q('#mc-global-edit').click();q('#mc-global textarea').value='';
+           q('#mc-global .mc-primary').click()""")
+        call("read_page",id=cid)
+        extra=call("open_card",button=".mc-primary",flowId=flow,url=site+"/extra")
+        assert extra["flowId"]==flow
+        wait(js,"m.flows.find(f=>f.name==='Kivo Work').tabs.some(t=>t.linkedBrowser.currentURI.spec==='SITE/extra')".replace("SITE",site))
+        call("read_page",True,"button:not(.mc-primary)",id=extra["id"])
+        call("open_card",True,".mc-danger",flowId=flow,url="http://127.0.0.1:5555/")
+        call("open_card",True,flowId=flow,url="http://127.0.0.1:5555/")
+    wait(js,ready)
+    with client(token) as p:
+        out=queue.Queue()
+        initialize()
+        call("read_page",id=cid)
+        call("open_card",True,flowId=flow,url="http://127.0.0.1:5555/")
+    wait(js,ready)
+    print("PASS taskbar attention, deny, once, session expiry, persistent site decisions, global precedence")
     js("""cmd('Edit');const d=q('#mcp-config'),role=d.querySelectorAll('select')[1];
       role.value='Viewer';role.onchange();d.querySelector('.mc-primary').click()""")
     wait(js,ready)

@@ -55,7 +55,7 @@
       const sheet=link.cloneNode(false);
       sheet.href="chrome://browser/content/mcp.css";
       document.documentElement.append(sheet);
-      for(const file of ["mcp-tools","mcp-pages","mcp"])Services.scriptloader.loadSubScript("chrome://browser/content/"+file+".js",window);
+      for(const file of ["mcp-tools","mcp-sites","mcp-pages","mcp"])Services.scriptloader.loadSubScript("chrome://browser/content/"+file+".js",window);
     }
   }
   model.buildSettings();

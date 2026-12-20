@@ -35,7 +35,7 @@
     check(w);
     const flows=w.flows.filter(f=>grant.whole||grant.flows.includes(f.id));
     const flow=key=>{const f=flows.find(x=>x.id===key);check(f);return f;};
-    const cards=flows.flatMap(f=>f.tabs).filter(t=>t.isConnected&&!t.closing&&!t.kivoTemporary);
+    const cards=flows.flatMap(f=>f.tabs).filter(t=>t.isConnected&&!t.closing&&!t.kivoTemporary&&!m.mcpSites.hidden(grant,t));
     const notes=items.all().filter(n=>!n.archived&&n.space===w.id&&flows.some(f=>n.flow?n.flow===f.id:f.unassigned));
     const card=key=>{const t=cards.find(t=>m.identity(t)===key);check(t);return t;};
     const note=key=>{const n=notes.find(n=>n.id===key);check(n);return n;};
@@ -73,12 +73,13 @@
     m.save();m.refreshOverview();return brief(f);
   });
   tool("switch_flow","focus","Focus the last card in the flow. Changes the visible page.",{flowId},["flowId"],(c,a)=>{
-    c.active();const f=c.flow(a.flowId),t=f.tabs.includes(f.last)?f.last:f.tabs[0];check(t,"Flow is empty.");
+    c.active();const f=c.flow(a.flowId),t=f.tabs.includes(f.last)&&c.cards.includes(f.last)?f.last:f.tabs.find(x=>c.cards.includes(x));check(t,"No available cards.");
     m.jumpCard(t);return page(t);
   });
   tool("save_flow","save","Save web cards and their addresses to the profile Library.",{flowId},["flowId"],async(c,a)=>{
     const lib=ChromeUtils.importESModule("chrome://browser/content/LibraryStore.sys.mjs");
-    const state=await lib.libraryReady,f=c.refresh().flow(a.flowId);
+    const state=await lib.libraryReady,current=c.refresh(),f=current.flow(a.flowId);
+    check(f.tabs.every(t=>current.cards.includes(t)),"Flow contains unavailable cards.");
     const pages=[];
     for(const t of f.tabs){
       try{pages.push({title:t.label,url:web(t.linkedBrowser.currentURI.spec).href,pin:m.isPinned(t)});}catch{}
@@ -92,6 +93,7 @@
   });
   tool("open_card","open","Open an HTTP(S) address in a background card.",{flowId,url:str(4096)},["flowId","url"],(c,a)=>{
     c.active();const f=c.flow(a.flowId),url=web(a.url).href;
+    check(!m.mcpSites.blocked(c.grant,new URL(url)),"Website blocked by Kivo.");
     const t=gBrowser.addWebTab(url,{userContextId:m.newContext(f),eventDetail:{kivoFlow:f.id},inBackground:true});
     if(m.find(t)!==f)m.insert(t,f);
     return page(t);
