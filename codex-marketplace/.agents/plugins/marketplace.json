@@ -1,0 +1,20 @@
+{
+  "name": "kivo-browser",
+  "interface": {
+    "displayName": "Kivo Browser"
+  },
+  "plugins": [
+    {
+      "name": "kivo",
+      "source": {
+        "source": "local",
+        "path": "./plugins/kivo"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

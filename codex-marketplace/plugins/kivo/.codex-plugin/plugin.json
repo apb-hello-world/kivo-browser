@@ -1,0 +1,13 @@
+{
+  "name": "kivo",
+  "version": "0.1.0",
+  "description": "Work with cards, notes, and pages in the Kivo browser flows you authorize on Windows.",
+  "interface": {
+    "displayName": "Kivo",
+    "shortDescription": "Work in your Kivo flows",
+    "developerName": "Kivo Browser",
+    "category": "Productivity",
+    "defaultPrompt": "List the Kivo flows I have shared and summarize their cards."
+  },
+  "mcpServers": "./.mcp.json"
+}

@@ -43,3 +43,14 @@
 !/packaging/KivoMCP.cs
 !/packaging/kivo.rc
 !/packaging/setup.nsi
+!/codex-marketplace/
+/codex-marketplace/**
+!/codex-marketplace/**/
+!/codex-marketplace/.agents/plugins/marketplace.json
+!/codex-marketplace/plugins/kivo/.codex-plugin/plugin.json
+!/codex-marketplace/plugins/kivo/plugin.json
+!/codex-marketplace/plugins/kivo/.mcp.json
+!/codex-marketplace/plugins/kivo/mcp.json
+!/codex-marketplace/plugins/kivo/connect.ps1
+!/codex-marketplace/pair.ps1
+!/codex-marketplace/README.md
