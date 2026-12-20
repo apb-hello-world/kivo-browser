@@ -52,7 +52,7 @@
       return;
     }
     const scale=devicePixelRatio/window.desktopToDeviceScale;
-    const width=Math.min(760,screen.availWidth-32),height=Math.min(620,screen.availHeight-32);
+    const width=Math.min(960,screen.availWidth-32),height=Math.min(720,screen.availHeight-32);
     const left=Math.round((screen.availLeft+(screen.availWidth-width)/2)*scale);
     const top=Math.round((screen.availTop+(screen.availHeight-height)/2)*scale);
     URILoadingHelper.openLinkIn(window,url,"window",{
@@ -72,11 +72,33 @@
       :root[mini-window] #navigator-toolbox {position:relative!important;transform:none!important;opacity:1!important;transition:none!important;}
       :root[mini-window] #browser {transform:none!important;}
       #mini-window-audio-button,#mini-window-restore-button,#mini-window-close-button {display:none!important;}
-      #nav-bar {background:#172235!important;color:#eff5ff!important;padding-inline:6px!important;min-height:46px;}
-      #float-grip {display:flex;align-items:center;gap:6px;padding:0 10px;color:#99f3e1;font-weight:600;-moz-window-dragging:drag;}
+      #nav-bar {
+        background:#111928!important;color:#d1dcee!important;padding:0 6px!important;
+        min-height:46px;align-items:center;--urlbar-height:32px;
+      }
+      #nav-bar toolbarspring {display:none!important;}
+      #nav-bar-customization-target {align-items:center;}
+      :root[mini-window] #urlbar-container {
+        padding-block:0;align-self:center;margin-inline:8px;min-width:80px;max-width:none;flex:1 1 0;
+      }
+      #urlbar {
+        --urlbar-border-radius:8px;--urlbar-background-border-radius:8px;
+        --urlbar-background-color:#1d2533;--urlbar-background-color-focus:#182537;
+        --urlbar-background-border:1px solid #ffffff10;
+        --urlbar-background-border-focused:1px solid #7af2db;
+        --toolbar-field-color:#d1dcee;--toolbar-field-focus-color:#eff5ff;
+        color-scheme:dark;font:500 13px system-ui;
+      }
+      #urlbar:not([open]) .urlbar-input-container {min-height:32px;padding-inline:9px;}
+      #urlbar:not([open],[focused]):hover .urlbar-background {background-color:#ffffff1c;}
+      #urlbar-input::placeholder {color:#adbed4;opacity:1;}
+      #urlbar-input {caret-color:#7af2db;}
+      #float-grip {display:flex;align-items:center;gap:6px;align-self:stretch;padding:0 10px;color:#99f3e1;font-weight:600;-moz-window-dragging:drag;}
       #float-grip::before {content:"";background:url(chrome://browser/content/kivo-mark.svg) center/contain no-repeat;width:17px;height:17px;}
-      #float-keep,#float-close {align-self:center;border:none;border-radius:7px;padding:6px 12px;margin-inline:3px;font:600 13px system-ui;color:#0a2425;background:#7af2db;-moz-window-dragging:no-drag;}
-      #float-close {font:20px/20px system-ui;padding:5px 9px;color:#eff5ff;background:transparent;}
+      #float-keep,#float-close {display:grid;place-items:center;box-sizing:border-box;align-self:center;height:32px;border:none;border-radius:8px;padding:0 14px;margin-inline:3px;font:600 13px system-ui;color:#0a2425;background:#7af2db;-moz-window-dragging:no-drag;}
+      #float-close {width:32px;padding:0;color:#eff5ff;background:transparent;}
+      #float-close::before,#float-close::after {content:"";grid-area:1/1;width:15px;height:1.5px;border-radius:1px;background:currentColor;transform:rotate(45deg);}
+      #float-close::after {transform:rotate(-45deg);}
       #float-close:hover {background:#b64153;}
       #float-keep:hover {background:#b1ffef;}
       #float-keep:disabled {opacity:.5;}
@@ -109,7 +131,7 @@
       window.focus();
       m.focusCard(tab,true);
     });
-    control("float-close","×","Close Float",()=>w.BrowserCommands.tryToCloseWindow());
+    control("float-close","","Close Float",()=>w.BrowserCommands.tryToCloseWindow());
     const welcome=doc.createElement("div");
     if(blank){
       welcome.id="float-welcome";
