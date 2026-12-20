@@ -212,6 +212,7 @@
     const blend=el(el(box,"label","Blend sidebar into header","frame-line"),"input");
     blend.type="checkbox";
     blend.onchange=()=>{data.blend=blend.checked;save();};
+    m.sidebarShadowControl(box,"frame-line");
     el(box,"small","Light colors are darkened for contrast.");
     const footer=el(box,"div",null,"frame-line");
     const accent=action(footer,"Use matching accent",()=>{

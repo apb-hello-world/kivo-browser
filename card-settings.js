@@ -127,7 +127,8 @@
       m.gap=gap;
       window.dispatchEvent(new CustomEvent("CardFlowsChanged"));
     }
-    for (const id of ["gap","radius","sidebarShadow"]) fields[id]?.(theme[id]);
+    for (const id of ["gap","radius"]) fields[id]?.(theme[id]);
+    for (const input of document.querySelectorAll(".sidebar-shadow-control")) input.checked=theme.sidebarShadow;
     for (const [id,button] of Object.entries(keys)) {
       button.textContent=label(id);
       button.setAttribute("aria-label",commands[id][0]+", "+label(id));
@@ -158,6 +159,15 @@
   function save() {
     prefs.setStringPref(pref,JSON.stringify({...theme,bindings}));
   }
+  m.sidebarShadowControl=(parent,rowClass)=>{
+    const row=el(parent,"label",null,rowClass);
+    el(row,"span","Sidebar shadow");
+    const input=el(row,"input",null,"sidebar-shadow-control");
+    input.type="checkbox";
+    input.checked=theme.sidebarShadow;
+    input.onchange=()=>{theme.sidebarShadow=input.checked;save();};
+    return input;
+  };
   m.tourColors=()=>({accent:theme.accent,surface:theme.surface});
   m.applyTourColors=({accent,surface})=>{
     if (!hex.test(accent) || !hex.test(surface)) return;
@@ -372,13 +382,7 @@
     look.append(sample);
     for (const text of ["Active card","Background card"]) el(sample,"div",text);
     title(look,"Sidebar · All workspaces");
-    const shadowRow=el(look,"label",null,"setting-line");
-    el(shadowRow,"span","Sidebar shadow");
-    const shadow=el(shadowRow,"input");
-    shadow.id="setting-sidebar-shadow";
-    shadow.type="checkbox";
-    shadow.onchange=()=>{theme.sidebarShadow=shadow.checked;save();};
-    fields.sidebarShadow=enabled=>{shadow.checked=enabled;};
+    m.sidebarShadowControl(look,"setting-line").id="setting-sidebar-shadow";
     action(look,"Reset global defaults",()=>{scope="Defaults";theme={...defaults};save();},"reset");
     el(keyboard,"p","Choose a shortcut, then press the new keys. Esc cancels.");
     status=el(keyboard,"div",null,"key-status");
