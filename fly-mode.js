@@ -2,7 +2,8 @@
 (() => {
   // Match Firefox SessionStore's popup test. An auth window can start
   // blank and navigate several times before reporting back to its opener.
-  if (document.documentElement.hasAttribute("popup-window") ||
+  if (document.documentElement.hasAttribute("mini-window") ||
+      document.documentElement.hasAttribute("popup-window") ||
       document.documentElement.hasAttribute("web-extension-popup-window")) return;
   const { PageThumbs } = ChromeUtils.importESModule("resource://gre/modules/PageThumbs.sys.mjs");
   const { PrivateBrowsingUtils: privacy } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
@@ -22,6 +23,7 @@
   for (const file of ["workspaces","card-history","settings-search","card-settings","fly-settings","card-tools","card-menu"]) Services.scriptloader.loadSubScript("chrome://browser/content/"+file+".js",window);
   Services.scriptloader.loadSubScript("chrome://browser/content/undo.js",window);
   Services.scriptloader.loadSubScript("chrome://browser/content/notes.js",window);
+  Services.scriptloader.loadSubScript("chrome://browser/content/float.js",window);
   Services.scriptloader.loadSubScript("chrome://browser/content/peek.js",window);
   Services.scriptloader.loadSubScript("chrome://browser/content/close-card.js",window);
   Services.scriptloader.loadSubScript("chrome://browser/content/canvas-layout.js",window);

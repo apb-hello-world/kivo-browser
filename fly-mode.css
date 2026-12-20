@@ -855,3 +855,8 @@
   @keyframes kivo-undo-appear {from{translate:0 6px;opacity:0}}
 }
 @media(prefers-reduced-motion:reduce){.kivo-countdown{animation:none}}
+
+#flow-dock #kivo-float {width:31px;padding:0;}
+#kivo-float::before {content:"";width:15px;height:12px;border:1.5px solid;border-radius:3px;}
+#kivo-float::after {content:"";position:absolute;width:8px;height:6px;border-radius:1.5px;background:currentColor;transform:translate(2px,1px);}
+#kivo-float {position:relative;}

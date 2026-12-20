@@ -6,6 +6,8 @@ The companion [Kivo Cloud](https://github.com/apb-hello-world/kivo-cloud) reposi
 
 ## Windows preview
 
+[Preview 40](PREVIEW-40.md) adds Kivo Float for quick searches and links above other windows.
+
 [Preview 39](PREVIEW-39.md) adds Send to device, a Received inbox, device controls and automatic sync after changes.
 
 [Preview 38](PREVIEW-38.md) remembers pin positions and brings context menus to flows, Library sections and collections.

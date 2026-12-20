@@ -384,6 +384,14 @@
     title(look,"Sidebar · All workspaces");
     m.sidebarShadowControl(look,"setting-line").id="setting-sidebar-shadow";
     action(look,"Reset global defaults",()=>{scope="Defaults";theme={...defaults};save();},"reset");
+    const floatRow=el(keyboard,"label",null,"setting-line");
+    el(floatRow,"span","Kivo Float · Ctrl+Alt+K (Windows)");
+    const floatKey=el(floatRow,"input",null,"sidebar-shadow-control");
+    floatKey.type="checkbox";
+    floatKey.id="setting-float-key";
+    floatKey.onchange=()=>prefs.setBoolPref("cardbrowser.float.global",floatKey.checked);
+    const floatStatus=el(keyboard,"p");
+    floatStatus.id="float-status";
     el(keyboard,"p","Choose a shortcut, then press the new keys. Esc cancels.");
     status=el(keyboard,"div",null,"key-status");
     status.setAttribute("role","status");
@@ -414,6 +422,7 @@
       finish();
       if (e.newState==="open") {
         scope="Defaults";
+        m.refreshFloat?.();
         refreshDestinations();
         search.clear();
         switchTo("General");

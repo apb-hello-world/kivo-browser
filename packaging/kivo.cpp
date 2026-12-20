@@ -40,6 +40,35 @@ static HRESULT stamp(const wchar_t* shortcut, const wchar_t* self) {
   return file->Save(shortcut,TRUE);
 }
 
+// The browser owns this helper via Subprocess. Only the registered chord
+// reaches us. No keyboard hook, background service or startup registration.
+static int floatShortcut(const wchar_t* pid) {
+  HANDLE pipe=GetStdHandle(STD_OUTPUT_HANDLE);
+  if(GetFileType(pipe)!=FILE_TYPE_PIPE) return 1000+GetLastError();
+  DWORD owner=wcstoul(pid,nullptr,10);
+  HANDLE browser=OpenProcess(SYNCHRONIZE,FALSE,owner);
+  if(!browser) return 2000+GetLastError();
+  DWORD written;
+  if(!RegisterHotKey(nullptr,1,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,'K')){
+    WriteFile(pipe,"B",1,&written,nullptr);
+    CloseHandle(browser);
+    return 1;
+  }
+  bool running=!!WriteFile(pipe,"R",1,&written,nullptr);
+  while(running && MsgWaitForMultipleObjects(1,&browser,FALSE,INFINITE,QS_ALLINPUT)==WAIT_OBJECT_0+1){
+    MSG msg;
+    while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){
+      if(msg.message==WM_HOTKEY && msg.wParam==1){
+        AllowSetForegroundWindow(owner);
+        running=!!WriteFile(pipe,"F",1,&written,nullptr);
+      }
+    }
+  }
+  UnregisterHotKey(nullptr,1);
+  CloseHandle(browser);
+  return 0;
+}
+
 int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
   wchar_t self[MAX_PATH];
   DWORD len=GetModuleFileNameW(nullptr,self,MAX_PATH);
@@ -50,6 +79,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
   int argc;
   auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
   if(!argv) return 1;
+  if(argc==3 && !wcscmp(argv[1],L"--float-shortcut")) return floatShortcut(argv[2]);
   if(argc==3 && !wcscmp(argv[1],L"--stamp-shortcut")) {
     if(FAILED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED))) return 1;
     HRESULT hr=stamp(argv[2],self);

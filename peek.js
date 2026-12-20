@@ -115,6 +115,11 @@
     if(m.openPeek(ctx.browser,ctx.linkURL,params)&&split)keep("split");
   }
   const peek=menuItem("kivo-peek-link","Open link in Peek",ctx=>fromLink(ctx,false));
+  const float=menuItem("kivo-float-link","Open link in Kivo Float",ctx=>{
+    const source=ctx&&gBrowser.getTabForBrowser(ctx.browser);
+    if(source&&m.find(source)&&/^https?:\/\//i.test(ctx.linkURL))
+      m.openFloat(ctx.linkURL,ctx._openLinkInParameters({userContextId:m.context(source)}));
+  });
   const split=menuItem("kivo-split-link","Open link in split card",ctx=>fromLink(ctx,true));
   let destination;
   const send=menuItem("kivo-send-link","Send link to device…",()=>{
@@ -129,9 +134,9 @@
     const newCard=get("openlinkintab");
     newCard.removeAttribute("data-l10n-id");
     newCard.setAttribute("label","Open link in new card");
-    if(!peek.isConnected)newCard.after(peek,split,send);
+    if(!peek.isConnected)newCard.after(peek,float,split,send);
     const link=(!anchor.hidden||!get("openlinkintab").hidden)&&/^https?:\/\//i.test(ctx.linkURL);
-    peek.hidden=split.hidden=!link||!!m.peek||!m.find(gBrowser.getTabForBrowser(ctx.browser));
+    float.hidden=peek.hidden=split.hidden=!link||!!m.peek||!m.find(gBrowser.getTabForBrowser(ctx.browser));
     for(const id of ["openlinkminiwindow","use-mini-window","openlinkinsplitview","sep-splitview",
       "sendlinktodevice","sep-sendlinktodevice","sendpagetodevice","sep-sendpagetodevice"]){
       const entry=get(id);
