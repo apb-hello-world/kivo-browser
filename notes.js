@@ -92,6 +92,8 @@
     m.redrawBoard();
   }
   m.canvasItems={all,local,cards,change,links,pointing,reference,trash,glyph,itemFlow,styleItem,assign,chooseFlow,groupHeading,
+    editing:n=>n===active,
+    bodyChanged(n){index.delete(n);captions.delete(n);change();},
     save(){for(const n of all()) if(n.asset) index.delete(n);change();}};
   const linkPattern=/\x60([^\x60]+)\x60|\[([^\]\n]*)\]\(kivo:(note|card):([\w-]+)\)|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|~~([^~\n]+)~~/g;
   // Both the preview and backlink index use the same tokenizer, including code exclusions.

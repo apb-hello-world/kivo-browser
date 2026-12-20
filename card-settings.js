@@ -279,7 +279,7 @@
         button.setAttribute("aria-pressed",String(id===name));
       }
     }
-    for (const name of ["General","Canvas","Sidebar","Appearance","Shortcuts",...(m.backupSettings?["Backups","Sync"]:[])]) {
+    for (const name of ["General","Canvas","Sidebar","Appearance","Shortcuts",...(m.backupSettings?["Backups","Sync"]:[]),...(m.mcp?["MCP"]:[])]) {
       const button=action(nav,name,()=>switchTo(name));
       const section=el(menu,"section");
       section.id="settings-"+name.toLowerCase();
@@ -290,6 +290,7 @@
     const general=pages.General.section, look=pages.Appearance.section, keyboard=pages.Shortcuts.section;
     if (pages.Backups) m.backupSettings(pages.Backups.section);
     if (pages.Sync) m.syncSettings(pages.Sync.section);
+    if (pages.MCP) m.mcp.mount(pages.MCP.section);
     nav.setAttribute("aria-label","Settings categories");
     const canvas=pages.Canvas.section,sidebar=pages.Sidebar.section;
     for (const section of [general,canvas,sidebar]) section.className="preferences";

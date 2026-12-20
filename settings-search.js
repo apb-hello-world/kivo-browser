@@ -27,6 +27,7 @@
       const row=target.closest(".setting-line,label,#sleep-delay")||target;
       entries.push({title,tab,target,row,aliases,scope});
     }
+    if(pages.MCP)register("MCP connections","MCP",q("#mcp-create"),"agent permissions codex tools");
     const delay=q("#sleep-delay");
     register("Sleep inactive cards after","General",delay,"timer minutes automatic idle memory timeout");
     for (const tab of ["General","Canvas","Sidebar",...(pages.Backups?["Backups","Sync"]:[])]) {

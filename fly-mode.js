@@ -51,6 +51,12 @@
     sheet.href="chrome://browser/content/library.css";
     document.documentElement.append(sheet);
     Services.scriptloader.loadSubScript("chrome://browser/content/library.js",window);
+    if(Services.appinfo.OS==="WINNT"){
+      const sheet=link.cloneNode(false);
+      sheet.href="chrome://browser/content/mcp.css";
+      document.documentElement.append(sheet);
+      for(const file of ["mcp-tools","mcp"])Services.scriptloader.loadSubScript("chrome://browser/content/"+file+".js",window);
+    }
   }
   model.buildSettings();
   let view = null;

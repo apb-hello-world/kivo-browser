@@ -40,5 +40,6 @@
 !/packaging/signing-inputs.json
 !/packaging/compile.cmd
 !/packaging/kivo.cpp
+!/packaging/KivoMCP.cs
 !/packaging/kivo.rc
 !/packaging/setup.nsi

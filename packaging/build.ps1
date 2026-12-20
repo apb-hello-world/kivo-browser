@@ -54,12 +54,12 @@ try {
             if ($sig.Status -eq 'NotSigned') { $path }
             elseif ($sig.Status -ne 'Valid') { throw "Invalid existing signature: $path" }
         }
-        foreach ($path in @($pending) + "$stage\Kivo.exe") {
+        foreach ($path in @($pending) + "$stage\Kivo.exe" + "$stage\runtime\KivoMCP.exe") {
             & .\packaging\sign.ps1 -Path $path
         }
         $files = @(Get-ChildItem -LiteralPath $stage -Recurse -Force -File |
             Where-Object Extension -in '.exe','.dll')
-        if ($files.Count -ne @($inputs.PSObject.Properties).Count + 1) { throw 'Unexpected binary inventory' }
+        if ($files.Count -ne @($inputs.PSObject.Properties).Count + 2) { throw 'Unexpected binary inventory' }
         foreach ($file in $files) {
             if ((Get-AuthenticodeSignature -LiteralPath $file.FullName).Status -ne 'Valid') {
                 throw "Release signature check failed: $file"

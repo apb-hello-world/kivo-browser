@@ -10,6 +10,7 @@ if /i "%~1"=="profile-id" (
   exit /b
 )
 rc /nologo /fo ..\dist\build\kivo.res kivo.rc || exit /b 1
+"%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /optimize+ /out:..\dist\build\KivoMCP.exe KivoMCP.cs || exit /b 1
 cl /nologo /std:c++17 /EHsc /W4 /O2 /MT /guard:cf /Fo..\dist\build\kivo.obj /Fe..\dist\build\Kivo.exe kivo.cpp ..\dist\build\kivo.res shell32.lib shlwapi.lib propsys.lib ole32.lib user32.lib uuid.lib /link /SUBSYSTEM:WINDOWS /DYNAMICBASE /NXCOMPAT /GUARD:CF /CETCOMPAT
 
 

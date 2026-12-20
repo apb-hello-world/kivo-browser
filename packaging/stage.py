@@ -35,6 +35,7 @@ if '--release' in sys.argv:
     if actual != approved:
         changes=sorted(k for k in actual.keys() | approved.keys() if actual.get(k)!=approved.get(k))
         raise ValueError(f'Review changed Firefox signing inputs: {changes}')
+shutil.copyfile(dist/'build/KivoMCP.exe',runtime/'KivoMCP.exe')
 
 # Only update Windows branding resources on the unsigned development artifact.
 k=c.WinDLL("kernel32",use_last_error=True)
