@@ -52,7 +52,8 @@
       return;
     }
     const scale=devicePixelRatio/window.desktopToDeviceScale;
-    const width=Math.min(960,screen.availWidth-32),height=Math.min(720,screen.availHeight-32);
+    const height=Math.min(Math.round(screen.availHeight*.75),Math.floor((screen.availWidth-32)*9/16));
+    const width=Math.round(height*16/9);
     const left=Math.round((screen.availLeft+(screen.availWidth-width)/2)*scale);
     const top=Math.round((screen.availTop+(screen.availHeight-height)/2)*scale);
     URILoadingHelper.openLinkIn(window,url,"window",{
@@ -105,7 +106,7 @@
       #float-welcome {
         position:absolute;inset:0;z-index:1;display:grid;place-content:center;justify-items:center;gap:9px;
         background:radial-gradient(ellipse at top,#192942,transparent 80%),#0a1120;color:#eef4ff;
-        font:600 19px system-ui;cursor:text;
+        font:600 19px system-ui;cursor:grab;user-select:none;
       }
       #float-welcome::before {content:"";background:url(chrome://browser/content/kivo-mark.svg) center/contain no-repeat;width:42px;height:42px;margin-bottom:6px;}
       #float-welcome small {font:13px system-ui;color:#b8c9e0;}
@@ -132,6 +133,42 @@
       m.focusCard(tab,true);
     });
     control("float-close","","Close Float",()=>w.BrowserCommands.tryToCloseWindow());
+    // Keep native text selection once editing starts. Only the input itself
+    // is a drag surface, never identity controls, results or page content.
+    const input=w.gURLBar.inputField;
+    function dragSurface(surface){
+      surface.addEventListener("pointerdown",e=>{
+        if(!e.isPrimary||e.button!==0||e.shiftKey||e.ctrlKey||e.altKey||e.metaKey||
+           w.fullScreen||w.windowState!==w.STATE_NORMAL)return;
+        if(surface===input&&(input.value&&w.gURLBar.focused||w.gURLBar.view.isOpen))return;
+        const id=e.pointerId;
+        surface.setPointerCapture(id);
+        e.preventDefault();
+        const x=w.screenX,y=w.screenY;
+        let moving=false;
+        function move(ev){
+          if(ev.pointerId!==id)return;
+          const dx=ev.screenX-e.screenX,dy=ev.screenY-e.screenY;
+          if(!moving){
+            if(Math.hypot(dx,dy)<5)return;
+            moving=true;
+            w.gURLBar.view.close();
+          }
+          w.moveTo(Math.round(x+dx),Math.round(y+dy));
+        }
+        function end(ev){
+          if(ev.pointerId!==id)return;
+          surface.removeEventListener("pointermove",move);
+          for(const type of ["pointerup","pointercancel","lostpointercapture"])
+            surface.removeEventListener(type,end);
+          if(ev.type==="pointerup"&&!moving)w.gURLBar.select();
+        }
+        surface.addEventListener("pointermove",move);
+        for(const type of ["pointerup","pointercancel","lostpointercapture"])
+          surface.addEventListener(type,end);
+      });
+    }
+    dragSurface(input);
     const welcome=doc.createElement("div");
     if(blank){
       welcome.id="float-welcome";
@@ -139,7 +176,7 @@
       const tip=doc.createElement("small");
       tip.textContent="Keep adds the page to your flow. Esc closes Float.";
       welcome.append(tip);
-      welcome.onclick=()=>w.gURLBar.select();
+      dragSurface(welcome);
       gb.tabpanels.parentElement.append(welcome);
     }
     const update=()=>{

@@ -41,7 +41,25 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
             assert js("return qf('#float-welcome').clientWidth>0 && f.gURLBar.focused")
             assert js("""return !f.CardFlows && f.document.documentElement.hasAttribute('mini-window')
               && gBrowser.tabs.length===count && qf('#float-keep').disabled && !f.gURLBar.inputField.readOnly""")
-            assert js("return f.outerWidth===Math.min(960,screen.availWidth-32) && f.outerHeight===Math.min(720,screen.availHeight-32)")
+            assert js("""const h=Math.min(Math.round(screen.availHeight*.75),Math.floor((screen.availWidth-32)*9/16));
+                return Math.abs(f.outerHeight-h)<=1 && Math.abs(f.outerWidth-Math.round(h*16/9))<=1""")
+            js("""window.dragFloat=(selector,dx,dy)=>{
+                const r=qf(selector).getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+                const start=[f.screenX,f.screenY];
+                const mouse=(type,a,b,buttons=0)=>f.synthesizeMouseEvent(type,a,b,{button:0,buttons,clickCount:1});
+                mouse("mousemove",x,y);
+                mouse("mousedown",x,y,1);
+                mouse("mousemove",x+dx,y+dy,1);
+                mouse("mouseup",x,y);
+                return [f.screenX-start[0],f.screenY-start[1]];
+            }""")
+            for target in ("#float-welcome","#urlbar-input"):
+                delta=js("return dragFloat("+json.dumps(target)+",12,16)")
+                assert delta==[12,16],(target,delta)
+            assert js("""f.gURLBar.value="text selection";
+                f.gURLBar.focus();
+                return dragFloat('#urlbar-input',12,16).every(d=>d===0)""")
+            print("PASS welcome and empty URL move, focused text stays still")
             if js("return f.outerWidth>=700"):
                 original=js.call("WebDriver:GetWindowHandle")["value"]
                 handles=js.call("WebDriver:GetWindowHandles")
@@ -52,6 +70,12 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
             js("f.gURLBar.value="+json.dumps(base+"keep")+";f.gURLBar.handleCommand()")
             wait(js,"f.gBrowser.selectedBrowser.contentTitle==='Float fixture' && !qf('#float-keep').disabled")
             assert js("return !qf('#float-welcome') && centered()")
+            js("f.gURLBar.view.close();f.gURLBar.inputField.blur()")
+            wait(js,"!f.gURLBar.focused")
+            delta=js("return dragFloat('#urlbar-input',-12,-16)")
+            assert delta==[-12,-16],delta
+            assert js("return dragFloat('#urlbar-input',0,0).every(d=>d===0) && f.gURLBar.focused")
+            print("PASS unfocused address drags and a stationary click focuses")
             js("window.bc=f.gBrowser.selectedBrowser.browsingContext.id;qf('#float-keep').click()")
             wait(js,"f.closed && gBrowser.tabs.length===count+1 && m.find(gBrowser.selectedTab)===flow")
             assert js("return gBrowser.selectedBrowser.browsingContext.id===bc")
