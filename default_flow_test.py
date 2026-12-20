@@ -14,14 +14,30 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as te
           work.context=m.validContext(2);m.save();
           q('#card-options').showPopover()""")
         wait(js,"q('#default-card-flow')?.options.length>2")
-        assert js("""const p=q('#default-card-flow');
-          if(p.value!=='')return false;
+        js("""window.picker=q('#default-card-flow');window.row=picker.closest('label');
+          InspectorUtils.addPseudoClassLock(row,':hover');
+          window.fits=()=>{
+            const r=row.getBoundingClientRect(),p=picker.getBoundingClientRect();
+            const t=row.firstChild.getBoundingClientRect();
+            return p.top>=r.top+5 && p.bottom<=r.bottom-5 && p.right<=r.right-7 &&
+              p.left>=r.left+7 && (p.top>=t.bottom || Math.abs(p.top+p.bottom-t.top-t.bottom)<2);
+          }""")
+        assert js("return fits()")
+        assert js("return q('#default-card-flow').value")==""
+        js("""const p=q('#default-card-flow');
           p.value=inbox.id;p.onchange();
-          return m.defaultFlow()===inbox && p.selectedOptions[0].textContent==='Projects › Incoming'""")
+        """)
+        assert js("return [m.defaultFlow()?.id===inbox.id,picker.selectedOptions[0]?.textContent]")==[True,"Projects › Incoming"]
         if os.getenv("KIVO_SHOTS"):
             Path("dist/default-flow.png").write_bytes(base64.b64decode(
                 js.call("WebDriver:TakeScreenshot",full=False)["value"]))
-        js("""q('#card-options').hidePopover();
+        js("""window.oldWidth=outerWidth;window.oldHeight=outerHeight;
+          picker.add(new Option('A very long workspace name › A very long flow name','long'));
+          picker.value='long';window.resizeTo(480,760)""")
+        wait(js,"innerWidth<=520 && fits() && picker.offsetTop>row.firstChild.offsetTop")
+        js("""window.resizeTo(oldWidth,oldHeight);
+          InspectorUtils.removePseudoClassLock(row,':hover');
+          q('#card-options').hidePopover();
           window.chosen=m.flows[1];m.foldSideFlows([chosen],false);
           window.plus=()=>Array.from(document.querySelectorAll('.side-flow')).find(h=>h.flow===chosen).nextElementSibling;
           plus().click()""")

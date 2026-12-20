@@ -231,7 +231,8 @@
     const take=id=>general.querySelector("#"+id);
     const startup=take("session-startup");
     general.prepend(startup);
-    const target=el(general,"label","Default flow for new cards","setting-line");
+    const target=el(general,"label",null,"setting-line");
+    el(target,"span","Default flow for new cards");
     const flowPicker=el(target,"select");
     flowPicker.id="default-card-flow";
     const hint=el(general,"small","External links use this destination unless a routing rule matches. A flow’s + button always opens there.");
