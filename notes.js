@@ -235,7 +235,7 @@
   };
   m.newNote=(point=null,tab=null,flow=null)=>{
     m.closeOverview();
-    const view=m.camera(),boxes=m.board().filter(b=>!m.find(b.t).collapsed).concat(m.noteBoxes());
+    const view=m.camera(),boxes=m.board().concat(m.noteBoxes());
     const anchor=boxes.find(b=>b.t===m.representative(tab||gBrowser.selectedTab));
     const n={id:crypto.randomUUID(),space:m.activeSpace().id,flow:flow?.unassigned?null:flow?.id??null,title:"",
       body:tab?reference("card",m.identity(tab),label(tab))+"\n\n":"",
@@ -454,6 +454,19 @@
     records=all().filter(n=>!remove.has(n));
     change();
   }
+  m.canvasItems.bulk=(items,operation)=>{
+    const current=new Set(local());
+    const valid=items.filter(n=>current.has(n) && n!==active);
+    if(operation==="purge")return purge(valid);
+    for(const n of valid){
+      if(operation==="restore"){delete n.archived;delete n.removedAt;}
+      else if(!n.archived){
+        n.archived=true;n.removedAt=Date.now();
+        if(selected===n)selected=null;
+      }
+    }
+    change();
+  };
   m.collectTrash=()=>{
     if(!persistent || !m.storageReady || m.storageError || m.database.error || m.applyingStorage) return;
     const now=Date.now(),days=retention(),expired=[];
@@ -493,7 +506,7 @@
     el(panel,"p",days?"Unlinked items are deleted after "+days+" days.":"Automatic deletion is off.","note-empty");
     if(!list.length) el(panel,"p","No notes or files in Trash.","note-empty");
     for(const n of list){
-      const row=el(panel,"div",null,"trash-row");
+      const row=el(panel,"div",null,"trash-row");row.libraryItem=n;
       const info=el(row,"div",null,"trash-info");
       glyph(info,n.asset?"page":"note");
       const name=el(info,"strong",title(n));name.title=title(n);
@@ -555,7 +568,7 @@
       const refs=[...links(n)].filter(key=>!targets.get(key)?.archived);
       const back=incoming.get("note:"+n.id)||[];
       const branch=el(group,"div",null,"note-branch");
-      const row=el(branch,"div",null,"note-row");
+      const row=el(branch,"div",null,"note-row");row.libraryItem=n;
       const jump=action(row,"",()=>m.jumpNote(n),"note-jump");
       jump.title=title(n);
       jump.setAttribute("aria-current",String(selected===n));
@@ -625,7 +638,7 @@
       e.preventDefault();e.stopPropagation();
       moved=false;
       const view=m.camera(),original={x:n.x,y:n.y,w:n.w,h:n.h};
-      const targets=m.board().filter(b=>!m.find(b.t).collapsed).concat(m.noteBoxes().filter(b=>b!==n));
+      const targets=m.board().concat(m.noteBoxes().filter(b=>b!==n));
       handle.setPointerCapture(e.pointerId);
       selected=n;
       m.movingNote=true;

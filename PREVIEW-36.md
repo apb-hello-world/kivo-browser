@@ -19,3 +19,12 @@ Kivo reads HTTP(S) bookmarks and history from this profile's Firefox Places data
 Collections, tags entered here, personal notes, reading status, routing rules and saved flows are local to this profile in `kivo-library.json`. They are outside Kivo Sync and workspace backups in this preview. Cards and files added to a synced workspace follow existing sync settings. Private windows keep their existing sidebar.
 
 Run `python library_test.py` after a fast build for the disposable-profile integration test.
+
+## Library actions update
+
+- Use **Ctrl+click** to toggle an item, **Shift+click** for a range, or **Select** for plain-click selection. **Select all** applies to the current results. **Escape** exits selection. Bulk changes require confirmation.
+- Deleting History entries removes all visits for the selected addresses. Read later lets you remove items from the queue while keeping bookmarks. Downloads only clears completed entries from the list. Trash keeps link protection.
+- Right-click a card header to save or edit a bookmark or add it to a collection. Click the timed notice above **New card** to open the destination. Active downloads stay there with pause and resume controls. Some downloads will restart from the beginning if the source cannot resume.
+- Folding a flow in Flows leaves its cards visible on the canvas. Closing a fitted card fits the successor. Closing a background card keeps the current view.
+
+Run `python library_actions_test.py` to exercise selection, sleeping flows, close behavior and notifications with a local test download.

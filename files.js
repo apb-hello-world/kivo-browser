@@ -456,7 +456,7 @@
         if(!files.length) continue;
         const group=items.groupHeading(list,f,files.length);
         for(const n of files){
-          const row=el(group,"div",null,"file-row");
+          const row=el(group,"div",null,"file-row");row.libraryItem=n;
           const jump=action(row,"",()=>m.jumpNote(n));
           const thumb=el(jump,"span",null,"file-thumb");picture(thumb,n.asset);
           const text=el(jump,"span");el(text,"strong",n.title).title=n.title;

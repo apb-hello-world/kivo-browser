@@ -58,7 +58,7 @@
     space.free=true;
   };
   m.placeResizedCard=put;
-  function visible() {return m.board().filter(b=>!m.find(b.t)?.collapsed);}
+  function visible() {return m.board();}
   function saveLayout(before,changes) {
     const space=m.activeSpace();
     undo.set(space,{free:!!space.free,before,view:m.camera()});
@@ -262,8 +262,8 @@
       d.anchor=d.all.find(b=>b.t===d.t);
       if (!d.anchor) {drag=null;return;}
       d.view=m.camera();
-      d.moves=d.all.filter(b=>!b.locked && (b===d.anchor || selected.has(b.t)) && !m.find(b.t).collapsed);
-      d.rest=d.all.filter(b=>!d.moves.includes(b) && !m.find(b.t).collapsed);
+      d.moves=d.all.filter(b=>!b.locked && (b===d.anchor || selected.has(b.t)));
+      d.rest=d.all.filter(b=>!d.moves.includes(b));
       d.nodes=m.boardNodes(d.moves.map(b=>b.t));
       surface.setPointerCapture(d.id);
       surface.setAttribute("data-pan-capture","");

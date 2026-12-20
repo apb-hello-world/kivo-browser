@@ -421,6 +421,7 @@
     }
     const list=el(sidebar,"div",null,"side-list");
     m.renderTree(list,filter);
+    m.library?.mountNotices(sidebar);
     const footer=el(sidebar,"div",null,"side-footer");
     action(footer,"＋  New card",()=>m.newCard(filter||m.current()));
     const visible=filter?[filter]:m.flows;

@@ -901,6 +901,7 @@
     if (model.keepingView) return;
     const selected=gBrowser.selectedTab, row=find(selected), index=row?.tabs.indexOf(selected);
     const keepCamera=model.captureView();
+    const fitted=model.isFitted(selected) && !document.getElementById('fly');
     const opened=[];
     model.keepingView=opened;
     try {
@@ -918,7 +919,8 @@
       if (next && next!==gBrowser.selectedTab) gBrowser.selectedTab=next;
       const same=owner(find(gBrowser.selectedTab))===space;
       applySelection();
-      if (same && next===returnTo && next===gBrowser.selectedTab) model.focusCard(next);
+      if (same && fitted && !valid(selected) && valid(next) && next===gBrowser.selectedTab) model.focusCard(next,true);
+      else if (same && next===returnTo && next===gBrowser.selectedTab) model.focusCard(next);
       else if (same) keepCamera();
       model.refreshOverview();
       save();

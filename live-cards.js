@@ -46,7 +46,7 @@
   }
   // A discarded browser loses its panel, but still occupies its saved slot.
   const occupies=t=>usable(t) || (t?.hasAttribute("pending") && !t.splitview && !t.pinned);
-  const canvasRows=()=>model.rows().filter(r=>!r.flow.collapsed).map(r=>r.tabs.filter(occupies)).filter(row=>row.length);
+  const canvasRows=()=>model.rows().map(r=>r.tabs.filter(occupies)).filter(row=>row.length);
   model.mounted=t=>panels.has(t);
   model.moving=()=>!!(drag || hand || remote || performance.now()-lastZoom<600);
   model.dragging=()=>!!(model.placing() || drag || hand || remote?.moved);
@@ -60,7 +60,7 @@
     return offsets;
   }
   model.board=(arrange=false)=>{
-    const rows=model.rows().sort((a,b)=>Number(!!a.flow.collapsed)-Number(!!b.flow.collapsed))
+    const rows=model.rows()
       .map(r=>r.tabs.filter(occupies)).filter(row=>row.length);
     return model.canvasBoxes(rows,deck.clientWidth,deck.clientHeight,cardWidth,cardHeight,arrange);
   };
@@ -89,13 +89,9 @@
   };
   model.fold=flow=>{
     if (flow===model.current()) return;
-    const activeRow=()=>{
-      const rows=canvasRows();
-      return rowBounds(rows,deck.clientHeight)[rows.findIndex(row=>row.includes(gBrowser.selectedTab))]??0;
-    };
-    const before=activeRow();
+    // Folding belongs to the Flows overview. Canvas slots never move or
+    // disappear when the user folds a row or wakes its first page.
     flow.collapsed=!flow.collapsed;
-    if (canvas && !model.activeSpace().free) canvas.y+=activeRow()-before;
     model.save();
   };
   function align(t,forceFit=false) {
@@ -550,7 +546,7 @@
     edge.onpointerdown=e=>{
       if (e.button || !e.isPrimary || e.altKey || drag) return;
       const all=model.board();
-      const boxes=all.filter(b=>!model.find(b.t).collapsed);
+      const boxes=all;
       const anchor=boxes.find(b=>b.t===model.representative(t));
       if (!anchor || (anchor.locked && (left || top))) return;
       e.preventDefault();
@@ -901,7 +897,7 @@
     }
     const maximized=!!wheelFocus?.maximized;
     const freeBoxes=show && model.activeSpace().free && !maximized?
-      model.board().filter(b=>!model.find(b.t).collapsed):null;
+      model.board():null;
     if (freeBoxes && (!canvas || alignTab===active)) {
       const a=freeBoxes.find(b=>b.t===active);
       if (a) canvas={x:a.x,y:a.y,zoom:1};
@@ -937,7 +933,7 @@
       updateHint(Math.round(w)+" × "+Math.round(h)+" px");
     } else updateHint(show && (canvas || wheelFocus) ? message : "");
     // Connections need offscreen geometry, even when we skip those browser panels.
-    const boardRects=show && canvas ? freeBoxes??model.board().filter(b=>!model.find(b.t).collapsed) : null;
+    const boardRects=show && canvas ? freeBoxes??model.board() : null;
     if (boardRects) {
       const viewHeight=height/zoom;
       const rects=boardRects;
@@ -1496,7 +1492,6 @@
     if (model.activeSpace().free) {
       let distance=Infinity,nearest;
       for (const b of model.board()) {
-        if (model.find(b.t).collapsed) continue;
         const x=b.x+b.w/2-halfWidth,y=b.y+b.h/2-halfHeight;
         const d=Math.hypot(x-canvas.x,y-canvas.y);
         if (d<distance) {distance=d;nearest={x,y};}

@@ -175,6 +175,11 @@
       item("pin",(m.isPinned(tab)?"Unpin ":"Pin ")+(group?"split card":"card"),()=>m.togglePin(tab));
       continuity();
       el(box,"hr");
+      if(m.library){
+        const available=m.library.canBookmark(tab);
+        item("bookmark","Save or edit bookmark…",()=>m.library.bookmarkCard(tab)).disabled=!available;
+        item("collection","Add to collection…",()=>m.library.bookmarkCard(tab,true)).disabled=!available;
+      }
       item("note","Add linked note",()=>m.newNote(null,tab));
       if(m.files) item("attach","Attach file…",()=>m.files.pick(false,null,tab));
       for (const note of m.notesFor(tab)) item("linked-note",m.noteTitle(note),()=>m.jumpNote(note),note.asset?"File":"Note");
