@@ -10,7 +10,7 @@
 .kl button,#pins-sidebar .kl button{display:flex;align-items:center;gap:9px;padding:8px 10px;background:transparent;border:1px solid transparent;border-radius:8px;color:inherit;font:500 13px system-ui;cursor:pointer;text-align:left}
 .kl button:hover,#pins-sidebar .kl button:hover{background:#ffffff10}
 .kl button span,.kl-body strong,.kl-media strong{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;display:block}
-.kl :is(input,select){font:13px system-ui;padding:8px 10px;background:#101929;border:1px solid #ffffff24;border-radius:8px;color:inherit}
+.kl :is(input,select):where(:not([type=checkbox])){font:13px system-ui;padding:8px 10px;background:#101929;border:1px solid #ffffff24;border-radius:8px;color:inherit}
 .kl :focus-visible{outline:2px solid var(--mint);outline-offset:-2px}
 .kl h1,.kl h2,.kl h3,.kl p{margin:0;overflow-wrap:anywhere}
 .kl h1{font-size:27px;letter-spacing:-.6px}
@@ -76,7 +76,6 @@
 .kl-box p,.kl-box progress{margin:9px 0;width:100%;accent-color:var(--mint)}
 .kl .kl-box button:not(.chosen){background:#ffffff08}
 .kl label{display:grid;gap:6px;font-size:13px}
-.kl label:has(input[type=checkbox]){display:flex;align-items:center;justify-content:space-between}
 .kl .kl-empty{padding:38px 12px;text-align:center;font-size:14px}
 #library-form{background:#162136;border:1px solid #465570;border-radius:16px;width:min(460px,90vw);max-height:86vh;padding:22px;box-shadow:0 20px 80px #0009}
 #library-form[open]{display:grid;gap:12px}
@@ -98,13 +97,15 @@
 .kl-section{font-size:14px;border-top:1px solid var(--line);padding-top:14px}
 .kl-groups{max-height:155px;overflow:auto;gap:6px}
 .kl-groups:empty{display:none}
-.kl-editor label:has(input[type=checkbox]){
- justify-content:flex-start;gap:10px;padding:9px 11px;border-radius:9px;cursor:pointer;
+/* All Library forms use the same full-row checkbox, including confirmation dialogs. */
+.kl label:has(>input[type=checkbox]){
+ display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:9px;cursor:pointer;
  background:#101929;border:1px solid var(--line);font:500 14px system-ui;overflow-wrap:anywhere
 }
-.kl-editor label:has(input[type=checkbox]):hover{border-color:#8091ac}
-.kl-editor label:has(input:checked){background:#7cebd611;border-color:#7cebd655;color:var(--mint)}
-.kl-editor input[type=checkbox]{order:-1;flex:none;margin:0;width:17px;height:17px;padding:0;accent-color:var(--mint);cursor:pointer}
+.kl label:has(>input[type=checkbox]):hover{border-color:#8091ac}
+.kl label:has(>input[type=checkbox]:checked){background:#7cebd611;border-color:#7cebd655;color:var(--mint)}
+.kl label:has(>input[type=checkbox]:focus-visible){outline:2px solid var(--mint);outline-offset:2px}
+.kl input[type=checkbox]{order:-1;flex:none;margin:0;width:17px;height:17px;padding:0;accent-color:var(--mint);cursor:pointer}
 .kl .kl-error{color:#ffaaa7}
 [data-kl-drop]{outline:3px solid #7cebd6;outline-offset:-4px}
 #kivo-library :is(.note-row,.file-row,.trash-row,.trash-head,.trash-actions,.trash-info,.files-tools){display:flex;align-items:center;gap:8px}

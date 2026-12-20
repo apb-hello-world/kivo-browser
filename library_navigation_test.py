@@ -1,5 +1,7 @@
 """Library command history and download lifecycle, using disposable files only."""
+import base64
 import json
+import os
 import tempfile
 import threading
 from contextlib import ExitStack
@@ -74,8 +76,16 @@ with ExitStack() as cleanup:
         assert (root/"list.bin").read_bytes()==b"test"
         for name in ["keep","both"]:
             js("""row('NAME').querySelector('[title="Delete file…"]').click()""".replace("NAME",name))
+            assert js("""const check=q('#library-form input[type=checkbox]');
+              const r=check.getBoundingClientRect(),label=check.labels[0].getBoundingClientRect();
+              return !check.checked && r.width===17 && r.height===17 &&
+                r.left-label.left<16 && Math.abs(r.y+r.height/2-label.y-label.height/2)<1""")
+            if name=="keep" and os.getenv("KIVO_SHOTS"):
+                shot=js.call("WebDriver:TakeScreenshot",full=False)["value"]
+                Path("dist/download-checkbox.png").write_bytes(base64.b64decode(shot))
             if name=="both":
-                js("q('#library-form input[type=checkbox]').click()")
+                js("q('#library-form input[type=checkbox]').labels[0].click()")
+                assert js("return q('#library-form input[type=checkbox]').checked")
             js("q('#library-form .kl-primary').click()")
             wait(js,"!q('#library-form') || q('.kl-error')")
             assert not js("return q('.kl-error')?.textContent"),js("return q('.kl-error')?.textContent")
