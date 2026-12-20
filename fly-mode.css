@@ -388,8 +388,9 @@
 #pins-edge[data-side=Right]::before {left:auto;right:0;transform:rotate(180deg);}
 #pins-edge:is(:hover,:focus-visible)::before {opacity:1;width:19px;}
 #pins-sidebar {width:min(315px,85%);padding:16px;box-sizing:border-box;overflow:auto;scrollbar-width:thin;
-  background:#121b2efc;box-shadow:0 10px 40px #0008;border:1px solid #ffffff1c;
+  background:#121b2efc;border:1px solid #ffffff1c;
   color:#e4ebff;font:13px system-ui;color-scheme:dark;}
+:root[kivo-sidebar-shadow] #pins-sidebar {box-shadow:0 10px 40px #0008;}
 @media (prefers-reduced-motion:no-preference) {
   #pins-sidebar {animation:show-pins .17s ease-out;--side-offset:-40px;}
   #pins-sidebar[data-side=Right] {--side-offset:40px;}

@@ -3,7 +3,7 @@
   const m=window.CardFlows, {el,action}=m, prefs=Services.prefs;
   const menu=document.getElementById("card-options");
   const pref="cardbrowser.settings.v1";
-  const defaults={accent:"#7af2db",surface:"#080e1a",gap:10,radius:12};
+  const defaults={accent:"#7af2db",surface:"#080e1a",gap:10,radius:12,sidebarShadow:false};
   const commands={
     fly:["Toggle Flows","Ctrl+Alt+S"],alternate:["Toggle Flows (alternate)","F8"],
     search:["Search and commands","Ctrl+K"],fit:["Maximize or restore","Alt+Shift+Enter"],
@@ -122,11 +122,12 @@
     m.applyColors();
     root.setProperty("--card-inset",gap/2+"px");
     root.setProperty("--card-radius",radius+"px");
+    document.documentElement.toggleAttribute("kivo-sidebar-shadow",theme.sidebarShadow);
     if (m.gap!==gap || previousAccent!==baseAccent) {
       m.gap=gap;
       window.dispatchEvent(new CustomEvent("CardFlowsChanged"));
     }
-    for (const id of ["gap","radius"]) fields[id]?.(theme[id]);
+    for (const id of ["gap","radius","sidebarShadow"]) fields[id]?.(theme[id]);
     for (const [id,button] of Object.entries(keys)) {
       button.textContent=label(id);
       button.setAttribute("aria-label",commands[id][0]+", "+label(id));
@@ -141,6 +142,7 @@
     let data;
     try {data=JSON.parse(prefs.getStringPref(pref,"{}"));} catch {}
     theme={...defaults};
+    theme.sidebarShadow=data?.sidebarShadow===true;
     for (const id of ["accent","surface"]) if (hex.test(data?.[id])) theme[id]=data[id];
     for (const id of ["gap","radius"]) {
       const n=data?.[id];
@@ -369,6 +371,14 @@
     }
     look.append(sample);
     for (const text of ["Active card","Background card"]) el(sample,"div",text);
+    title(look,"Sidebar · All workspaces");
+    const shadowRow=el(look,"label",null,"setting-line");
+    el(shadowRow,"span","Sidebar shadow");
+    const shadow=el(shadowRow,"input");
+    shadow.id="setting-sidebar-shadow";
+    shadow.type="checkbox";
+    shadow.onchange=()=>{theme.sidebarShadow=shadow.checked;save();};
+    fields.sidebarShadow=enabled=>{shadow.checked=enabled;};
     action(look,"Reset global defaults",()=>{scope="Defaults";theme={...defaults};save();},"reset");
     el(keyboard,"p","Choose a shortcut, then press the new keys. Esc cancels.");
     status=el(keyboard,"div",null,"key-status");
