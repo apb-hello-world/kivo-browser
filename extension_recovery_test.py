@@ -43,7 +43,13 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT, ignore_cleanup_errors=True) as t
         time.sleep(.6)
         assert js("return !document.getElementById('extension-recovery')")
         js("pressOp(0)")
+        # Extra clicks must not keep restarting the recovery timer.
+        start=time.monotonic()
+        for _ in range(5):
+            time.sleep(.4)
+            js("pressOp(0)")
         wait(js, "document.querySelector('#extension-recovery')?.open")
+        assert time.monotonic()-start<4
         js("document.querySelector('#extension-recovery button').click()")
         wait(js, "!document.getElementById('extension-recovery')")
         print("PASS repeated unanswered clicks and cancel")

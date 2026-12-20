@@ -69,7 +69,8 @@ try {
     if ($PreviousStage) {
         $checks = @()
         if ($env:KIVO_1PASSWORD_XPI) {
-            $checks += @('--xpi', $env:KIVO_1PASSWORD_XPI, '--initialization-only', '--warmup')
+            # Test cold initialization before anything launches the new runtime.
+            $checks += @('--xpi', $env:KIVO_1PASSWORD_XPI, '--initialization-only')
         }
         python first_launch_test.py $PreviousStage $stage @checks
         if ($LASTEXITCODE) { throw "Kivo first-launch regression failed" }

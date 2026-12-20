@@ -4,6 +4,10 @@ Install the bootstrap version once with Kivo closed. Launch from Start, the desk
 
 ## Local developer workflow
 
+Staging packs Gecko and browser resources into `runtime/omni.ja` and `runtime/browser/omni.ja` after Kivo branding and before generating the uninstall manifest. Native binaries, policies and external configuration stay loose. Keep the resource rules in `packaging/omni.py` aligned with Gecko's OmniJarSubFormatter when upgrading the engine.
+
+Set `KIVO_1PASSWORD_XPI` to a signed extension package for the cold upgrade test. It checks extension initialization in a disposable profile before running any warmup on the candidate. A trusted installation is still needed to verify the desktop-connected popup.
+
 From this checkout, run the following in PowerShell with Kivo open.
 
 ```powershell

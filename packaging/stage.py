@@ -153,6 +153,9 @@ edit(shell,'  isDefaultBrowser(startupCheck, forAllTypes) {',r'''  isDefaultBrow
 # to private_browsing.exe and registers helpers belonging to Firefox.
 edit(shell.with_name('StartupOSIntegration.sys.mjs'),'  async onStartupIdle() {','''  async onStartupIdle() {
     if (Services.appinfo.name === "Kivo") return;''')
+from omni import pack
+pack(browser)
+pack(runtime)
 # Generate exact uninstall paths, leaving profiles and unrelated files alone.
 with (stage.parent/(stage.name+'.nsh')).open('w',encoding='utf-8-sig') as manifest:
     for entry in sorted(stage.rglob('*'),key=lambda p:len(p.parts),reverse=True):

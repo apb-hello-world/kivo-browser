@@ -106,41 +106,42 @@
     setTimeout(()=>{clearInterval(poll);mark=()=>{};},120000);
   }
   watchStartup().catch(()=>{});
-  let attempt=null, timer;
+  let attempt=null, timer, repeated=false;
   function reset(){
     clearTimeout(timer);
     attempt=null;
+    repeated=false;
   }
   document.getElementById("nav-bar").addEventListener("click",event=>{
     if(!event.isTrusted || event.button!==0 ||
        event.target.closest?.(".webextension-browser-action")?.getAttribute("data-extensionid")!==passwordManager) return;
     const state=inspect(passwordManager);
     mark("click");
-    const previous=attempt;
+    if(!state?.enabled || state.popup) return reset();
+    const same=attempt?.tab===state.tab && attempt.extension===state.extension;
+    const upgrade=Services.appinfo.lastAppBuildID &&
+      Services.appinfo.lastAppBuildID!==Services.appinfo.appBuildID &&
+      state.extension.startupReason==="APP_STARTUP";
+    // Repeated clicks must never push the recovery deadline further away.
+    if(same && (upgrade || repeated))return;
     reset();
-    if(!state?.enabled || state.popup) return;
     attempt=state;
-    if(previous?.tab!==state.tab || previous.extension!==state.extension){
-      const upgrade=Services.appinfo.lastAppBuildID &&
-        Services.appinfo.lastAppBuildID!==Services.appinfo.appBuildID &&
-        state.extension.startupReason==="APP_STARTUP";
-      // A slow popup, tab switch or user interaction cancels this check.
-      // Re-check the actual extension before offering recovery. Never reload silently.
-      timer=setTimeout(()=>{
-        reset();
-        if(upgrade)offer(passwordManager,state).catch(Cu.reportError);
-      },upgrade?5000:15000);
-      return;
-    }
+    repeated=same;
+    const background=Array.from(state.extension.views).find(v=>v.isBackgroundContext);
+    const paths=background?.apiCan?.apiPaths;
+    const stalled=upgrade && performance.now()>10000 && paths &&
+      !paths.has("tabs.query") && !paths.has("windows.getCurrent");
     timer=setTimeout(()=>{
       reset();
-      offer(passwordManager,state).catch(Cu.reportError);
-    },2500);
+      if(upgrade || same)offer(passwordManager,state).catch(Cu.reportError);
+    },stalled?500:upgrade?2500:same?2500:15000);
   },true);
   window.addEventListener("deactivate",reset);
   gBrowser.tabContainer.addEventListener("TabSelect",reset);
   gBrowser.tabContainer.addEventListener("TabOpen",reset);
-  document.addEventListener("popupshown",reset,true);
+  document.addEventListener("popupshown",e=>{
+    if(e.target.localName!=="tooltip")reset();
+  },true);
 
   const menu=document.getElementById("toolbar-context-menu");
   const item=document.createXULElement("menuitem");
