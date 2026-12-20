@@ -1192,7 +1192,7 @@ function reuse(parent){
   },180);
   return true;
 }
-m.library={navigate,get handlesDownloads(){return !initializing;},sendLink,notifyReceived,icon,context,saveFlow,mountNotices,bookmarkCard,canBookmark:t=>!!spec(t),render,reuse,open,close,minimize,get active(){return active;},get expanded(){return active&&expanded;},
+m.library={navigate,get handlesDownloads(){return !initializing;},sendLink,notifyReceived,icon,context,saveFlow,mountNotices,addNotice:node=>stack.prepend(node),bookmarkCard,canBookmark:t=>!!spec(t),render,reuse,open,close,minimize,get active(){return active;},get expanded(){return active&&expanded;},
   openStartupLinks(){
     libraryReady.then(window.kivoOpenExternal,window.kivoOpenExternal);
   },

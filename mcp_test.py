@@ -253,7 +253,18 @@ def exercise(js,site):
     with client(token) as p:
         out=queue.Queue()
         initialize()
-        call("read_page",button=".mc-always",id=cid)
+        # Shorten only the approval deadline in this disposable browser.
+        js("""window.realTimer=window.setTimeout.bind(window);
+           window.setTimeout=(fn,ms,...args)=>window.realTimer(fn,ms===45000?300:ms,...args)""")
+        call("read_page",True,id=cid)
+        assert js("return !q('#mcp-request') && !!q('.mc-expired') && !q('#mcp-indicator').hidden")
+        js("q('.mc-expired button:last-child').click()")
+        assert js("return !q('.mc-expired')")
+        call("read_page",True,id=cid)
+        js("""window.setTimeout=window.realTimer;
+           q('.mc-expired .kl-link').click();
+           [...document.querySelectorAll('dialog.mc-dialog .mc-primary')].find(x=>x.textContent==='Allow future access').click()""")
+        assert js("return !q('.mc-expired')")
         call("read_page",id=cid)
         js("""q('#mc-global-edit').click();q('#mc-global textarea').value='localhost';
            q('#mc-global .mc-primary').click()""")

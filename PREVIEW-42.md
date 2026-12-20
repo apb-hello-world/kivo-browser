@@ -1,5 +1,11 @@
 # Preview 42 · Background page tools
 
+## Preview 42.2 · Missed requests
+
+Check the Cards sidebar for pending requests. After 45 seconds the action is denied. An expired notice remains in the sidebar and the MCP toolbar menu during this browser session, even if the client disconnects. A matching retry replaces the old notice. Pausing, editing or revoking the connection clears its notices.
+
+Select an expired website notice to allow or block future access for that connection, or dismiss it. An expired action never runs again automatically. Ask the agent to retry. Action-only notices can be dismissed without changing any permissions.
+
 ## Preview 42.1 · Website permissions
 
 **Ask for new websites** is the default for new connections. Existing Preview 42 connections keep **Approved websites only**. To switch, choose **Settings → MCP → Edit → Website access**, save and reconnect your MCP client. Page tools also require a preset or individual permissions that enable them.

@@ -67,6 +67,60 @@
   function attention(){
     try{window.getAttention();}catch{}
   }
+  function rememberSite(s,g,origin,choice){
+    const list=load(),stored=list.find(x=>x.id===g.id);
+    m.mcpTools.check(stored&&JSON.stringify(stored)===JSON.stringify(g),"Connection changed.");
+    const field=choice==="block"?"blocked":"sites";
+    stored[field]=[...new Set([...(stored[field]||[]),...policy.parse(origin)])];
+    // Keep this authenticated client alive when its user answers a prompt.
+    const prior=s.g;s.g=stored;
+    try{persist(list);}catch(e){s.g=prior;throw e;}
+    for(const entry of s.expired.values())if(entry.origin===origin)entry.remove();
+  }
+  // Store only the request label and origin after expiry, never a runnable action.
+  function expiredRequest(s,tool,origin){
+    const key=JSON.stringify([tool,origin]);
+    s.expired.get(key)?.remove();
+    const notice=document.createElement("div");
+    notice.className="kl-notice mc-expired";
+    let review;
+    const remove=()=>{
+      if(s.expired.get(key)?.remove!==remove)return;
+      review?.remove();notice.remove();s.expired.delete(key);paintActivity();
+    };
+    const show=()=>{
+      if(s.expired.get(key)?.remove!==remove)return;
+      if(!origin)return remove();
+      if(review?.open)return;
+      const d=review=el(document.documentElement,"dialog",null,"mc-dialog");
+      el(d,"h2","Website request expired");
+      el(d,"strong",origin);
+      el(d,"p",s.g.name+" · "+tool.replaceAll("_"," ")+" · "+scope(s.g));
+      el(d,"p","This request ended. Allowing future access includes signed-in pages in the shared flows. Action permissions still apply.");
+      const row=el(d,"div",null,"mc-line");
+      const save=choice=>{
+        if(sessions.get(s.g.id)!==s||s.expired.get(key)?.remove!==remove)return;
+        if(s.cancel||policy.blocked(s.g,new URL(origin))){
+          error.textContent="Check blocked sites and finish any pending request first.";return;
+        }
+        rememberSite(s,s.g,origin,choice);
+        log(s.g,"Future website access",choice);
+      };
+      action(row,"Cancel",()=>d.close());
+      action(row,"Block",()=>save("block"),"mc-danger");
+      action(row,"Allow future access",()=>save("always"),"mc-primary");
+      const error=el(d,"small");error.setAttribute("role","alert");
+      d.onclose=()=>d.remove();d.showModal();
+    };
+    const label=s.g.name+" · "+tool.replaceAll("_"," ");
+    const link=action(notice,"",show,"kl-link");
+    el(link,"strong","Expired · "+label);
+    el(link,"small",origin?"Review "+origin:"Request ended · Dismiss");
+    action(notice,"Dismiss",remove);
+    s.expired.set(key,{remove,show,label,origin});
+    m.library.addNotice(notice);
+    paintActivity();
+  }
   async function authorize(s,client,name,u,valid,openArgs){
     const g=s.g;
     const decision=await policy.decision(g,u,s.sites);
@@ -77,13 +131,7 @@
     verify();
     if(choice==="session")s.sites.add(u.origin);
     if(choice==="always"||choice==="block"){
-      const list=load(),stored=list.find(x=>x.id===g.id);
-      m.mcpTools.check(stored&&JSON.stringify(stored)===JSON.stringify(g),"Connection changed.");
-      const field=choice==="block"?"blocked":"sites";
-      stored[field]=[...new Set([...(stored[field]||[]),...policy.parse(u.origin)])];
-      // Keep this authenticated client alive when its user answers a prompt.
-      const prior=s.g;s.g=stored;
-      try{persist(list);}catch(e){s.g=prior;throw e;}
+      rememberSite(s,g,u.origin,choice);
     }
     log(s.g,"Website access",choice||"Denied");
     m.mcpTools.check(["once","session","always"].includes(choice),"Website access denied.");
@@ -91,6 +139,7 @@
   }
   function approve(s,client,tool,args,site=false){
     if(document.querySelector("#mcp-request")||!allowed(s,client))return Promise.resolve(false);
+    s.expired.get(JSON.stringify([tool,site?args.origin:null]))?.remove();
     return new Promise(resolve=>{
       const background=site||s.g.background||registry.get(tool)?.page||tool==="open_card";
       const dialog=el(document.documentElement,background?"section":"dialog");
@@ -113,11 +162,20 @@
         el(dialog,"p","Access can include signed-in pages on this site within the shared flows. Action permissions still apply.");
       }else el(dialog,"pre",JSON.stringify(preview,null,2));
       const row=el(dialog,"div",null,"mc-line");
-      let notice;
-      const end=ok=>{
-        clearTimeout(timer);s.cancel=null;notice?.remove();if(!background)dialog.close();dialog.remove();resolve(ok);
+      const notice=document.createElement("div");
+      notice.className="kl-notice mc-pending";
+      const link=action(notice,"",()=>dialog.querySelector("button").focus(),"kl-link");
+      el(link,"strong",s.g.name+" needs permission");
+      el(link,"small",[tool.replaceAll("_"," "),args.origin].filter(Boolean).join(" · "));
+      m.library.addNotice(notice);
+      let done=false;
+      const end=(ok,expired=false)=>{
+        if(done)return;
+        done=true;
+        clearTimeout(timer);s.cancel=null;notice.remove();if(!background)dialog.close();dialog.remove();resolve(ok);
+        if(expired&&allowed(s,client))expiredRequest(s,tool,site?args.origin:null);
       };
-      const timer=setTimeout(()=>end(false),45000);
+      const timer=setTimeout(()=>end(false,true),45000);
       s.cancel=()=>end(false);
       action(row,"Deny",s.cancel);
       action(row,"Allow once",()=>end(site?"once":true),"mc-primary");
@@ -126,13 +184,6 @@
         action(row,"Allow for session",()=>end("session"),"mc-session");
         action(row,"Always allow",()=>end("always"),"mc-always");
         action(row,"Always block",()=>end("block"),"mc-danger");
-        const stack=document.querySelector("#pins-sidebar .kl-notices");
-        if(stack){
-          notice=el(stack,"div",null,"kl-notice");
-          const link=action(notice,"",()=>dialog.querySelector("button").focus(),"kl-link");
-          el(link,"strong",s.g.name+" needs permission");el(link,"small",args.origin);
-          stack.prepend(notice);
-        }
       }
       dialog.oncancel=e=>{e.preventDefault();end(false);};
       if(background){
@@ -246,6 +297,7 @@
   }
   function stop(s){
     if(sessions.get(s.g.id)===s)sessions.delete(s.g.id);
+    for(const item of s.expired.values())item.remove();
     clearClient(s);
     if(s.proc)s.proc.kill(0).catch(()=>{});
   }
@@ -404,6 +456,9 @@
     el(box,"strong","Agent activity");
     const stop=id=>{box.hidePopover();pause(id,true);};
     for(const s of sessions.values()){
+      for(const item of s.expired.values()){
+        action(box,"Expired · "+item.label,()=>{box.hidePopover();item.show();});
+      }
       if(!s.client)continue;
       const line=el(box,"div",null,"mc-client");
       el(line,"strong",s.g.name);
@@ -418,7 +473,9 @@
   function paintActivity(){
     if(!indicator||closing)return;
     const live=[...sessions.values()].filter(s=>s.client);
-    indicator.hidden=!live.length;
+    const expired=[...sessions.values()].reduce((n,s)=>n+s.expired.size,0);
+    indicator.hidden=!live.length&&!expired;
+    indicator.textContent=expired?"MCP · "+expired:"MCP";
     indicator.toggleAttribute("data-working",live.some(s=>s.activity));
     indicator.title=live.map(s=>[s.g.name,s.activity,s.target?.label].filter(Boolean).join(" · ")).join(", ")+" · Agent activity · Shift-click to pause all";
     for(const status of document.querySelectorAll("#mcp-activity .mc-task")){
@@ -474,7 +531,7 @@
       if(sessions.has(g.id))continue;
       const other=Array.from(Services.wm.getEnumerator("navigator:browser")).some(w=>w!==window&&w.CardFlows?.mcp?.owns(g.id));
       if(other)continue;
-      const s={g};sessions.set(g.id,s);start(s);
+      const s={g,expired:new Map()};sessions.set(g.id,s);start(s);
     }
     render();
   }

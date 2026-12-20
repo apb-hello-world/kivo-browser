@@ -59,3 +59,6 @@ section#mcp-request.mc-dialog::backdrop{background:none;backdrop-filter:none;poi
   width:var(--mcp-width)!important;height:var(--mcp-height)!important;
   visibility:hidden!important;pointer-events:none!important;
 }
+#pins-sidebar .mc-pending{border-color:#7af2db99}
+#pins-sidebar .mc-expired .kl-link strong{color:#ffce94}
+#pins-sidebar .kl-notice:is(.mc-pending,.mc-expired) .kl-link small{white-space:normal;overflow-wrap:anywhere;text-align:left}
