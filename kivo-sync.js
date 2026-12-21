@@ -550,7 +550,7 @@
     for(const w of Services.wm.getEnumerator("navigator:browser")){
       const model=w.CardFlows;
       if(model?.database!==db || !model.storageReady) continue;
-      if(model.movingNote || w.document.querySelector("#note-editor[open]")) fail("Sync will resume when editing finishes.");
+      if(model.movingNote || model.placing?.() || w.document.querySelector("#note-editor[open]")) fail("Sync will resume when editing finishes.");
       for(const space of model.spaces) for(const flow of space.flows) for(const t of flow.tabs)
         if(t.selected || !t.hasAttribute("pending")) protect.add(model.identity(t));
     }

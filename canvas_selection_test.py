@@ -1,0 +1,81 @@
+"""Exercise the actual canvas with Marionette mouse input and a disposable profile."""
+from storage_test import demo, browser, run, wait
+from pathlib import Path
+import sys, tempfile, time
+
+if sys.platform=="darwin":
+    demo.EXE=demo.ROOT/"Kivo.app/Contents/MacOS/Kivo"
+demo.SITES=["https://example.invalid/"+str(i) for i in range(3)]
+demo.PREFS+='user_pref("cardbrowser.firstFlight.v1",true);\nuser_pref("cardbrowser.gridSnap",false);\n'
+with tempfile.TemporaryDirectory(dir=demo.ROOT) as t,browser(Path(t)/"profile") as js:
+    time.sleep(.7)
+    js("""window.q=s=>document.querySelector(s);
+      window.bar=()=>q('#canvas-selection');
+      window.act=name=>[...bar().querySelectorAll('button')].find(b=>b.textContent.startsWith(name)).click();
+      m.newNote();q('#note-editor').close()""")
+    time.sleep(.3)
+    run(js,"""await m.files.add([new window.File(['test'],'File.txt')],null);
+      window.dest=m.make("Test flow");m.flows.push(dest);
+      const cards=m.board();window.tabs=cards.map(b=>b.t);m.freezeLayout(cards);
+      for(const [i,b] of cards.entries()){
+        m.sizeCard(b.t,480,360);
+        m.placeResizedCard({...b,x:400+i*600,y:400});
+      }
+      for(const [i,n] of m.noteBoxes().entries())Object.assign(n,{x:400+i*600,y:900,w:416,h:328});
+      m.canvasItems.change();m.save();m.restoreCamera({x:0,y:0,zoom:.25});
+      window.pos=()=>[...m.board(),...m.noteBoxes()].map(b=>[b.x,b.y]);
+      return true""")
+    wait(js,"q('.map-tile') && q('.canvas-file')")
+    time.sleep(.5)
+    x,y=js("const r=gBrowser.tabpanels.getBoundingClientRect();return [Math.round(r.x),Math.round(r.y)]")
+    def key(code,down):
+        js.call("WebDriver:PerformActions",actions=[dict(type="key",id="kbd",actions=[
+            dict(type="keyDown" if down else "keyUp",value=chr(code))])])
+    def drag(a,b,c,d,shift=False,cancel=False):
+        def move(i,j,ms=0):return dict(type="pointerMove",x=x+i,y=y+j,duration=ms)
+        def mouse(actions):
+            js.call("WebDriver:PerformActions",actions=[dict(type="pointer",id="mouse",parameters={"pointerType":"mouse"},actions=actions)])
+        if shift:key(0xe008,True)
+        mouse([move(a,b),dict(type="pointerDown",button=0),move(c,d,160)])
+        if cancel:
+            key(0xe00c,True)
+            key(0xe00c,False)
+        mouse([dict(type="pointerUp",button=0)])
+        if shift:key(0xe008,False)
+        time.sleep(.25)
+    before=js("return pos()")
+    drag(60,60,375,330)
+    print("selection",js("return [bar().hidden,bar().innerText,pos(),m.camera(),document.elementFromPoint("+str(x+60)+","+str(y+60)+").id]"))
+    assert js("return !bar().hidden && bar().firstChild.textContent==='4 selected'")
+    drag(140,260,160,275)
+    moved=[[a+80,b+60] if i!=2 else [a,b] for i,(a,b) in enumerate(before)]
+    print("move",js("return pos()"))
+    assert js("return pos()")==moved
+    js("act('Undo')")
+    time.sleep(.3)
+    assert js("return pos()")==before
+    drag(590,390,405,110,cancel=True)
+    assert js("return bar().firstChild.textContent==='4 selected'")
+    drag(590,390,405,110,shift=True)
+    assert js("return bar().firstChild.textContent==='5 selected'")
+    drag(445,140,445,140,shift=True)
+    assert js("return bar().firstChild.textContent==='4 selected'")
+    js("act('Pin')")
+    assert js("return tabs.every((t,i)=>m.isPinned(t)===(i!==2))")
+    js("act('Move');[...q('#selection-flow').querySelectorAll('button')].find(b=>b.textContent==='Test flow').click()")
+    time.sleep(.3)
+    assert js("return dest.tabs.length===2 && m.noteBoxes().every(n=>n.flow===dest.id)")
+    assert js("return pos().length===5 && m.camera().zoom===.25")
+    js("act('Lock')")
+    assert js("return m.board().filter(b=>b.locked).length===2")
+    locked=js("return pos()")
+    drag(140,260,160,275)
+    assert js("return pos()")==locked[:3]+[[a+80,b+60] for a,b in locked[3:]]
+    js("act('Undo');act('Unlock');act('Align top')")
+    assert js("return m.noteBoxes().every(n=>n.y===400)")
+    js("act('Undo');act('Fit')")
+    time.sleep(.3)
+    assert js("return m.camera().zoom>.25")
+    js("act('Clear')")
+    assert js("return bar().hidden")
+    print("PASS rectangle, mixed move, undo, Escape, reverse Shift, pin, flow, lock, align, fit, clear")

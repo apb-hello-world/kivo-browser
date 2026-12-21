@@ -59,11 +59,20 @@
   };
   m.placeResizedCard=put;
   function visible() {return m.board();}
+  function items(){
+    return m.noteBoxes().map(t=>({t,item:true,x:t.x,y:t.y,w:t.w,h:t.h}));
+  }
   function saveLayout(before,changes) {
     const space=m.activeSpace();
-    undo.set(space,{free:!!space.free,before,view:m.camera()});
+    const moved=changes.filter(b=>b.item);
+    const previous=moved.map(({t})=>({t,x:t.x,y:t.y}));
+    undo.set(space,{free:!!space.free,before,previous,view:m.camera()});
     m.freezeLayout(before);
-    changes.forEach(put);
+    for(const b of changes){
+      if(b.item) Object.assign(b.t,{x:b.x,y:b.y});
+      else put(b);
+    }
+    if(moved.length) m.canvasItems.change();
     m.save();
   }
   function revert() {
@@ -78,6 +87,11 @@
     }
     if (!state.free) current.forEach(b=>m.members(b.t).forEach(t=>xy.delete(t)));
     space.free=state.free;
+    if(state.previous.length){
+      const currentItems=new Set(m.noteBoxes());
+      for(const {t,x,y} of state.previous) if(currentItems.has(t)) Object.assign(t,{x,y});
+      m.canvasItems.change();
+    }
     m.restoreCamera(state.view);
     m.save();
   }
@@ -99,7 +113,7 @@
     for (const t of tabs) selected.add(t);
     const cards=selection();
     if (cards.length) fit(cards);
-    m.redrawBoard();
+    changed();
   };
   m.arrangeBranch=tabs=>{
     m.closeOverview();
@@ -136,16 +150,106 @@
     if (!b) return;
     saveLayout(all,[{...b,locked:!b.locked}]);
   };
-  function selection() {return visible().filter(b=>selected.has(b.t));}
+  function selection() {return visible().concat(items()).filter(b=>selected.has(b.t));}
+  const toolbar=m.el(surface,"div");
+  toolbar.id="canvas-selection";
+  toolbar.hidden=true;
+  toolbar.setAttribute("role","group");
+  toolbar.setAttribute("aria-label","Canvas selection");
+  const count=m.el(toolbar,"strong");
+  const fitButton=m.action(toolbar,"Fit",()=>fit(selection()));
+  fitButton.title="Zoom to fit selection";
+  const moveButton=m.action(toolbar,"Move to flow",()=>{
+    const box=m.popup("selection-flow",moveButton);
+    box.setAttribute("aria-label","Move selection to flow");
+    m.el(box,"strong","Move selection to flow");
+    const list=selection();
+    for(const f of m.flows){
+      const moving=list.filter(b=>(b.item?m.canvasItems.itemFlow(b.t):m.find(b.t))!==f);
+      const button=m.action(box,f.name,()=>{
+        box.hidePopover();
+        if(!m.flows.includes(f))return;
+        const current=selection().filter(b=>moving.some(prev=>prev.t===b.t));
+        if(!current.length)return;
+        // Freeze row positions before reordering tabs so the board stays put.
+        const view=m.camera();
+        m.freezeLayout(m.board());
+        const tabs=current.filter(b=>!b.item).map(b=>b.t);
+        const record=tabs.length && m.trackChange("Moved cards",f.name,tabs.flatMap(t=>m.members(t)));
+        for(const t of tabs)m.insert(t,f,null,false);
+        if(record)record();
+        const notes=current.filter(b=>b.item);
+        for(const b of notes)b.t.flow=f.unassigned?null:f.id;
+        if(notes.length)m.canvasItems.change();
+        m.save();
+        m.renderPins();
+        m.refreshOverview();
+        m.restoreCamera(view);
+      });
+      button.disabled=!moving.length;
+    }
+    const r=moveButton.getBoundingClientRect();
+    box.style.top=Math.max(6,r.top-box.offsetHeight-8)+"px";
+    box.querySelector("button:enabled")?.focus();
+  });
+  const movable=()=>selection().filter(b=>!b.locked);
+  function align(axis){
+    const list=movable();
+    if(list.length<2)return;
+    const start=Math.min(...list.map(b=>b[axis]));
+    saveLayout(m.board(),list.map(b=>({...b,[axis]:start})));
+  }
+  const left=m.action(toolbar,"Align left",()=>align("x"));
+  const topEdge=m.action(toolbar,"Align top",()=>align("y"));
+  const pages=()=>selection().filter(b=>!b.item);
+  const pin=m.action(toolbar,"",()=>{
+    const list=pages(),value=list.some(b=>!m.isPinned(b.t));
+    for(const b of list)if(m.isPinned(b.t)!==value)m.togglePin(b.t);
+    refreshActions();
+  });
+  const lock=m.action(toolbar,"",()=>{
+    const list=pages(),locked=list.some(b=>!b.locked);
+    if(list.length)saveLayout(m.board(),list.map(b=>({...b,locked})));
+  });
+  const undoButton=m.action(toolbar,"Undo layout",revert);
+  m.action(toolbar,"Clear",clear);
+  let onCanvas=false;
+  function refreshActions(){
+    toolbar.hidden=!onCanvas || !selected.size || !!drag;
+    if(toolbar.hidden)return;
+    const list=selection(),web=list.filter(b=>!b.item);
+    if(!list.length){toolbar.hidden=true;return;}
+    count.textContent=list.length+" selected";
+    left.hidden=topEdge.hidden=list.filter(b=>!b.locked).length<2;
+    pin.hidden=lock.hidden=!web.length;
+    const suffix=web.length===list.length?"":" "+web.length+(web.length===1?" web card":" web cards");
+    pin.textContent=(web.every(b=>m.isPinned(b.t))?"Unpin":"Pin")+suffix;
+    lock.textContent=(web.every(b=>b.locked)?"Unlock":"Lock")+suffix;
+    undoButton.hidden=!m.canUndoCanvas();
+  }
+  m.showSelection=visible=>{
+    if(visible===onCanvas)return;
+    onCanvas=visible;
+    if(!visible && !drag)selected.clear();
+    refreshActions();
+  };
+  m.itemPicked=n=>selected.has(n);
+  function changed(){
+    refreshActions();
+    m.redrawBoard();
+  }
   m.stylePlacement=(node,t)=>{
     const card=m.representative(t);
     node.toggleAttribute("data-front",card===gBrowser.selectedTab);
     node.toggleAttribute("data-picked",selected.has(card));
     node.toggleAttribute("data-locked",!!xy.get(card)?.locked);
   };
-  function clear() {selected.clear();m.redrawBoard();}
+  function clear() {selected.clear();changed();}
   window.addEventListener("CardFlowsChanged",()=>{
-    for (const t of selected) if (!alive(t) || !m.flows.includes(m.find(t))) selected.delete(t);
+    if(!selected.size)return;
+    const valid=new Set([...m.noteBoxes(),...m.flows.flatMap(f=>f.tabs.map(m.representative))]);
+    for(const t of selected)if(!valid.has(t))selected.delete(t);
+    refreshActions();
   });
   function commands() {
     const list=selection();
@@ -227,25 +331,71 @@
     guide.style[name==="x"?"left":"top"]=(line-drag.view[name])*zoom+"px";
     return delta+adjust;
   }
+  const marquee=m.el(surface,"div",null,"canvas-marquee");
+  marquee.hidden=true;
+  function selectArea(d,e){
+    const r=d.rect;
+    const endX=Math.max(r.left,Math.min(r.right,e.clientX));
+    const endY=Math.max(r.top,Math.min(r.bottom,e.clientY));
+    const x=Math.min(d.x,endX),y=Math.min(d.y,endY);
+    const w=Math.abs(d.x-endX),h=Math.abs(d.y-endY);
+    if(marquee.hidden && Math.hypot(w,h)<5)return;
+    marquee.hidden=false;
+    suppress=true;
+    Object.assign(marquee.style,{left:x-r.left+"px",top:y-r.top+"px",width:w+"px",height:h+"px"});
+    const next=new Set(d.add?d.previous:[]);
+    for(const {t,rect} of d.targets){
+      if(x<rect.right && x+w>rect.left && y<rect.bottom && y+h>rect.top)next.add(t);
+    }
+    selected.clear();
+    for(const t of next)selected.add(t);
+    for(const {t,node} of d.targets)node.toggleAttribute("data-picked",selected.has(t));
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  function beginArea(e){
+    const targets=[];
+    for(const node of surface.querySelectorAll(".live-card:not(.card-out),.sleep-card,.canvas-note")){
+      const t=node.note || m.representative(node.cardTab || node.querySelector(".card-strip")?.cardTab);
+      if(!t)continue;
+      const rect=node.getBoundingClientRect();
+      if(rect.width && rect.height)targets.push({node,t,rect});
+    }
+    drag={area:true,targets,previous:new Set(selected),add:e.shiftKey,id:e.pointerId,
+      x:e.clientX,y:e.clientY,rect:surface.getBoundingClientRect(),space:m.activeSpace()};
+    surface.setPointerCapture(e.pointerId);
+    surface.setAttribute("data-pan-capture","");
+    toolbar.hidden=true;
+    e.preventDefault();
+  }
   let suppress=false;
   surface.addEventListener("pointerdown",e=>{
     suppress=false;
     if (e.target.closest?.(".wire-port,.card-grip") || e.button || !e.isPrimary || e.altKey || !m.ready || m.dragging() || document.getElementById("fly")) return;
-    if (e.target===deck || e.target===surface) {if (selected.size) clear();return;}
-    const node=e.target.closest?.(".card-strip,.sleep-card");
-    if (!node || e.target.closest("button:not(.card-site,.sleep-card)") || deck.hasAttribute("data-maximized")) return;
-    const t=m.representative(node.cardTab);
+    if(e.ctrlKey || e.metaKey || m.peek || m.movingNote)return;
+    if (e.target===deck || e.target===surface) {
+      if(onCanvas)beginArea(e);
+      return;
+    }
+    const node=e.target.closest?.(".card-strip,.sleep-card,.canvas-note");
+    if (!node || e.target.closest("button:not(.card-site,.sleep-card),.note-grip,input,textarea,audio,video,a") ||
+        deck.hasAttribute("data-maximized") || node.hasAttribute("data-full")) return;
+    const t=node.note || m.representative(node.cardTab);
+    if(node.note && !e.shiftKey && !e.target.closest("header,.canvas-file,[data-overview]"))return;
     if (!t) return;
-    if (e.shiftKey) {
+    if (e.shiftKey && onCanvas) {
       if (!selected.delete(t)) selected.add(t);
       suppress=true;
-      m.redrawBoard();
+      changed();
       e.preventDefault();
+      e.stopPropagation();
       return;
     }
     if (!selected.has(t) && selected.size) clear();
+    if(node.note && !selected.has(t))return;
     if (xy.get(t)?.locked) return;
-    drag={id:e.pointerId,t,x:e.clientX,y:e.clientY};
+    drag={id:e.pointerId,t,x:e.clientX,y:e.clientY,space:m.activeSpace()};
+    if(selected.has(t))e.preventDefault();
   },true);
   window.addEventListener("click",e=>{
     if (!suppress || !e.detail) return;
@@ -255,16 +405,21 @@
   function update(e) {
     const d=drag;
     if (!d || e.pointerId!==d.id) return;
+    if(d.area)return selectArea(d,e);
     const x=e.clientX-d.x,y=e.clientY-d.y;
     if (!d.anchor) {
       if (Math.hypot(x,y)<5) return;
       d.all=m.board();
-      d.anchor=d.all.find(b=>b.t===d.t);
+      const boxes=d.all.concat(items());
+      d.anchor=boxes.find(b=>b.t===d.t);
       if (!d.anchor) {drag=null;return;}
       d.view=m.camera();
-      d.moves=d.all.filter(b=>!b.locked && (b===d.anchor || selected.has(b.t)));
-      d.rest=d.all.filter(b=>!d.moves.includes(b));
-      d.nodes=m.boardNodes(d.moves.map(b=>b.t));
+      d.moves=boxes.filter(b=>!b.locked && (b===d.anchor || selected.has(b.t)));
+      d.rest=boxes.filter(b=>!d.moves.includes(b));
+      d.nodes=m.boardNodes(d.moves.filter(b=>!b.item).map(b=>b.t));
+      const movingItems=new Set(d.moves.filter(b=>b.item).map(b=>b.t));
+      for(const node of surface.querySelectorAll(".canvas-note"))if(movingItems.has(node.note))d.nodes.push(node);
+      toolbar.hidden=true;
       surface.setPointerCapture(d.id);
       surface.setAttribute("data-pan-capture","");
       suppress=true;
@@ -276,7 +431,8 @@
     d.dy=snapping?axis("y","h",y/z,z,gy):y/z;
     for (const node of d.nodes) {
       node.setAttribute("data-placing","");
-      node.style.translate=d.dx*z+"px "+d.dy*z+"px";
+      const scale=node.note?1:z;
+      node.style.translate=d.dx*scale+"px "+d.dy*scale+"px";
     }
     m.moveLines(d.moves,d.dx*z,d.dy*z);
     e.preventDefault();e.stopPropagation();
@@ -284,8 +440,20 @@
   function finish(e) {
     const d=drag;
     if (!d || (e.pointerId!=null && e.pointerId!==d.id)) return;
-    if (d.anchor && e.type==="pointerup") update(e);
+    const commit=e.type==="pointerup" && d.space===m.activeSpace();
+    if ((d.anchor || d.area) && commit) update(e);
     drag=null;
+    if(d.area){
+      if(!commit || marquee.hidden){
+        selected.clear();
+        if(d.space===m.activeSpace() && (!commit || d.add))for(const t of d.previous)selected.add(t);
+      }
+      marquee.hidden=true;
+      surface.removeAttribute("data-pan-capture");
+      if(surface.hasPointerCapture(d.id))surface.releasePointerCapture(d.id);
+      changed();
+      return;
+    }
     if (!d.anchor) return;
     m.moveLines([],0,0);
     guides.hidden=true;
@@ -295,7 +463,9 @@
       node.removeAttribute("data-placing");
       node.style.removeProperty("translate");
     }
-    if (e.type==="pointerup" && d.moves.every(b=>alive(b.t) && m.flows.includes(m.find(b.t)))) {
+    refreshActions();
+    const notes=new Set(m.noteBoxes());
+    if (commit && d.moves.every(b=>b.item?notes.has(b.t):alive(b.t) && m.flows.includes(m.find(b.t)))) {
       saveLayout(d.all,d.moves.map(b=>({...b,x:b.x+d.dx,y:b.y+d.dy})));
       m.restoreCamera(d.view);
     }
@@ -308,7 +478,8 @@
       e.preventDefault();e.stopImmediatePropagation();
       return;
     }
-    if (e.key!=="Escape" || (!drag && !selected.size) || document.querySelector("#fly,:popover-open")) return;
+    if (e.key!=="Escape" || (!drag && (!selected.size || document.querySelector("#fly,:popover-open,dialog[open]") ||
+        e.target.closest?.("input,textarea,[contenteditable=true]")))) return;
     e.preventDefault();e.stopImmediatePropagation();
     if (drag) finish(e); else clear();
   },true);

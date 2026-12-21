@@ -521,7 +521,6 @@
 .canvas-guides div {position:absolute;background:var(--card-accent);box-shadow:0 0 5px #080e1a;}
 .canvas-guides div:first-child {width:1px;top:0;bottom:0;}
 .canvas-guides div:last-child {height:1px;left:0;right:0;}
-:is(.sleep-card,.live-card)[data-picked] {outline:3px dashed var(--card-accent);outline-offset:-5px;}
 #tabbrowser-tabpanels > .live-card[data-front], .map-tile[data-front] {z-index:3;}
 #tabbrowser-tabpanels > .live-card[data-front][data-secondary] {z-index:4;}
 .live-card[data-placing][data-secondary] {z-index:11!important;}
@@ -893,3 +892,19 @@
 #kivo-float::before {content:"";width:15px;height:12px;border:1.5px solid;border-radius:3px;}
 #kivo-float::after {content:"";position:absolute;width:8px;height:6px;border-radius:1.5px;background:currentColor;transform:translate(2px,1px);}
 #kivo-float {position:relative;}
+
+.canvas-marquee {position:absolute;z-index:36;pointer-events:none;box-sizing:border-box;
+  border:1px solid var(--card-accent);border-radius:4px;background:color-mix(in srgb,var(--card-accent) 15%,transparent);}
+#canvas-selection:not([hidden]) {position:absolute;bottom:64px;left:50%;transform:translateX(-50%);
+  z-index:37;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;width:max-content;max-width:94%;
+  padding:6px;gap:4px;background:#152136f7;border:1px solid #45546c;border-radius:13px;
+  box-shadow:0 6px 24px #0005;font:13px system-ui;color:#edf3ff;-moz-window-dragging:no-drag;}
+#canvas-selection strong {padding:0 10px;color:var(--card-text);}
+#canvas-selection button {border:none;border-radius:7px;font:inherit;background:#ffffff0d;color:inherit;padding:7px 10px;cursor:pointer;}
+#canvas-selection button:hover {background:#ffffff20;color:var(--card-text);}
+#canvas-selection button:last-child {background:transparent;color:var(--card-text);}
+#selection-flow {max-height:60vh;overflow:auto;}
+#canvas-notes .canvas-note[data-picked],#tabbrowser-tabbox :is(.live-card,.sleep-card)[data-picked] {
+  outline:calc(2px / var(--canvas-scale,1)) dashed var(--card-accent);outline-offset:calc(-4px / var(--canvas-scale,1));}
+#canvas-notes .canvas-note[data-picked] {outline-width:var(--note-focus);outline-offset:calc(-2 * var(--note-focus));}
+#canvas-notes .canvas-note[data-placing] {z-index:10;pointer-events:none;}

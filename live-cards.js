@@ -1093,6 +1093,7 @@
     deck.toggleAttribute("data-page-view",pageView);
     deck.style.setProperty("--dot-x",Math.round(-camera*zoom)%20+"px");
     deck.style.setProperty("--dot-y",Math.round(-(canvas?.y||0)*zoom)%20+"px");
+    model.showSelection(show && !overview && !pageView && !itemFocus?.maximized && !model.peek);
     model.drawNotes(covered?null:noteView,itemFocus);
     sleepLayer.style.removeProperty("translate");
     model.drawLines(!show || maximized || itemFocus?.maximized ? [] : noteView ? boardRects.map(({t,x,y,w,h})=>

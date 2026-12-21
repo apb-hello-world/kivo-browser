@@ -868,6 +868,7 @@
         node.style.setProperty("--bar-bottom",8/view.zoom+"px");
       }
       styleItem(node,n);
+      node.toggleAttribute("data-picked",m.itemPicked(n));
       node.toggleAttribute("data-current",selected===n);
       Object.assign(node.style,{left:n.x+"px",top:n.y+"px",width:n.w+"px",height:n.h+"px"});
     }
