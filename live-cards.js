@@ -973,7 +973,7 @@
       model.board():null;
     if (freeBoxes && (!canvas || alignTab===active)) {
       const a=freeBoxes.find(b=>b.t===active);
-      if (a) canvas={x:a.x,y:a.y,zoom:1};
+      if (a) canvas=model.canvasInput.aligned(a);
     }
     deck.toggleAttribute("data-maximized",maximized);
     const animate = nav && !reduced.matches && !overview && width === lastWidth;
@@ -1571,11 +1571,21 @@
       return mode==="pan" || (mode!=="zoom" && precise);
     },
     unit(e,width){return e.deltaMode===1?32:e.deltaMode===2?width:1;},
-    zoomAt(start,old,delta,pinch,u,v){
+    aligned(box){return {x:box.x,y:box.y,zoom:1};},
+    zoomAt(start,old,delta,pinch,u,v,box,rect){
       const raw=old*Math.exp(-delta*(pinch ? .01 : .0018));
       const zoom=raw>=1-1e-9?1:Math.max(minimum,raw);
       const change=1/old-1/zoom;
-      return {zoom,x:start.x+u*change,y:start.y+v*change};
+      const view={zoom,x:start.x+u*change,y:start.y+v*change};
+      // Keep the hovered card within the viewport while it still fits.
+      // Oversized cards may pan within their bounds until explicit alignment.
+      if(box){
+        for(const [key,size,span] of [["x","w",rect.width],["y","h",rect.height]]){
+          const leading=box[key],trailing=leading+box[size]-span/zoom;
+          view[key]=Math.max(Math.min(leading,trailing),Math.min(Math.max(leading,trailing),view[key]));
+        }
+      }
+      return view;
     },
     step(clock,e,delta,old,pinch,maximized){
       const now=performance.now();
@@ -1754,7 +1764,7 @@
   }
   function focusItem(item,x,y,maximized){
     model.selectCanvasItem(item);
-    model.restoreCamera({x:item.x,y:item.y,zoom:1});
+    model.restoreCamera(model.canvasInput.aligned(item));
     itemFocus={item,camera:canvas,x,y,maximized};
     model.diagnostics?.event(maximized?"card-maximize":"card-align");
   }
@@ -1856,7 +1866,14 @@
     if (magnify) {
       beginTransition();
       const rect=surface.getBoundingClientRect();
-      canvas=model.canvasInput.zoomAt(start,old,delta,pinch,e.clientX-rect.left,e.clientY-rect.top);
+      const u=e.clientX-rect.left,v=e.clientY-rect.top;
+      let box;
+      if(!pinch&&delta<0){
+        const x=start.x+u/old,y=start.y+v/old;
+        const hit=b=>x>=b.x&&x<b.x+b.w&&y>=b.y&&y<b.y+b.h;
+        box=model.noteBoxes().find(hit)||model.board().find(hit);
+      }
+      canvas=model.canvasInput.zoomAt(start,old,delta,pinch,u,v,box,rect);
     } else {
       canvas={zoom:old,x:start.x+delta/old,y:start.y};
     }

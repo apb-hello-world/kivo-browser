@@ -593,10 +593,8 @@
       doc.documentElement.toggleAttribute("float-moving",!!(space||drag?.moved||gesture));
     }
     function align(b){
-      full=null;z=1;
-      x=Math.max(0,(panel.clientWidth-b.w)/2)-b.x;
-      y=Math.max(0,(panel.clientHeight-b.h)/2)-b.y;
-      paint();
+      full=null;
+      cameraTo(input.aligned(b));
     }
     function hit(e){
       const r=panel.getBoundingClientRect();
@@ -641,7 +639,8 @@
         case "restore":align(boxes.find(b=>b.t===full));break;
         case "zoom":
           focus=null;
-          cameraTo(input.zoomAt({x:-x/z,y:-y/z},z,delta,pinch,e.clientX-r.left,e.clientY-r.top));
+          cameraTo(input.zoomAt({x:-x/z,y:-y/z},z,delta,pinch,e.clientX-r.left,e.clientY-r.top,
+            delta<0&&!pinch?hit(e):null,r));
           break;
       }
     });
@@ -836,9 +835,17 @@
       :root[float-rolled] #float-grip {flex:1;min-width:0;max-width:none;font-size:13px;gap:6px;}
       :root[mini-window][float-compact]:not([float-rolled]) #navigator-toolbox {
         position:absolute!important;inset:0 0 auto 0;z-index:10!important;
-        transform:translateY(calc(-100% + 5px))!important;
+        transform:translateY(-100%)!important;
         transition:transform 140ms ease-out!important;
       }
+      #float-reveal {display:none;}
+      :root[float-compact]:not([float-rolled],[float-revealed]) #float-reveal {
+        display:block;position:fixed;inset:0 0 auto;z-index:9;width:100%;height:14px;
+        border:0;padding:0;background:transparent;cursor:pointer;-moz-window-dragging:no-drag;
+      }
+      #float-reveal::after {content:"";position:absolute;left:50%;top:6px;transform:translateX(-50%);
+        width:54px;height:4px;border-radius:4px;background:#bdece7;box-shadow:0 1px 4px #000a;}
+      :root[mini-window][float-compact][float-revealed]:not([float-rolled]) #navigator-toolbox,
       :root[mini-window][float-compact]:not([float-rolled]) #navigator-toolbox:is(:hover,:has(:focus-visible),:has(#float-launcher[aria-expanded=true])) {
         transform:none!important;
       }
@@ -995,7 +1002,25 @@
     }
     icon(more,"M6 9l6 6 6-6");
     more.setAttribute("aria-expanded","false");
+    // Keep the hit target outside the translated toolbox. The very top
+    // pixels can belong to the OS resize border instead of the document.
+    const reveal=doc.createElement("button");
+    reveal.id="float-reveal";
+    reveal.title="Show toolbar · Esc exits Compact mode";
+    reveal.setAttribute("aria-label",reveal.title);
+    root.append(reveal);
+    const showTools=()=>root.setAttribute("float-revealed","true");
+    reveal.addEventListener("mouseenter",showTools);
+    reveal.onclick=showTools;
+    reveal.onfocus=()=>{showTools();compact.focus();};
+    w.addEventListener("mousemove",e=>{
+      if(!root.hasAttribute("float-compact")||root.hasAttribute("float-rolled"))return;
+      if(e.clientY<=14)showTools();
+      else if(e.clientY>nav.clientHeight+6)root.removeAttribute("float-revealed");
+    },true);
+    root.addEventListener("mouseleave",()=>root.removeAttribute("float-revealed"));
     function setCompact(on){
+      root.removeAttribute("float-revealed");
       root.toggleAttribute("float-compact",on);
       compact.title=on?"Restore toolbar":"Compact mode";
       compact.setAttribute("aria-label",compact.title);
@@ -1274,7 +1299,15 @@
       root.setAttribute("float-rolled","true");
       setRollIcon(true);
       roll.focus();
-      w.resizeTo(Math.min(340,expanded.width),nav.getBoundingClientRect().height+frame);
+      const saved=expanded,width=Math.min(340,saved.width);
+      const height=nav.getBoundingClientRect().height;
+      w.resizeTo(width,height+frame);
+      // Gecko applies the previous native minimum on the first resize.
+      // Correct the measured client area once the new constraints have landed.
+      w.requestAnimationFrame(()=>w.requestAnimationFrame(()=>{
+        if(!w.closed&&expanded===saved&&Math.abs(w.innerHeight-height)>1)
+          w.resizeTo(width,height+frame);
+      }));
     });
     function setRollIcon(on){
       roll.title=on?"Restore Float":"Roll up";
@@ -1389,11 +1422,14 @@
       }
       if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="l"){
         w.kivoUnroll();
+        setCompact(false);
         if(onBoard){e.preventDefault();e.stopImmediatePropagation();}
-        else setCompact(false);
       }
       if(e.isComposing||e.defaultPrevented||w.gURLBar.view.isOpen||doc.fullscreenElement||
         doc.documentElement.hasAttribute("inDOMFullscreen")||gb.selectedBrowser.hasAttribute("tabDialogShowing"))return;
+      if(e.key==="Escape"&&root.hasAttribute("float-compact")){
+        e.preventDefault();e.stopImmediatePropagation();w.kivoUnroll();setCompact(false);return;
+      }
       if(onBoard&&e.key==="Escape"&&cleanup?.escape?.())return;
       if(e.key==="Escape"||e.ctrlKey&&!e.shiftKey&&e.key.toLowerCase()==="w"){
         e.preventDefault();e.stopImmediatePropagation();w.BrowserCommands.tryToCloseWindow();

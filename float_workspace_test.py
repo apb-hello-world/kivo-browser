@@ -31,11 +31,12 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as t,
           hoverFloat(160)""")
         wait(js,"q('#navigator-toolbox').getBoundingClientRect().bottom<=6")
         assert js("return f.gBrowser.selectedBrowser.getBoundingClientRect().top<8")
-        js("hoverFloat(2)")
+        assert js("return f.document.elementFromPoint(100,11).id==='float-reveal'")
+        js("hoverFloat(11)")
         wait(js,"q('#navigator-toolbox').getBoundingClientRect().top>=-1")
         print("PASS compact overlay and hover reveal")
         js("q('#float-roll').click()")
-        wait(js,"f.outerHeight<100 && q('#browser').inert")
+        wait(js,"Math.abs(f.innerHeight-q('#nav-bar').clientHeight)<=1 && q('#browser').inert")
         js("q('#float-roll').click()")
         wait(js,"f.outerHeight>100 && !q('#browser').inert")
         assert js("return !q('#float-keep').clientWidth && q('#float-origin').clientWidth>0")
@@ -55,13 +56,25 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as t,
         js("window.f=latest()")
         time.sleep(.25)
         wait(js,"m.floatBrowser(source)?.hasLayers")
+        js("q('#float-compact').click();hoverFloat(180)")
+        wait(js,"q('#navigator-toolbox').getBoundingClientRect().bottom<=1")
+        js("hoverFloat(11)")
+        wait(js,"q('#navigator-toolbox').getBoundingClientRect().top>=-1")
+        js("hoverFloat(180)")
+        wait(js,"q('#navigator-toolbox').getBoundingClientRect().bottom<=1")
+        js("f.dispatchEvent(new f.KeyboardEvent('keydown',{key:'Escape',cancelable:true}))")
+        wait(js,"!f.document.documentElement.hasAttribute('float-compact') && q('#float-view')")
+        print("PASS compact canvas reveal and keyboard recovery")
         js("""window.noteTile=()=>[...f.document.querySelectorAll('.float-tile')].find(b=>b.card===n);
           window.wheelNote=deltaY=>{
             const r=noteTile().getBoundingClientRect();
             noteTile().dispatchEvent(new f.WheelEvent('wheel',{deltaY,bubbles:true,
               clientX:r.left+r.width/2,clientY:r.top+r.height/2}));
           };
-          wheelNote(-3000);wheelNote(-100);wheelNote(-100)""")
+          wheelNote(200);wheelNote(-3000);wheelNote(-100)""")
+        assert js("""const r=noteTile().getBoundingClientRect(),v=q('#float-view').getBoundingClientRect();
+          return !q('#float-view').hasAttribute('data-full')&&Math.abs(r.x-v.x)<1&&Math.abs(r.y-v.y)<1""")
+        js("wheelNote(-100)")
         assert js("return q('#float-view').hasAttribute('data-full')&&!q('#float-detail textarea')&&noteTile().clientWidth>=q('#float-view').clientWidth-3")
         js("wheelNote(100);q('#float-tools button:first-child').click()")
         assert js("return !q('#float-view').hasAttribute('data-full') && JSON.stringify(m.camera())===cam")

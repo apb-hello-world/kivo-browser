@@ -69,7 +69,18 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
           const r=m.floatBrowser(a).getBoundingClientRect();
           q('#float-view').dispatchEvent(new f.WheelEvent('wheel',{deltaY,bubbles:true,
             clientX:r.left+r.width/2,clientY:r.top+r.height/2}));
-        };zoomFloat(-800);zoomFloat(-100);zoomFloat(-100)""")
+        };zoomFloat(250);
+          const b=m.floatBrowser(a),r=b.getBoundingClientRect();
+          window.corner=deltaY=>b.dispatchEvent(new f.WheelEvent("wheel",{deltaY,bubbles:true,
+            altKey:true,clientX:r.right-12,clientY:r.bottom-12}));
+          corner(-800)""")
+        assert js("""const r=q('.float-tile').getBoundingClientRect(),v=q('#float-view').getBoundingClientRect();
+          return (r.width>v.width||r.left>=v.left-1&&r.right<=v.right+1)&&
+            (r.height>v.height||r.top>=v.top-1&&r.bottom<=v.bottom+1)""")
+        js("corner(-100)")
+        assert js("""const r=q('.float-tile').getBoundingClientRect(),v=q('#float-view').getBoundingClientRect();
+          return !q('#float-view').hasAttribute('data-full')&&Math.abs(r.x-v.x)<1&&Math.abs(r.y-v.y)<1""")
+        js("corner(-100)")
         wait(js,"q('#float-view').hasAttribute('data-full')")
         assert js("return m.floatBrowser(a).clientWidth>=q('#float-view').clientWidth-5")
         js("zoomFloat(100)")
