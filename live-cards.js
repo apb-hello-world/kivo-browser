@@ -1218,11 +1218,12 @@
     const current=panels.get(active);
     const inline=current && target.has(active) && !current.bar.hidden && zoom===1 &&
       Math.abs(current.x)<1 && Math.abs(current.box.y)<1;
+    deck.toggleAttribute("data-aligned-canvas",!!inline && !pageView && !itemFocus && !overview && !model.peek);
     viewSwitch.hidden=!show || !!overview || !!model.peek;
     const itemHeader=itemFocus?.maximized && surface.querySelector("#canvas-notes .canvas-note[data-full]:not([data-plain]) > header");
     if (itemHeader) {
       if(viewSwitch.parentNode!==itemHeader)itemHeader.append(viewSwitch);
-    } else if (inline && !itemFocus) {
+    } else if (inline && pageView && !itemFocus && !model.group(active)) {
       if (viewSwitch.parentNode!==current.bar) current.close.before(viewSwitch);
     } else if (viewSwitch.parentNode!==surface) surface.append(viewSwitch);
     const fitted=pageView || !!itemFocus?.maximized;

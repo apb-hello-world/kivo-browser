@@ -26,6 +26,9 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
             m.jumpCard(first)""")
         wait(js,"m.isFitted(first) && q('.live-card[data-current] .view-switch')")
         shot("page")
+        js("window.switchRect=()=>{const {left,top,width,height}=q('.view-switch').getBoundingClientRect();return [left,top,width,height]}")
+        page_rect=js("return switchRect()")
+        assert js("return !q('.live-card[data-current] .card-close').clientWidth")
         assert js("""return all('#pins-sidebar .pins-grid button').length===12 &&
           all('#pins-sidebar .pins-grid button').at(-1).offsetTop>q('.pins-grid button').offsetTop &&
           all('.side-list .home-card:not(.pin-origin)').length===cards.length-12 &&
@@ -39,6 +42,8 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         js("q('.view-switch button:last-child').click()")
         wait(js,"m.camera().zoom<1 && !m.isFitted(first)")
         shot("canvas")
+        canvas_rect=js("return switchRect()")
+        assert page_rect==canvas_rect,(page_rect,canvas_rect)
         js("q('.view-switch button').click()")
         wait(js,"m.isFitted(first)")
         js("""m.sizeCard(cards[1],540,360);

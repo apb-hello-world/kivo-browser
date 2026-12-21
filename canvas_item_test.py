@@ -74,6 +74,18 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT) as t, browser(Path(t)/"profile")
     assert js("return !q('.file-dialog[open]')")
     js("q('.canvas-file .view-switch button:last-child').click()")
     wait(js,"m.camera().zoom===.35 && !q('.canvas-file[data-full]')")
+    for z in (.17,.25,.35,.6,1):
+        js("m.restoreCamera({x:-500,y:-500,zoom:%s})"%z)
+        time.sleep(.18)
+        metrics=js("""const n=item(),c=getComputedStyle(n),g=n.querySelector('[data-side="se"]');
+            const a=getComputedStyle(g,'::after');
+            return [parseFloat(c.borderBottomRightRadius),parseFloat(c.borderRightWidth),
+              parseFloat(a.borderBottomRightRadius),parseFloat(getComputedStyle(g).width),parseFloat(a.width),
+              c.borderRightColor,n.hasAttribute('data-current')]""")
+        radius,stroke,arc,box,width,color,active=metrics
+        assert not active and color!='rgb(67, 83, 110)',metrics
+        assert abs(radius-stroke-(box-width)/2-arc)<.15 and arc>0,metrics
+    print("PASS inactive note tint and concentric resize handle at five zoom levels")
     js("m.restoreCamera({x:-500,y:-500,zoom:.25})")
     time.sleep(.4)
     x,y=js("const r=gBrowser.tabpanels.getBoundingClientRect();return [Math.round(r.x+45),Math.round(r.y+60)]")

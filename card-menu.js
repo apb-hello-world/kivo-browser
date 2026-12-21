@@ -243,7 +243,7 @@
         m.closeOverview();
         if (!fit) m.focusCard(tab,true);else m.toggleFit();
       });
-      if(m.canFloatPage(tab))item("float","Open in Float",()=>m.floatPage(tab));
+      if(m.canFloatPage(tab))item("float","Open in new Float window",()=>m.floatPage(tab));
       const whole=group && (tile || m.members(tab).every(t=>t.hasAttribute("pending")));
       const asleep=whole?group.pages.every(t=>t.hasAttribute("pending")):tab.hasAttribute("pending");
       item(asleep?"wake":"sleep",(asleep?"Wake ":"Sleep ")+(whole?"split card":group?"page":"card"),

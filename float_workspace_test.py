@@ -47,6 +47,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as t,
           return old!==s.style.transform&&JSON.stringify(m.camera())===cam""")
         js("""[...f.document.querySelectorAll('.float-tile')].find(b=>b.textContent.includes('Untitled')).click();
            window.area=q('#float-detail textarea');area.value="Iron ore";area.dispatchEvent(new f.Event('input'))""")
+        assert js("return q('#float-detail .note-toolbar') && q('#float-detail .note-markdown').textContent.includes('Iron ore')")
         assert js("return n.body==='Iron ore'&&m.noteBoxes().length===1")
         js("""q('#float-canvas').click();q('#float-tools button:last-child').click();
              const a=q('#float-detail input');a.value='Materials';a.dispatchEvent(new f.Event('input'))""")
@@ -109,6 +110,24 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as t,
                    && [r.top,r.bottom,r.left,r.right].every(Number.isInteger);
                 })'''%delta)
         print("PASS four zoom steps, all tile borders 1px on pixel boundaries")
+        js("""window.openSeparate=b=>{
+          b.dispatchEvent(new f.MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:80,clientY:110}));
+          q('#float-window-menu:popover-open button').click();
+        };openSeparate(q('.float-tile'))""")
+        wait(js,"latest()?.document.querySelector('#float-keep') && latest().gBrowser.selectedBrowser.currentURI.schemeIs('http')")
+        js("latest().close()")
+        wait(js,"!m.floatViews.size")
+        js("openSeparate([...f.document.querySelectorAll('.float-tile')].find(b=>b.textContent.includes('Materials')))")
+        wait(js,"latest()?.document.querySelector('#float-detail .note-toolbar')")
+        assert js("return !!q('#float-scene') && latest()!==f")
+        js("""window.second=latest();searchFloats('Materials');
+            openSeparate(q('#float-browse section>button'))""")
+        wait(js,"latest()!==second && latest()?.document.querySelector('#float-detail textarea')?.readOnly")
+        js("second.close()")
+        wait(js,"latest()?.document.querySelector('#float-detail .note-toolbar')")
+        js("latest().close()")
+        wait(js,"!m.floatViews.size")
+        print("PASS separate Float windows for page and note")
         js("""window.floatCamera=q('#float-scene').style.transform;
           window.viewId=f.gBrowser.selectedBrowser.browsingContext.id;
           q('.float-tile').click()""")

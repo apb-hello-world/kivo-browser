@@ -5,7 +5,8 @@
   const {PrivateBrowsingUtils}=ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
   const persistent=!PrivateBrowsingUtils.isWindowPrivate(window),key="kivo-markdown-notes-v1";
   const title=m.noteTitle=n=>n.title.trim()||"Untitled note";
-  let records,active,notesTab=false,selected=null,incomingIndex;
+  const editors=new Map();
+  let records,notesTab=false,selected=null,incomingIndex;
   function all(){
     if (!m.ready) return [];
     if (!records) records=persistent?JSON.parse(store.getCustomWindowValue(window,key)||"[]"):[];
@@ -70,9 +71,9 @@
     records=list.map(n=>{
       const old=previous.get(n.id);
       if (!old) return n;
-      if (old===active && (old.title!==n.title || old.body!==n.body || n.archived)) {
+      if (editors.has(old) && (old.title!==n.title || old.body!==n.body || n.archived)) {
         // Retain an in-progress local draft when the same note is edited elsewhere.
-        active.id=crypto.randomUUID();
+        old.id=crypto.randomUUID();
         return n;
       }
       if(!n.archived){delete old.archived;delete old.removedAt;}
@@ -80,7 +81,7 @@
       index.delete(old);
       return Object.assign(old,n);
     });
-    if(active && !records.includes(active)) records.push(active);
+    for(const active of editors.keys()) if(!records.includes(active)) records.push(active);
     dirty=true;
     edgeGraph=null;
   };
@@ -92,7 +93,7 @@
     m.redrawBoard();
   }
   m.canvasItems={all,local,cards,change,links,pointing,reference,trash,glyph,itemFlow,styleItem,assign,chooseFlow,groupHeading,
-    editing:n=>n===active,
+    editing:n=>editors.has(n),
     bodyChanged(n){index.delete(n);captions.delete(n);change();},
     save(){for(const n of all()) if(n.asset) index.delete(n);change();}};
   const linkPattern=/\x60([^\x60]+)\x60|\[([^\]\n]*)\]\(kivo:(note|card):([\w-]+)\)|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|~~([^~\n]+)~~/g;
@@ -124,7 +125,8 @@
             check.checked=/[xX]/.test(prefix);
             check.setAttribute("aria-label",text||"Task");
             check.onchange=()=>{
-              const editing=root===preview;
+              const {source,update}=root.noteEditor||{};
+              const editing=!!source;
               const rows=(editing?source.value:n.body).split("\n");
               rows[row]=rows[row].replace(/^([-*] \[)[ xX]\]/,(_,open)=>open+(check.checked?"x":" ")+"]");
               if(editing){
@@ -157,7 +159,7 @@
         if(type){
           const target=type==="note"?all().find(x=>x.id===id&&!x.archived):cards().find(t=>m.identity(t)===id);
           const link=action(block,target?(type==="note"?title(target):label(target)):caption,()=>{
-            if(dialog.open) dialog.close();
+            root.closest("#note-editor")?.close();
             if(type==="note") m.jumpNote(target);
             else m.jumpCard(target);
           },"note-link");
@@ -221,7 +223,7 @@
     const incoming=pointing("note:"+n.id).filter(item=>item!==n);
     el(parent,"strong","Backlinks · "+incoming.length);
     for (const item of incoming) action(parent,title(item),()=>{
-      if(dialog.open) dialog.close();
+      parent.closest("#note-editor")?.close();
       m.jumpNote(item);
     },"note-link").title=space(item).name;
   }
@@ -256,14 +258,6 @@
     m.editNote(n);
   };
 
-  // Use short Markdown reference labels in the editor. The saved Markdown
-  // always carries the stable destination, independent of this editing session.
-  let destinations=[];
-  function shortLink(type,id,name){
-    const uri="kivo:"+type+":"+id;
-    if (!destinations.includes(uri)) destinations.push(uri);
-    return "["+name.replace(/[\[\]\n]/g," ")+"][ref"+(destinations.indexOf(uri)+1)+"]";
-  }
   function reference(type,id,name){
     return "["+name.replace(/[\[\]\n]/g," ")+"](kivo:"+type+":"+id+")";
   }
@@ -294,202 +288,232 @@
     svg.append(path);
     parent.append(svg);
   }
-  const dialog=el(document.documentElement,"dialog");
-  dialog.id="note-editor";
-  dialog.setAttribute("aria-label","Edit Markdown note");
-  const head=el(dialog,"header");
   const choices={note:"Document",list:"Checklist",star:"Star",idea:"Idea",code:"Code",book:"Book",flag:"Flag",heart:"Heart"};
   const iconFor=n=>Object.hasOwn(choices,n.icon)?n.icon:"note";
-  const pick=action(head,"",()=>showIcons(palette.hidden),"note-tool");
-  const name=el(head,"input");
-  const palette=el(dialog,"div",null,"note-palette");
-  palette.hidden=true;
-  palette.setAttribute("role","group");
-  palette.setAttribute("aria-label","Note icon");
-  pick.setAttribute("aria-expanded","false");
-  function showIcons(open){
-    palette.hidden=!open;
-    pick.setAttribute("aria-expanded",String(open));
-    if(open) palette.querySelector('[aria-pressed="true"]').focus();
-  }
-  function paintIcon(){
-    const key=iconFor(active);
-    pick.replaceChildren();
-    glyph(pick,key);
-    pick.setAttribute("aria-label",pick.title="Change icon · "+choices[key]);
-    for(const b of palette.children)b.setAttribute("aria-pressed",String(b.dataset.icon===key));
-  }
-  for(const [key,label] of Object.entries(choices)){
-    const b=action(palette,"",()=>{
-      active.icon=key;
-      persist();
-      paintIcon();
-      showIcons(false);
-      pick.focus();
-    },"note-tool");
-    b.dataset.icon=key;
-    b.setAttribute("aria-label",b.title=label);
-    glyph(b,key);
-  }
-  dialog.addEventListener("pointerdown",e=>{
-    if(!pick.contains(e.target)&&!palette.contains(e.target))showIcons(false);
-  });
-  dialog.addEventListener("cancel",e=>{
-    if(!palette.hidden){e.preventDefault();showIcons(false);pick.focus();}
-  });
-  name.placeholder="Untitled note";name.maxLength=160;name.setAttribute("aria-label","Note title");
-  const archive=action(head,"Move to Trash",()=>{trash(active);dialog.close();});
-  archive.title="Restore later from Trash";
-  const size=action(head,"",()=>editorSize(!dialog.hasAttribute("data-full")),"note-tool note-size");
-  function editorSize(full){
-    dialog.toggleAttribute("data-full",full);
-    size.setAttribute("aria-label",size.title=full?"Restore editor":"Maximize editor");
-    size.replaceChildren();
-    glyph(size,full?"restore":"expand");
-  }
-  editorSize(false);
-  action(head,"Done",()=>dialog.close(),"note-done");
-  const tools=el(dialog,"div",null,"note-toolbar");
-  const body=el(dialog,"div",null,"note-columns");
-  const source=el(body,"textarea");
-  source.setAttribute("aria-label","Markdown");
-  source.placeholder="Write in Markdown. Type / for blocks or @ to link a note or card.";
-  const preview=el(body,"div",null,"note-markdown");
-  const suggestions=el(dialog,"div",null,"note-suggestions");
-  suggestions.hidden=true;
-  const footer=el(dialog,"footer",null,"note-backlinks");
-  let options=[],cursor=0,start=0,end=0;
-  function update(render=true){
-    active.title=name.value;
-    active.body=source.value.replace(/\[([^\]\n]*)\]\[ref(\d+)\]/g,(raw,name,i)=>
-      destinations[i-1]?"["+name+"]("+destinations[i-1]+")":raw);
-    index.delete(active);
-    persist();
-    if(render) markdown(active,preview);
-  }
-  function insert(text,offset=0){
-    source.focus();
-    source.setRangeText(text,start,end,"end");
-    if(offset) source.selectionStart=source.selectionEnd=source.selectionEnd-offset;
+  function createEditor(host,parent,done){
+    const floating=host!==window;
+    let active;
+    // Use short Markdown reference labels in the editor. The saved Markdown
+    // always carries the stable destination, independent of this editing session.
+    let destinations=[];
+    function shortLink(type,id,name){
+      const uri="kivo:"+type+":"+id;
+      if (!destinations.includes(uri)) destinations.push(uri);
+      return "["+name.replace(/[\[\]\n]/g," ")+"][ref"+(destinations.indexOf(uri)+1)+"]";
+    }
+    const dialog=el(parent,"dialog");
+    dialog.id="note-editor";
+    dialog.setAttribute("aria-label","Edit Markdown note");
+    const head=el(dialog,"header");
+    const pick=action(head,"",()=>showIcons(palette.hidden),"note-tool");
+    const name=el(head,"input");
+    const palette=el(dialog,"div",null,"note-palette");
+    palette.hidden=true;
+    palette.setAttribute("role","group");
+    palette.setAttribute("aria-label","Note icon");
+    pick.setAttribute("aria-expanded","false");
+    function showIcons(open){
+      palette.hidden=!open;
+      pick.setAttribute("aria-expanded",String(open));
+      if(open) palette.querySelector('[aria-pressed="true"]').focus();
+    }
+    function paintIcon(){
+      const key=iconFor(active);
+      pick.replaceChildren();
+      glyph(pick,key);
+      pick.setAttribute("aria-label",pick.title="Change icon · "+choices[key]);
+      for(const b of palette.children)b.setAttribute("aria-pressed",String(b.dataset.icon===key));
+    }
+    for(const [key,label] of Object.entries(choices)){
+      const b=action(palette,"",()=>{
+        active.icon=key;
+        if(floating)m.canvasItems.bodyChanged(active);else persist();
+        paintIcon();
+        showIcons(false);
+        pick.focus();
+      },"note-tool");
+      b.dataset.icon=key;
+      b.setAttribute("aria-label",b.title=label);
+      glyph(b,key);
+    }
+    dialog.addEventListener("pointerdown",e=>{
+      if(!pick.contains(e.target)&&!palette.contains(e.target))showIcons(false);
+    });
+    dialog.addEventListener("cancel",e=>{
+      if(!palette.hidden){e.preventDefault();showIcons(false);pick.focus();}
+    });
+    name.placeholder="Untitled note";name.maxLength=160;name.setAttribute("aria-label","Note title");
+    const archive=action(head,"Move to Trash",()=>{trash(active);dialog.close();});
+    archive.title="Restore later from Trash";
+    const size=action(head,"",()=>editorSize(!dialog.hasAttribute("data-full")),"note-tool note-size");
+    function editorSize(full){
+      dialog.toggleAttribute("data-full",full);
+      size.setAttribute("aria-label",size.title=full?"Restore editor":"Maximize editor");
+      size.replaceChildren();
+      glyph(size,full?"restore":"expand");
+    }
+    editorSize(false);
+    action(head,"Done",()=>dialog.close(),"note-done");
+    const tools=el(dialog,"div",null,"note-toolbar");
+    const body=el(dialog,"div",null,"note-columns");
+    const source=el(body,"textarea");
+    source.setAttribute("aria-label","Markdown");
+    source.placeholder="Write in Markdown. Type / for blocks or @ to link a note or card.";
+    const preview=el(body,"div",null,"note-markdown");
+    const suggestions=el(dialog,"div",null,"note-suggestions");
     suggestions.hidden=true;
-    update();
-  }
-  const blocks=[["Heading","# "],["Subheading","## "],["Bullet list","- "],["Numbered list","1. "],["Task","- [ ] "],["Quote","> "],["Code block","\x60\x60\x60\n\n\x60\x60\x60",4]];
-  function suggest(kind,query){
-    options=[];
-    const add=(text,detail,run)=>{
-      if((text+" "+detail).toLowerCase().includes(query.toLowerCase())) options.push({text,detail,run});
+    const footer=el(dialog,"footer",null,"note-backlinks");
+    let options=[],cursor=0,start=0,end=0;
+    function update(render=true){
+      if(!active||active.archived)return;
+      active.title=name.value;
+      active.body=source.value.replace(/\[([^\]\n]*)\]\[ref(\d+)\]/g,(raw,name,i)=>
+        destinations[i-1]?"["+name+"]("+destinations[i-1]+")":raw);
+      index.delete(active);
+      if(floating)m.canvasItems.bodyChanged(active);else persist();
+      if(render) markdown(active,preview);
+    }
+    function insert(text,offset=0){
+      source.focus();
+      source.setRangeText(text,start,end,"end");
+      if(offset) source.selectionStart=source.selectionEnd=source.selectionEnd-offset;
+      suggestions.hidden=true;
+      update();
+    }
+    const blocks=[["Heading","# "],["Subheading","## "],["Bullet list","- "],["Numbered list","1. "],["Task","- [ ] "],["Quote","> "],["Code block","\x60\x60\x60\n\n\x60\x60\x60",4]];
+    function suggest(kind,query){
+      options=[];
+      const add=(text,detail,run)=>{
+        if((text+" "+detail).toLowerCase().includes(query.toLowerCase())) options.push({text,detail,run});
+      };
+      if(kind==="/"){
+        add("Link a note or card","@",()=>suggest("@",""));
+        if(m.files) for(const embed of [false,true])
+          add(embed?"Embed image or file":"Link a file","Attachments",()=>suggest(embed?"embed":"file",""));
+        for(const [text,syntax,offset] of blocks) add(text,"Markdown",()=>{
+          const newline=start && source.value[start-1]!=="\n"?"\n":"";
+          insert(newline+syntax,offset);
+        });
+      } else if(kind==="file" || kind==="embed"){
+        for(const n of all()) if(n.asset && !n.archived)
+          add(title(n),space(n).name,()=>insert((kind==="embed"?"!":"")+shortLink("note",n.id,title(n))));
+      } else {
+        for(const n of all()) if(n!==active&&!n.archived)
+          add(title(n),(n.asset?"File":"Note")+" · "+space(n).name,()=>insert(shortLink("note",n.id,title(n))));
+        for(const t of cards()) add(label(t),"Card · "+m.owner(m.find(t)).name+" / "+m.find(t).name,
+          ()=>insert(shortLink("card",m.identity(t),label(t))));
+      }
+      suggestions.replaceChildren();
+      cursor=0;
+      for(const opt of options){
+        const b=action(suggestions,"",opt.run);
+        el(b,"span",opt.text);
+        el(b,"small",opt.detail);
+      }
+      if(!options.length) el(suggestions,"small","No matches");
+      suggestions.hidden=false;
+      mark();
+    }
+    function mark(){
+      for(const [i,b] of [...suggestions.children].entries()) b.toggleAttribute("data-current",i===cursor);
+      suggestions.children[cursor]?.scrollIntoView({block:"nearest"});
+    }
+    source.oninput=e=>{
+      update();
+      const before=source.value.slice(0,source.selectionStart);
+      const match=before.match(/(?:^|\s)([@/])([^@/\n]{0,60})$/);
+      if(!match || e.isComposing || e.inputType==="insertFromPaste"){suggestions.hidden=true;return;}
+      end=source.selectionStart;start=end-match[2].length-1;
+      suggest(match[1],match[2]);
     };
-    if(kind==="/"){
-      add("Link a note or card","@",()=>suggest("@",""));
-      if(m.files) for(const embed of [false,true])
-        add(embed?"Embed image or file":"Link a file","Attachments",()=>suggest(embed?"embed":"file",""));
-      for(const [text,syntax,offset] of blocks) add(text,"Markdown",()=>{
-        const newline=start && source.value[start-1]!=="\n"?"\n":"";
-        insert(newline+syntax,offset);
+    name.oninput=update;
+    for(const [text,token] of [["Bold","**"],["Italic","*"],["Code","\x60"]]){
+      action(tools,text,()=>{
+        start=source.selectionStart;end=source.selectionEnd;
+        insert(token+source.value.slice(start,end)+token,start===end?token.length:0);
       });
-    } else if(kind==="file" || kind==="embed"){
-      for(const n of all()) if(n.asset && !n.archived)
-        add(title(n),space(n).name,()=>insert((kind==="embed"?"!":"")+shortLink("note",n.id,title(n))));
-    } else {
-      for(const n of all()) if(n!==active&&!n.archived)
-        add(title(n),(n.asset?"File":"Note")+" · "+space(n).name,()=>insert(shortLink("note",n.id,title(n))));
-      for(const t of cards()) add(label(t),"Card · "+m.owner(m.find(t)).name+" / "+m.find(t).name,
-        ()=>insert(shortLink("card",m.identity(t),label(t))));
     }
-    suggestions.replaceChildren();
-    cursor=0;
-    for(const opt of options){
-      const b=action(suggestions,"",opt.run);
-      el(b,"span",opt.text);
-      el(b,"small",opt.detail);
-    }
-    if(!options.length) el(suggestions,"small","No matches");
-    suggestions.hidden=false;
-    mark();
-  }
-  function mark(){
-    for(const [i,b] of [...suggestions.children].entries()) b.toggleAttribute("data-current",i===cursor);
-    suggestions.children[cursor]?.scrollIntoView({block:"nearest"});
-  }
-  source.oninput=e=>{
-    update();
-    const before=source.value.slice(0,source.selectionStart);
-    const match=before.match(/(?:^|\s)([@/])([^@/\n]{0,60})$/);
-    if(!match || e.isComposing || e.inputType==="insertFromPaste"){suggestions.hidden=true;return;}
-    end=source.selectionStart;start=end-match[2].length-1;
-    suggest(match[1],match[2]);
-  };
-  name.oninput=update;
-  for(const [text,token] of [["Bold","**"],["Italic","*"],["Code","\x60"]]){
-    action(tools,text,()=>{
-      start=source.selectionStart;end=source.selectionEnd;
-      insert(token+source.value.slice(start,end)+token,start===end?token.length:0);
+    for(const [text,kind] of [["/ Insert","/"],["@ Link","@"]]) action(tools,text,()=>{
+      start=source.selectionStart;end=source.selectionEnd;source.focus();suggest(kind,"");
     });
-  }
-  for(const [text,kind] of [["/ Insert","/"],["@ Link","@"]]) action(tools,text,()=>{
-    start=source.selectionStart;end=source.selectionEnd;source.focus();suggest(kind,"");
-  });
-  el(tools,"small",persistent?"Autosaved in this profile":"Private window · temporary");
-  dialog.addEventListener("pointerdown",e=>{if(!suggestions.contains(e.target)) suggestions.hidden=true;});
-  window.addEventListener("keydown",e=>{
-    if(!dialog.open) return;
-    e.stopImmediatePropagation();
-    if(e.isComposing) return;
-    if(!suggestions.hidden){
-      if(e.key==="Escape"){e.preventDefault();suggestions.hidden=true;return;}
-      if(options.length && ["ArrowDown","ArrowUp","Enter"].includes(e.key)){
-        e.preventDefault();
-        if(e.key==="Enter") options[cursor].run();
-        else {cursor=(cursor+options.length+(e.key==="ArrowDown"?1:-1))%options.length;mark();}
-        return;
-      }
-      if(["Tab","ArrowLeft","ArrowRight","Home","End"].includes(e.key)) suggestions.hidden=true;
-    }
-    if(e.key==="Enter" && e.target===source && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey &&
-       source.selectionStart===source.selectionEnd){
-      const pos=source.selectionStart,before=source.value.slice(0,pos);
-      const line=before.slice(before.lastIndexOf("\n")+1);
-      const task=line.match(/^([*-] )\[[ xX]\] /);
-      if(task && (before.match(/^\x60{3}/gm)||[]).length%2===0){
-        e.preventDefault();
-        const empty=!line.slice(task[0].length).trim() && /^(?:\n|$)/.test(source.value.slice(pos));
-        if(empty) source.selectionStart=pos-line.length;
-        const text=empty?"":"\n"+task[1]+"[ ] ";
-        if(!document.execCommand(empty?"delete":"insertText",false,text)){
-          source.setRangeText(text,source.selectionStart,pos,"end");
-          update();
+    el(tools,"small",persistent?"Autosaved in this profile":"Private window · temporary");
+    dialog.addEventListener("pointerdown",e=>{if(!suggestions.contains(e.target)) suggestions.hidden=true;});
+    (floating?dialog:host).addEventListener("keydown",e=>{
+      if(!dialog.open) return;
+      e.stopImmediatePropagation();
+      if(e.isComposing) return;
+      if(!suggestions.hidden){
+        if(e.key==="Escape"){e.preventDefault();suggestions.hidden=true;return;}
+        if(options.length && ["ArrowDown","ArrowUp","Enter"].includes(e.key)){
+          e.preventDefault();
+          if(e.key==="Enter") options[cursor].run();
+          else {cursor=(cursor+options.length+(e.key==="ArrowDown"?1:-1))%options.length;mark();}
+          return;
         }
-        return;
+        if(["Tab","ArrowLeft","ArrowRight","Home","End"].includes(e.key)) suggestions.hidden=true;
       }
+      if(e.key==="Enter" && e.target===source && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey &&
+         source.selectionStart===source.selectionEnd){
+        const pos=source.selectionStart,before=source.value.slice(0,pos);
+        const line=before.slice(before.lastIndexOf("\n")+1);
+        const task=line.match(/^([*-] )\[[ xX]\] /);
+        if(task && (before.match(/^\x60{3}/gm)||[]).length%2===0){
+          e.preventDefault();
+          const empty=!line.slice(task[0].length).trim() && /^(?:\n|$)/.test(source.value.slice(pos));
+          if(empty) source.selectionStart=pos-line.length;
+          const text=empty?"":"\n"+task[1]+"[ ] ";
+          if(!host.document.execCommand(empty?"delete":"insertText",false,text)){
+            source.setRangeText(text,source.selectionStart,pos,"end");
+            update();
+          }
+          return;
+        }
+      }
+      if(e.ctrlKey && ["s","w","Enter"].includes(e.key)){e.preventDefault();dialog.close();}
+    },true);
+    preview.noteEditor={source,update};
+    function release(){
+      if(!active)return;
+      editors.delete(active);
+      suggestions.hidden=true;
+      if(active.archived) selected=null;
+      active=null;
+      change();
+    };
+    dialog.onclose=()=>{
+      if(!active)return;
+      release();
+      done?.();
+    };
+    function edit(n){
+      if(n.asset) return m.files.open(n);
+      if(dialog.open || n.archived) return;
+      if(editors.has(n)){editors.get(n).focus();return;}
+      if(active)release();
+      editors.set(n,host);
+      styleItem(dialog,n);
+      active=n;
+      showIcons(false);
+      paintIcon();
+      name.value=n.title;
+      destinations=[];
+      source.value=n.body.replace(/\[([^\]\n]*)\]\(kivo:(note|card):([\w-]+)\)/g,(_,caption,type,id)=>{
+        const other=type==="note"?all().find(item=>item.id===id):cards().find(t=>m.identity(t)===id);
+        return shortLink(type,id,other?(type==="note"?title(other):label(other)):caption);
+      });
+      markdown(n,preview);
+      backlinks(footer,n);
+      if(floating)dialog.show();else dialog.showModal();
+      (n.title?source:name).focus();
     }
-    if(e.ctrlKey && ["s","w","Enter"].includes(e.key)){e.preventDefault();dialog.close();}
-  },true);
-  dialog.onclose=()=>{
-    suggestions.hidden=true;
-    if(active.archived) selected=null;
-    active=null;
-    change();
+    return {edit,release};
+  }
+  m.editNote=createEditor(window,document.documentElement).edit;
+  m.canvasItems.floatEditor=(host,parent,n,done)=>{
+    const editor=createEditor(host,parent,done);
+    editor.edit(n);
+    return editor.release;
   };
-  m.editNote=n=>{
-    if(n.asset) return m.files.open(n);
-    if(dialog.open || n.archived) return;
-    styleItem(dialog,n);
-    active=n;
-    showIcons(false);
-    paintIcon();
-    name.value=n.title;
-    destinations=[];
-    source.value=n.body.replace(/\[([^\]\n]*)\]\(kivo:(note|card):([\w-]+)\)/g,(_,caption,type,id)=>{
-      const other=type==="note"?all().find(item=>item.id===id):cards().find(t=>m.identity(t)===id);
-      return shortLink(type,id,other?(type==="note"?title(other):label(other)):caption);
-    });
-    markdown(n,preview);
-    backlinks(footer,n);
-    dialog.showModal();
-    (n.title?source:name).focus();
-  };
-
 
   const expanded=new WeakSet();
   const day=86400000,retentionKey="cardbrowser.trashDays";
@@ -499,7 +523,7 @@
     m.offerUndo("trash",count=>count===1?"Item moved to Trash":count+" items moved to Trash",[
       {name:title(n),restore(){
         const current=all().find(item=>item.id===id);
-        if(!current?.archived||current.removedAt!==removedAt||current===active)return false;
+        if(!current?.archived||current.removedAt!==removedAt||editors.has(current))return false;
         delete current.archived;
         delete current.removedAt;
         change();
@@ -513,7 +537,7 @@
     n.removedAt=Date.now();
     offerRestore(n);
     if(selected===n) selected=null;
-    if(active!==n) change();
+    if(!editors.has(n)) change();
   }
   // Preserve the full chain of references reachable from a live item.
   function protectedItems(){
@@ -527,14 +551,14 @@
   }
   function purge(candidates){
     const keep=protectedItems();
-    const remove=new Set(candidates.filter(n=>n.archived && n!==active && !keep.has(n)));
+    const remove=new Set(candidates.filter(n=>n.archived && !editors.has(n) && !keep.has(n)));
     if(!remove.size) return;
     records=all().filter(n=>!remove.has(n));
     change();
   }
   m.canvasItems.bulk=(items,operation)=>{
     const current=new Set(local());
-    const valid=items.filter(n=>current.has(n) && n!==active);
+    const valid=items.filter(n=>current.has(n) && !editors.has(n));
     if(operation==="purge")return purge(valid);
     for(const n of valid){
       if(operation==="restore"){delete n.archived;delete n.removedAt;}
@@ -784,7 +808,7 @@
   }
   m.noteCommands=n=>n.asset?m.files.commands(n):[
     ["Edit note",()=>m.editNote(n)],
-    ["Open in Float",()=>m.floatItem(n)],
+    ["Open in new Float window",()=>m.floatItem(n)],
     ["Focus on canvas",()=>m.jumpNote(n)],
     ["Move to flow…",()=>chooseFlow(n)],
     ["Duplicate note",()=>{
