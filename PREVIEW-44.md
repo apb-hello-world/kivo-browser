@@ -47,3 +47,14 @@ Keep the installed bundle at `~/Applications/Kivo.app`. Changing paths can selec
 The sidebar checks every 15 seconds. Restart now waits for exit and relaunches the same profile. Dismiss leaves the queue for next launch. Quit all profiles for replacement. The launcher verifies the newer bundle, swaps directories atomically, and keeps the prior build in `~/Applications/.KivoUpdates.noindex/Next.app` until the next staging. Check the build stamp in `Contents/Resources/kivo-build` and the profile's compatibility.ini. Keep test apps out of Launch Services.
 
 Windows-specific global hotkeys and the Windows MCP bridge are outside this build.
+
+## Mac tester and release signing checklist
+
+The current launcher and staging queue are for locally built previews only.
+Before sending builds to testers outside the Mac App Store:
+
+1. Obtain a [Developer ID Application certificate](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/) on the Mac. Keep its key in the Mac Keychain. Preserve the preview bundle identifier across upgrades.
+2. Inventory the runtime, frameworks, helper apps and launcher. Review each process's Gecko entitlements, including JIT requirements. Sign nested code first and the outer app last with hardened runtime and a secure timestamp. Verify the team identity of the running Firefox executable as well as the launcher.
+3. Follow [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution/). Submit the distribution archive with notarytool, review the result, staple and validate the app, then test the downloaded package with Gatekeeper on a clean Mac.
+4. Test [1Password additional browsers](https://support.1password.com/additional-browsers/?mac=) with the signed app in Applications. Verify actual desktop unlock after cold launch and upgrade. Keep this separate from the notarization check.
+5. Require the expected signing team and bundle identifier for release updates. Verify a signed release manifest and artifact digest before staging. Keep ad hoc queues separate from release builds.

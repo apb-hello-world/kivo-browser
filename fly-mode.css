@@ -320,6 +320,14 @@
    Ctrl+N opens Flows before the first live card initializes the deck. */
 :root[card-flows]:not([customizing],[inDOMFullscreen],[popup-window]):has(#tabbrowser-tabpanels[data-cards], #fly) {
   & #navigator-toolbox {z-index:5;}
+  @media (-moz-platform: macos) {
+    /* Cocoa translates the toolbox on reveal. Reserve the same space for
+       the entire browser row, including the dock and page editor. */
+    & #navigator-toolbox.fullscreen-floating-toolbox {
+      margin-bottom:var(--fullscreen-menubar-shift,0px)!important;
+    }
+    & #nav-bar-customization-target > toolbarspring {order:-1;}
+  }
   & #nav-bar :is(#back-button,#forward-button,#stop-reload-button) {display:none!important;}
   & #urlbar-container {
     position:fixed!important;

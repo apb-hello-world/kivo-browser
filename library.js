@@ -589,6 +589,62 @@ function mailChanged(){
 Services.obs.addObserver(mailChanged,"kivo-handoff-changed");
 window.addEventListener("unload",()=>Services.obs.removeObserver(mailChanged,"kivo-handoff-changed"),{once:true});
 function mountNotices(parent){parent.append(stack);}
+
+// macOS menu items and keyboard equivalents can dispatch to either the
+// menuitem or its XUL command. Keep native editing and navigation intact.
+if(Services.appinfo.OS==="Darwin" && !PrivateBrowsingUtils.isWindowPrivate(window)){
+  const settings=()=>document.getElementById("card-settings").click();
+  const sectionsByCommand=new Map([
+    ["Browser:ShowAllHistory","History"],["menu_showAllHistory","History"],
+    ["menu_searchHistory","History"],["Browser:ShowAllBookmarks","Bookmarks"],
+    ["bookmarksShowAll","Bookmarks"],["menu_searchBookmarks","Bookmarks"],
+    ["Tools:Downloads","Downloads"],["menu_openDownloads","Downloads"]
+  ]);
+  const routes=new Map([
+    ["menu_preferences",settings],["menu_settings",settings],["key_preferencesCmdMac",settings],
+    ["menu_openFirefoxView",()=>open("Received",false,"")],
+    ["menu_showAllTabs",()=>document.getElementById("flow-picker")?.click()],
+    ["Browser:AddBookmarkAs",()=>bookmarkCard(gBrowser.selectedTab)],
+    ["menu_bookmarkThisPage",()=>bookmarkCard(gBrowser.selectedTab)]
+  ]);
+  for(const [id,target] of sectionsByCommand)routes.set(id,()=>open(target,false,""));
+  window.addEventListener("command",event=>{
+    const route=routes.get(event.target.id);
+    if(!route || !m.ready || !state)return;
+    event.preventDefault();event.stopImmediatePropagation();route();
+  },true);
+  function rename(id,label){
+    const item=document.getElementById(id);
+    if(!item)return;
+    item.removeAttribute("data-l10n-id");item.setAttribute("label",label);
+  }
+  const tools=document.getElementById("menu_ToolsPopup");
+  if(tools){
+    const sync=document.createXULElement("menuitem");
+    sync.setAttribute("label","Kivo Sync…");
+    sync.addEventListener("command",()=>{
+      settings();
+      document.querySelector('[aria-controls="settings-sync"]')?.click();
+    });
+    tools.insertBefore(sync,document.getElementById("menu_openFirefoxView"));
+    // Gecko updates the visibility of these items after startup.
+    tools.addEventListener("popupshowing",()=>{
+      for(const item of tools.querySelectorAll(".sync-ui-item"))item.hidden=true;
+    });
+  }
+  rename("menu_openFirefoxView","Received in Kivo");
+  rename("menu_showAllTabs","Show Flows");
+  rename("menu_newNavigatorTab","New Card");
+  rename("menu_showAllHistory","Open Kivo History");
+  rename("bookmarksShowAll","Open Kivo Bookmarks");
+  rename("menu_openDownloads","Kivo Downloads");
+  rename("menu_bookmarkThisPage","Save or Edit Bookmark…");
+  for(const id of ["historyRemoteTabsPromo","bookmarksRemoteTabsPromo","sync-tabs-menuitem",
+                   "menu_searchHistory","menu_searchBookmarks","menu_searchTabs","menu_referralsPage"]){
+    const item=document.getElementById(id);
+    if(item)item.hidden=true;
+  }
+}
 function notice(label,description,go){
   const row=document.createElement("div");
   row.className="kl-notice";

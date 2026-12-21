@@ -497,10 +497,12 @@
   }
   for(const event of ["dragover","drop"]) window.addEventListener(event,drop,true);
   window.addEventListener("keydown",e=>{
-    if(!e.isTrusted || !e.ctrlKey || e.altKey || e.shiftKey || e.code!=="KeyV" ||
+    const primary=Services.appinfo.OS==="Darwin"?e.metaKey&&!e.ctrlKey:e.ctrlKey&&!e.metaKey;
+    if(!e.isTrusted || !primary || e.altKey || e.shiftKey || e.code!=="KeyV" ||
+      e.defaultPrevented || e.isComposing || e.repeat || m.library?.expanded ||
       document.querySelector("dialog[open],#fly,:popover-open,input:focus,textarea:focus") ||
-      !(m.camera().zoom<1) || !deck.matches(":hover") ||
-      document.querySelector(".live-card browser:hover")) return;
+      document.activeElement?.isContentEditable || !deck.matches("[data-cards]:not([data-page-view])") ||
+      !deck.parentElement.matches(":hover") || deck.querySelector("browser:hover")) return;
     const trans=Cc["@mozilla.org/widget/transferable;1"].createInstance(Ci.nsITransferable);
     trans.init(null);trans.addDataFlavor("image/png");
     const result={};
