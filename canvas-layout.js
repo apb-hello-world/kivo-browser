@@ -100,6 +100,7 @@
     const x=Math.min(...list.map(b=>b.x)),y=Math.min(...list.map(b=>b.y));
     const w=Math.max(...list.map(b=>b.x+b.w))-x,h=Math.max(...list.map(b=>b.y+b.h))-y;
     const zoom=Math.max(m.minimumZoom,Math.min(1,(deck.clientWidth-64)/w,(deck.clientHeight-64)/h));
+    m.rememberView();
     m.restoreCamera({x:x+(w-deck.clientWidth/zoom)/2,y:y+(h-deck.clientHeight/zoom)/2,zoom});
   }
   m.organize=()=>{
@@ -142,6 +143,7 @@
     fit(points);
   };
   m.fitCanvas=()=>{m.closeOverview();fit();};
+  m.fitSelection=()=>fit(selection());
   m.fitItems=items=>{m.closeOverview();fit(items);};
   m.undoCanvas=revert;
   m.canUndoCanvas=()=>undo.has(m.activeSpace());
@@ -157,7 +159,7 @@
   toolbar.setAttribute("role","group");
   toolbar.setAttribute("aria-label","Canvas selection");
   const count=m.el(toolbar,"strong");
-  const fitButton=m.action(toolbar,"Fit",()=>fit(selection()));
+  const fitButton=m.action(toolbar,"Fit",m.fitSelection);
   fitButton.title="Zoom to fit selection";
   const moveButton=m.action(toolbar,"Move to flow",()=>{
     const box=m.popup("selection-flow",moveButton);
@@ -371,7 +373,7 @@
   let suppress=false;
   surface.addEventListener("pointerdown",e=>{
     suppress=false;
-    if (e.target.closest?.(".wire-port,.card-grip") || e.button || !e.isPrimary || e.altKey || !m.ready || m.dragging() || document.getElementById("fly")) return;
+    if (m.handActive?.() || e.target.closest?.(".wire-port,.card-grip") || e.button || !e.isPrimary || e.altKey || !m.ready || m.dragging() || document.getElementById("fly")) return;
     if(e.ctrlKey || e.metaKey || m.peek || m.movingNote)return;
     if (e.target===deck || e.target===surface) {
       if(onCanvas)beginArea(e);
@@ -478,7 +480,7 @@
       e.preventDefault();e.stopImmediatePropagation();
       return;
     }
-    if (e.key!=="Escape" || (!drag && (!selected.size || document.querySelector("#fly,:popover-open,dialog[open]") ||
+    if (m.handActive?.() || e.key!=="Escape" || (!drag && (!selected.size || document.querySelector("#fly,:popover-open,dialog[open]") ||
         e.target.closest?.("input,textarea,[contenteditable=true]")))) return;
     e.preventDefault();e.stopImmediatePropagation();
     if (drag) finish(e); else clear();

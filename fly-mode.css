@@ -911,3 +911,11 @@
   outline:calc(2px / var(--canvas-scale,1)) dashed var(--card-accent);outline-offset:calc(-4px / var(--canvas-scale,1));}
 #canvas-notes .canvas-note[data-picked] {outline-width:var(--note-focus);outline-offset:calc(-2 * var(--note-focus));}
 #canvas-notes .canvas-note[data-placing] {z-index:10;pointer-events:none;}
+
+.canvas-input-layer:not([hidden]) {position:absolute;inset:0;z-index:24;touch-action:none;-moz-window-dragging:no-drag;}
+.canvas-input-layer[data-hand] {cursor:grab;}
+#canvas-hand:not([hidden]) {position:absolute;bottom:15px;left:15px;z-index:26;display:grid;place-items:center;
+  width:36px;height:36px;padding:0;border-radius:10px;border:1px solid #46556e;color:#d8e4fa;background:#152136ed;cursor:pointer;}
+#canvas-hand svg {width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linejoin:round;}
+#canvas-hand:hover {border-color:var(--card-text);}
+#canvas-hand[aria-pressed=true] {background:var(--card-accent);color:var(--card-ink);}

@@ -219,15 +219,15 @@ input.kivo-check:focus-visible {outline:2px solid var(--mint,var(--card-text));o
 #sync-password .sync-info {font-size:12px;margin-top:4px;}
 #sync-password form > small:first-of-type {color:#bcc9dd;}
 #settings-sync .sync-providers {margin-top:14px;padding:4px 14px 14px;border-radius:12px;background:#111c2c66;border:1px solid #879eca33;}
-#card-options label:has(#default-card-flow) {
+#card-options label:has(#default-card-flow,#canvas-scrolling) {
   display:grid;grid-template-columns:minmax(0,1fr) minmax(0,48%);
   align-items:center;min-height:44px;padding:6px 8px;gap:8px;
 }
-#default-card-flow,#settings-sync .sync-providers select {font:inherit;color:inherit;background:#202d42;border:1px solid #465670;border-radius:7px;padding:6px 10px;min-width:135px;}
-#default-card-flow {justify-self:end;box-sizing:border-box;max-width:100%;min-width:min(150px,100%);margin:0;text-overflow:ellipsis;}
+#canvas-scrolling,#default-card-flow,#settings-sync .sync-providers select {font:inherit;color:inherit;background:#202d42;border:1px solid #465670;border-radius:7px;padding:6px 10px;min-width:135px;}
+#default-card-flow,#canvas-scrolling {justify-self:end;box-sizing:border-box;max-width:100%;min-width:min(150px,100%);margin:0;text-overflow:ellipsis;}
 @media (max-width:520px) {
-  #card-options label:has(#default-card-flow) {grid-template-columns:minmax(0,1fr);min-height:72px;}
-  #default-card-flow {width:100%;}
+  #card-options label:has(#default-card-flow,#canvas-scrolling) {grid-template-columns:minmax(0,1fr);min-height:72px;}
+  #default-card-flow,#canvas-scrolling {width:100%;}
 }
 #settings-sync .sync-providers button {margin-top:8px;}
 #settings-sync .sync-bulk {display:flex;gap:8px;flex-wrap:wrap;margin:4px 6px 10px}

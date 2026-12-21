@@ -29,7 +29,7 @@ export class CardInputParent extends JSWindowActorParent {
       return;
     }
     const coordinate=x=>Number.isFinite(x) && Math.abs(x)<1e6;
-    if (name==="press" || name==="release" || name==="scrolled") {
+    if (name==="press" || name==="release" || name==="scrolled" || name==="pageWheel") {
       model.pageInput(browser,name,{});
     } else if (name==="pan") {
       const {dx,dy,start}=data;
@@ -40,7 +40,7 @@ export class CardInputParent extends JSWindowActorParent {
       if (![screenX,screenY,deltaX,deltaY].every(coordinate) ||
           ![0,1,2].includes(deltaMode) || typeof altKey!=="boolean" ||
           typeof shiftKey!=="boolean" || altKey===shiftKey) return;
-      model.pageInput(browser,name,{screenX,screenY,deltaX,deltaY,deltaMode,altKey,shiftKey});
+      model.pageInput(browser,name,{screenX,screenY,deltaX,deltaY,deltaMode,altKey,shiftKey,ctrlKey:data.ctrlKey===true});
     }
   }
 }

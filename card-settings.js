@@ -14,6 +14,8 @@
     search:["Search and commands","Ctrl+K"],fit:["Maximize or restore","Alt+Shift+Enter"],
     sidebar:["Toggle Cards sidebar","Alt+Shift+B"],previous:["Last active card","Alt+Shift+Q"],
     recent:["Recent cards","Alt+Shift+R"],pins:["Pinned cards","Alt+Shift+P"],
+    fitWorkspace:["Fit canvas workspace","Alt+Shift+W"],fitSelection:["Fit canvas selection","Alt+Shift+S"],
+    previousView:["Previous canvas view","Alt+Shift+V"],handTool:["Toggle canvas hand tool","Alt+Shift+H"],
     sleep:["Sleep or wake hovered card","Alt+Shift+Z"],
     left:["Previous card","Alt+Shift+Left"],right:["Next card","Alt+Shift+Right"],
     up:["Previous flow","Alt+Shift+Up"],down:["Next flow","Alt+Shift+Down"],
@@ -351,6 +353,15 @@
     for (const id of ["new-card-width","grid-snap","snap-cards"])
       canvas.append(take(id).parentElement);
     canvas.append(take("organize-canvas"));
+    const inputRow=el(canvas,"label",null,"setting-line");
+    el(inputRow,"span","Canvas scrolling");
+    const inputMode=el(inputRow,"select");
+    inputMode.id="canvas-scrolling";
+    for(const [value,name] of [["auto","Automatic"],["pan","Pan"],["zoom","Zoom"]])
+      el(inputMode,"option",name).value=value;
+    inputMode.value=prefs.getStringPref("cardbrowser.canvasScrolling","auto");
+    inputMode.onchange=()=>prefs.setStringPref("cardbrowser.canvasScrolling",inputMode.value);
+    el(canvas,"small","Automatic pans with a trackpad and zooms with a mouse wheel. Hold "+(mac?"⌥ Option":"Alt")+" over a page to move the canvas.");
     m.navigationSettings(sidebar,canvas);
     if (m.showTour) action(general,"Replay Kivo onboarding",()=>{
       menu.hidePopover();

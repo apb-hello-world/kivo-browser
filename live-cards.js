@@ -29,7 +29,18 @@
     easeNext=!reduced.matches && now-lastZoom>75;
     lastZoom=now;
   }
-  const panning=()=>hand?.moved || remote?.moved;
+  let gesture=null, gestureTimer, spaceHeld=false, handTool=false;
+  const panning=()=>hand?.moved || remote?.moved || gesture==="pan";
+  const previousViews=new WeakMap();
+  model.rememberView=()=>{
+    if(model.ready)previousViews.set(model.activeSpace(),model.camera());
+  };
+  function previousView(){
+    const saved=previousViews.get(model.activeSpace());
+    if(!saved)return;
+    model.rememberView();
+    model.restoreCamera(saved);
+  }
   const maxWidth=8212;
   // Stored dimensions use the original 10px gutter as their baseline.
   // Keep explicit CSS viewport sizes stable when the surrounding gap changes.
@@ -73,6 +84,7 @@
   model.redrawBoard=()=>schedule();
   model.boardNodes=tabs=>tabs.flatMap(t=>model.members(t).flatMap(page=>[panels.get(page)?.panel,sleepers.get(page)].filter(Boolean)));
   model.restoreCamera=saved=>{
+    if(gesture)endGesture();
     fitRequest=null;
     motion=wheelFocus=alignTab=batch=null;
     canvas=saved?{...saved,zoom:Math.max(minimum,saved.zoom??1)}:null;
@@ -100,6 +112,8 @@
     model.save();
   };
   function align(t,forceFit=false,alignOnly=false) {
+    if(gesture)endGesture();
+    if(canvas && model.ready && !startup)model.rememberView();
     beginTransition();
     wheelFocus=null;
     gBrowser.selectedTab=t;
@@ -192,6 +206,8 @@
   });
   gBrowser.tabContainer.addEventListener("TabSelect",e=>{
     if (e.target.kivoTemporary) return;
+    if(spaceHeld)setHand(handTool,false);
+    if(gesture)endGesture();
     itemFocus=null;
     if (wheelFocus && model.members(e.target).includes(wheelFocus.tab)) wheelFocus.tab=e.target;
     if (wheelFocus?.tab!==e.target) wheelFocus=null;
@@ -1093,7 +1109,10 @@
     deck.toggleAttribute("data-page-view",pageView);
     gridClip.hidden=!show || pageView || !!overview || !!itemFocus?.maximized;
     positionGrid(camera,canvas?.y??0,zoom);
-    model.showSelection(show && !overview && !pageView && !itemFocus?.maximized && !model.peek);
+    const onCanvas=show && !overview && !pageView && !itemFocus?.maximized && !model.peek;
+    model.showSelection(onCanvas);
+    handButton.hidden=!onCanvas;
+    if(!onCanvas && (handTool || spaceHeld))setHand(false,false);
     model.drawNotes(covered?null:noteView,itemFocus);
     sleepLayer.style.removeProperty("translate");
     model.drawLines(!show || maximized || itemFocus?.maximized ? [] : noteView ? boardRects.map(({t,x,y,w,h})=>
@@ -1301,6 +1320,68 @@
   function positionGrid(x,y,zoom){
     grid.style.translate=Math.round(-x*zoom)%pitch+"px "+Math.round(-y*zoom)%pitch+"px";
   }
+  const handButton=button(surface,"","Pan canvas",()=>setHand(!handTool,false));
+  handButton.id="canvas-hand";
+  handButton.hidden=true;
+  handButton.setAttribute("aria-pressed","false");
+  const handIcon=document.createElementNS("http://www.w3.org/2000/svg","svg");
+  handIcon.setAttribute("viewBox","0 0 24 24");
+  handIcon.setAttribute("aria-hidden","true");
+  const path=document.createElementNS(handIcon.namespaceURI,"path");
+  path.setAttribute("d","M7 13V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-6a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v7a7 7 0 0 1-12.5 4.3L2.7 14a1.65 1.65 0 0 1 2.5-2.1L7 13.5Z");
+  handIcon.append(path);
+  handButton.append(handIcon);
+  const shield=model.el(surface,"div",null,"canvas-input-layer");
+  shield.hidden=true;
+  model.handActive=()=>handTool || spaceHeld;
+  function updateShield(){
+    shield.hidden=!model.handActive() && !gesture;
+    shield.toggleAttribute("data-hand",model.handActive());
+  }
+  function setHand(persistent,temporary){
+    handTool=persistent;
+    spaceHeld=temporary;
+    handButton.setAttribute("aria-pressed",String(handTool));
+    handButton.title=handTool?"Exit hand tool (Escape)":"Pan canvas · Hold Space to drag";
+    handButton.setAttribute("aria-label",handButton.title);
+    updateShield();
+  }
+  setHand(false,false);
+  function endGesture(){
+    if(!gesture)return;
+    clearTimeout(gestureTimer);
+    const pan=gesture==="pan";
+    gesture=null;
+    updateShield();
+    if(pan && !panning()){
+      surface.removeAttribute("panning");
+      releaseFrames();
+      schedule();
+    }
+  }
+  function latch(kind){
+    if(gesture!==kind){
+      if(gesture)endGesture();
+      model.rememberView();
+      gesture=kind;
+      if(kind==="pan")surface.setAttribute("panning","");
+      updateShield();
+    }
+    clearTimeout(gestureTimer);
+    gestureTimer=setTimeout(endGesture,175);
+  }
+  window.addEventListener("deactivate",()=>{endGesture();setHand(handTool,false);});
+  window.addEventListener("keyup",e=>{if(e.code==="Space" && spaceHeld)setHand(handTool,false);},true);
+  window.addEventListener("pointerdown",()=>{if(gesture)endGesture();},true);
+  surface.addEventListener("dblclick",e=>{
+    if(!available() || e.button || e.altKey || e.shiftKey || model.handActive() ||
+       e.target.closest("button,input,textarea,.wire-port,.card-grip,.note-grip"))return;
+    const strip=e.target.closest(".card-strip"),note=e.target.closest(".canvas-note header")?.parentNode.note;
+    if(!strip && !note)return;
+    e.preventDefault();e.stopPropagation();
+    if(note){model.rememberView();focusItem(note,e.clientX,e.clientY,true);}
+    else openPage(strip.cardTab);
+  },true);
   const viewSwitch=model.el(surface,"div",null,"view-switch");
   viewSwitch.hidden=true;
   viewSwitch.setAttribute("role","group");
@@ -1507,13 +1588,15 @@
     return null;
   };
   surface.addEventListener("pointerdown",e=>{
-    const header=e.target.closest?.(".card-strip");
-    if (!available() || drag || hand || e.button || !e.isPrimary) return;
-    if (e.target.closest?.(".card-grip,button:not(.card-site,.sleep-card)")) return;
-    const page=e.altKey && !e.shiftKey && !e.metaKey && !e.ctrlKey;
+    if (!available() || drag || hand || e.button>1 || !e.isPrimary || model.placing() || model.movingNote) return;
+    if (e.target.closest?.(".card-grip,.note-grip,.wire-port,button:not(.card-site,.sleep-card),#pins-sidebar")) return;
+    const page=(e.altKey || e.button===1 || model.handActive()) && !e.shiftKey && !e.metaKey && !e.ctrlKey;
     if (!page) return;
     const start=origin();
-    hand={id:e.pointerId,x:e.clientX,y:e.clientY,left:start.x,top:start.y,zoom:start.zoom??1,page,moved:false};
+    if(e.button===1 || model.handActive()){
+      e.preventDefault();e.stopPropagation();
+    }
+    hand={id:e.pointerId,mask:e.button===1?4:1,x:e.clientX,y:e.clientY,left:start.x,top:start.y,zoom:start.zoom??1,page,moved:false};
   },true);
   surface.addEventListener("mousedown",e=>{
     // Focusing another remote browser during an Alt press can transfer
@@ -1522,11 +1605,12 @@
   },true);
   function pan(e) {
     if (!hand || hand.id!==e.pointerId) return;
-    if (e.type==="pointermove" && !(e.buttons&1)) return finish(e);
+    if (e.type==="pointermove" && !(e.buttons&hand.mask)) return finish(e);
     const dx=e.clientX-hand.x, dy=hand.page ? e.clientY-hand.y : 0;
     if (!hand.moved && Math.max(Math.abs(dx),Math.abs(dy))<3) return;
     if (!hand.moved) {
       endEditing();
+      model.rememberView();
       hand.moved=true;
       model.diagnostics?.event(hand.page?"pan-start":"header-start");
       surface.setPointerCapture(e.pointerId);
@@ -1594,7 +1678,7 @@
   surface.addEventListener("lostpointercapture",e=>{if(e.target===surface) finish(e);});
   window.addEventListener("dragstart",e=>{if(hand?.moved) e.preventDefault();},true);
   window.addEventListener("deactivate",finish);
-  let lastOut=-Infinity,lastIn=-Infinity;
+  let lastOut=-Infinity,lastIn=-Infinity,lastWheel=-Infinity,pageScrollUntil=0;
   function setFitted(fit) {
     canvas=null;
     wheelFocus.maximized=fit;
@@ -1650,28 +1734,57 @@
     }
     if (e.target.closest?.("#pins-sidebar")) return;
     if (model.movingNote || model.placing() || hand || remote?.moved || drag || e.metaKey || (!leavingFly && !available())) return;
-    // Gecko converts a macOS trackpad pinch to Ctrl + pixel wheel. Never
-    // claim that event over a live browser, even with Option held.
-    const pinch=Services.appinfo.OS==="Darwin" && e.ctrlKey && e.deltaMode===0;
+    // Read deltaMode before deltaX/Y: Gecko adapts deltas for legacy listeners.
+    // Precision scrolling includes the OS momentum tail. Never synthesize a
+    // second fling. Keep the canvas as the hit target until input settles.
+    const pixels=e.deltaMode===0;
+    const pinch=pixels && e.ctrlKey;
     const target=e.target;
-    const background=target===deck || target===surface || target.closest?.(".sleep-card,#canvas-notes [data-overview] .canvas-note");
-    if(e.ctrlKey && !(pinch && (background || (e.altKey && target.closest?.(".canvas-note,.card-strip"))))) return;
-    const magnify=!e.shiftKey && (e.altKey || background);
-    if(!e.altKey && !e.shiftKey && Math.abs(e.deltaX)>Math.abs(e.deltaY)) return;
-    if (!magnify && (e.altKey || (!e.shiftKey && !e.target.closest?.(".card-strip")))) return;
+    const background=target===deck || target===surface || target===shield ||
+      target.closest?.(".sleep-card,#canvas-notes [data-overview] .canvas-note");
+    const header=target.closest?.(".card-strip,.canvas-note header");
+    const explicit=e.altKey || model.handActive();
+    const owns=!!(explicit || background || header || gesture);
+    if(e.ctrlKey && (!pinch || !owns || e.shiftKey))return;
+    if(!explicit && !gesture && pixels && !e.shiftKey && performance.now()<pageScrollUntil){
+      // A page owns this scroll sequence even if the pointer crosses a gap.
+      pageScrollUntil=performance.now()+175;
+      return;
+    }
     const unit=e.deltaMode===1 ? 32 : e.deltaMode===2 ? deck.clientWidth : 1;
+    const mode=Services.prefs.getStringPref("cardbrowser.canvasScrolling","auto");
+    // Some wheel drivers emit one large vertical pixel delta per notch.
+    const precise=pixels && (gesture==="pan" || e.deltaX!==0 || Math.abs(e.deltaY)<60);
+    if((mode==="pan" || (mode!=="zoom" && precise)) &&
+        !pinch && !e.shiftKey && owns && !leavingFly){
+      if(!e.deltaX && !e.deltaY)return;
+      e.preventDefault();e.stopPropagation();
+      endEditing();
+      latch("pan");
+      const {x,y,zoom=1}=origin();
+      wheelFocus=fitRequest=alignTab=null;
+      canvas={zoom,x:x+e.deltaX*unit/zoom,y:y+e.deltaY*unit/zoom};
+      schedule(true);
+      return;
+    }
+    const magnify=!e.shiftKey && (explicit || background || (pinch && owns));
+    if (!magnify && (e.altKey || (!e.shiftKey && !target.closest?.(".card-strip")))) return;
     const delta=unit*(!magnify && Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.deltaY);
     if (!delta) return;
     e.preventDefault();
     e.stopPropagation();
     endEditing();
     const old=canvas?.zoom??1;
+    if(pinch)latch("pinch");
+    else if(performance.now()-lastWheel>250)model.rememberView();
+    lastWheel=performance.now();
     if (magnify) {
       const now=performance.now();
       const separate=e.deltaMode!==0 || now-lastOut>220;
       const inwardStep=e.deltaMode!==0 || Math.abs(delta)>=80 || now-lastIn>180;
       lastIn=delta<0?now:-Infinity;
       lastOut=delta>0 ? now : -Infinity;
+      if(pinch && old===1 && delta<0)return;
       if (old===1 && delta<0) {
         if (inwardStep && !focusedItem()?.maximized && !wheelFocus?.maximized && !leavingFly) zoomPastFull(e);
         return;
@@ -1737,6 +1850,10 @@
     if (!r.ending) requestAnimationFrame(()=>trackRemote(r,true));
   }
   model.pageInput=(browser,name,data)=>{
+    if (name==="pageWheel"){
+      if(!gesture && deck.contains(browser))pageScrollUntil=performance.now()+190;
+      return;
+    }
     if (name==="scrolled") {
       const tab=gBrowser.getTabForBrowser(browser);
       discardParked(tab);
@@ -1761,6 +1878,7 @@
       remote.dy=data.dy;
       if (!remote.moved) {
         endEditing();
+        model.rememberView();
         remote.moved=true;
         model.diagnostics?.event("page-pan-start");
         surface.setAttribute("panning","");
@@ -1770,6 +1888,7 @@
     }
     if (!available() || !deck.contains(browser)) return;
     if (name==="press") {
+      if(gesture)endGesture();
       endRemote();
       remote={browser,point:pointerPosition(),...origin()};
     } else if (name==="wheel") {
@@ -1861,7 +1980,24 @@
     }
     if (e.key==="Alt" && !e.repeat && !panning() && dense()) prepareFrames(0);
     const binding=model.shortcut(e);
-    if (binding==="sleep" && available() && !editor.matches(":focus-within")) {
+    const typing=e.target.closest?.("input,textarea,select,[contenteditable],[role=textbox]") ||
+      document.querySelector("dialog[open],:popover-open") || editor.matches(":focus-within") || model.library?.expanded;
+    if(e.code==="Space" && !e.altKey && !e.ctrlKey && !e.shiftKey && !typing &&
+       !handButton.hidden && available() && !e.target.closest?.("button,a[href]") &&
+       window.windowUtils.IMEStatus===0){
+      if(!e.repeat)setHand(handTool,true);
+    } else if(e.key==="Escape" && model.handActive()){
+      setHand(false,false);
+    } else if(["fitWorkspace","fitSelection","previousView","handTool"].includes(binding) &&
+              available() && !typing){
+      if(!e.repeat){
+        if(binding==="handTool"){
+          if(handButton.hidden)model.showLibraryCanvas();
+          setHand(!handTool,false);
+        } else if(binding==="previousView")previousView();
+        else model[binding==="fitWorkspace"?"fitCanvas":"fitSelection"]();
+      }
+    } else if (binding==="sleep" && available() && !editor.matches(":focus-within")) {
       if (!e.repeat) model.togglePageSleep(model.hoveredCard());
     } else if (binding==="fit" && available() && !editor.matches(":focus-within")) {
       if (!e.repeat) model.toggleFit();

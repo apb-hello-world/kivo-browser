@@ -59,17 +59,26 @@ export class CardInputChild extends JSWindowActorChild {
       }
       return;
     }
-    if (!e.isTrusted || e.ctrlKey || e.metaKey || e.altKey===e.shiftKey ||
-        this.document.fullscreenElement) return;
+    if (!e.isTrusted || e.metaKey || this.document.fullscreenElement) return;
+    if(e.type==="wheel" && !e.altKey && !e.shiftKey && e.deltaMode===0){
+      if(!this.lastPageWheel || e.timeStamp-this.lastPageWheel>75){
+        this.lastPageWheel=e.timeStamp;
+        this.sendAsyncMessage("pageWheel",{});
+      }
+      return;
+    }
+    const middle=e.type==="pointerdown" && e.button===1 && !e.shiftKey;
+    if(!middle && e.altKey===e.shiftKey)return;
+    if(e.ctrlKey && !(e.type==="wheel" && e.altKey && e.deltaMode===0))return;
     if (e.type==="wheel") {
       const {deltaMode,deltaX,deltaY,screenX,screenY,altKey,shiftKey}=e;
       if (!(deltaX || deltaY)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      this.sendAsyncMessage("wheel",{deltaMode,deltaX,deltaY,screenX,screenY,altKey,shiftKey});
+      this.sendAsyncMessage("wheel",{ctrlKey:e.ctrlKey,deltaMode,deltaX,deltaY,screenX,screenY,altKey,shiftKey});
       return;
     }
-    if (!e.altKey || e.button || !e.isPrimary || e.pointerType!=="mouse") return;
+    if ((!middle && (!e.altKey || e.button)) || !e.isPrimary || e.pointerType!=="mouse") return;
     const win=this.contentWindow;
     this.stop?.();
     const controller=new win.AbortController();
@@ -80,7 +89,7 @@ export class CardInputChild extends JSWindowActorChild {
     // Alt starts native link/text selection on mouse down, before the first
     // pointermove. Cancel that default without cancelling pointerdown or click.
     listen("mousedown",event=>{
-      if (event.button===0 && !event.target.closest?.("input,textarea,select,button,[contenteditable]"))
+      if (middle || event.button===0 && !event.target.closest?.("input,textarea,select,button,[contenteditable]"))
         event.preventDefault();
     });
     listen("selectstart",block);
@@ -98,7 +107,7 @@ export class CardInputChild extends JSWindowActorChild {
     this.stop=()=>{finish();controller.abort();};
     listen("pointermove",event=>{
       if (ended || event.pointerId!==pointerId) return;
-      if (!(event.buttons&1)) return finish();
+      if (!(event.buttons&(middle?4:1))) return finish();
       const dx=event.screenX-screenX, dy=event.screenY-screenY;
       if (!moved) {
         if (Math.max(Math.abs(dx),Math.abs(dy))<3) return;
@@ -108,6 +117,7 @@ export class CardInputChild extends JSWindowActorChild {
       this.sendAsyncMessage("pan",{dx,dy,start:!moved});
       moved=true;
     });
+    listen("auxclick",event=>{if(middle && moved) block(event);});
     listen("click",event=>{if(moved && event.pointerId===pointerId) block(event);});
     for (const type of ["pointercancel","pointerup","lostpointercapture"]) {
       listen(type,event=>{
