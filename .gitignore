@@ -33,6 +33,7 @@
 !/packaging/
 /packaging/*
 !/packaging/*.py
+!/packaging/mac_launcher.m
 !/packaging/build.ps1
 !/packaging/update.ps1
 !/packaging/update.h

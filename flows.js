@@ -1,6 +1,6 @@
 // SessionStore carries the local view and identifies live tabs, including duplicate URLs.
 (() => {
-  const altName=Services.appinfo.OS==="Darwin"?"Option":"Alt";
+  const altName=Services.appinfo.OS==="Darwin"?"⌥ Option":"Alt";
   const {SessionStore: store} = ChromeUtils.importESModule("moz-src:///browser/components/sessionstore/SessionStore.sys.mjs");
   const key = "cardbrowser-flows-v1";
   const coordinates=new WeakMap(), links=new WeakMap();

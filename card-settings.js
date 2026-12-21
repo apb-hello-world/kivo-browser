@@ -31,8 +31,8 @@
   const fields={}, keys={}, shortcuts=new Map();
   const label=id=>id==="float"?prefs.getStringPref(floatPref,commands.float[1]):bindings[id]??commands[id][1];
   const mac=Services.appinfo.OS==="Darwin";
-  m.keyLabel=id=>mac?label(id).replace(/\bAlt\b/g,"Option")
-    .replace(/^Ctrl\+/,native[id]&&!bindings[id]?"Command+":"Control+"):label(id);
+  m.keyLabel=id=>mac?label(id).replace(/\bAlt\b/g,"⌥ Option")
+    .replace(/^Ctrl\+/,native[id]&&!bindings[id]?"⌘ Command+":"⌃ Control+"):label(id);
   m.defaultShortcut=id=>!bindings[id];
   function combo(e) {
     // Option can produce a symbol or dead key instead of the letter.

@@ -1,6 +1,6 @@
 // First Flight is browser chrome. The practice scene owns no tabs or URLs.
 (() => {
-  const altName=Services.appinfo.OS==="Darwin"?"Option":"Alt";
+  const altName=Services.appinfo.OS==="Darwin"?"⌥ Option":"Alt";
   const m=window.CardFlows, prefs=Services.prefs;
   const {PrivateBrowsingUtils}=ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
   if (PrivateBrowsingUtils.isWindowPrivate(window) || !window.toolbar.visible) return;

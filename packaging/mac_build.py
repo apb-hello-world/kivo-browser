@@ -12,7 +12,14 @@ p=plistlib.loads(info.read_bytes())
 p.update(CFBundleName='Kivo',CFBundleDisplayName='Kivo',CFBundleIdentifier='day.aterrible.kivo.preview',
          CFBundleExecutable='Kivo',CFBundleIconFile='kivo.icns')
 p.pop('CFBundleIconName',None)
+from datetime import datetime, timezone
+build=datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')
+p['CFBundleVersion']=build
 info.write_bytes(plistlib.dumps(p))
+(r/'kivo-build').write_text(build)
+for localized in r.glob('*.lproj/InfoPlist.strings'):
+    run(['plutil','-convert','binary1',localized])
+    run(['plutil','-replace','CFBundleName','-string','Kivo',localized])
 icons=Path('kivo.iconset')
 icons.mkdir()
 for size in (16,32,128,256,512):
@@ -25,6 +32,7 @@ ini=(r/'application.ini').read_text().split('[Crash Reporter]')[0]
 ini=ini[ini.index('[App]'):].replace('Vendor=Mozilla','Vendor=Kivo').replace('Name=Firefox\n','Name=Kivo\nProfile=Kivo\nUAName=Firefox\n')
 ini=re.sub('(?m)^RemotingName=.*','RemotingName=kivo',ini)
 ini=re.sub('(?m)^CodeName=.*','CodeName=Kivo',ini).replace('EnableProfileMigrator=1','EnableProfileMigrator=0')
+ini=re.sub('(?m)^BuildID=.*','BuildID='+build,ini)
 for d in (r,r/'browser'): (d/'application.ini').write_text(ini)
 (r/'distribution').mkdir(exist_ok=True)
 (r/'distribution/policies.json').write_text('{"policies":{"DisableAppUpdate":true}}')
@@ -63,27 +71,7 @@ for base in (r,r/'browser'):
             for f in Path('assets').iterdir():dst.write(f,'chrome/browser/content/browser/'+f.name)
     os.replace(base/'new.ja',jar)
 if hooks: raise ValueError(list(hooks))
-Path('launcher.c').write_text(r"""
-#include <mach-o/dyld.h>
-#include <unistd.h>
-#include <stdlib.h>
-#include <stdio.h>
-#include <limits.h>
-#include <libgen.h>
-int main(int argc,char **argv) {
-  char path[PATH_MAX],exe[PATH_MAX],ini[PATH_MAX];
-  uint32_t n=sizeof path;
-  if (_NSGetExecutablePath(path,&n)) return 1;
-  char *dir=dirname(path);
-  if(snprintf(exe,sizeof exe,"%s/firefox",dir)>=sizeof exe ||
-     snprintf(ini,sizeof ini,"%s/../Resources/browser/application.ini",dir)>=sizeof ini) return 1;
-  if(setenv("XUL_APP_FILE",ini,1)) return 1;
-  argv[0]=exe;
-  execv(exe,argv);
-  return 1;
-}
-""")
-run(['clang','-arch','arm64','launcher.c','-o',c/'MacOS/Kivo'])
+run(['clang','-arch','arm64','-fobjc-arc','-framework','Foundation','mac_launcher.m','-o',c/'MacOS/Kivo'])
 run(['codesign','--force','--deep','--sign','-',app])
 run(['codesign','--verify','--deep','--strict',app])
 run(['file',c/'MacOS/Kivo',c/'MacOS/firefox'])

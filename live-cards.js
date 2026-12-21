@@ -1,6 +1,6 @@
 // Live panels retain their original Firefox tab, browser and document.
 (() => {
-  const altName=Services.appinfo.OS==="Darwin"?"Option":"Alt";
+  const altName=Services.appinfo.OS==="Darwin"?"⌥ Option":"Alt";
   const deck = gBrowser.tabpanels;
   const model = window.CardFlows;
   const panels = new Map(), widths = model.widths;

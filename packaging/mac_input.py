@@ -27,6 +27,6 @@ with zipfile.ZipFile(root/'dist/kivo-mac.zip','w',zipfile.ZIP_DEFLATED) as z:
     tree=ast.parse((root/'packaging/stage.py').read_text())
     prefs=next(ast.literal_eval(n) for n in ast.walk(tree) if isinstance(n,ast.Dict) and any(getattr(k,'value',None)=='cardbrowser.flyMode' for k in n.keys))
     z.writestr('prefs.js',''.join('\npref('+json.dumps(k)+', '+json.dumps(v)+');' for k,v in prefs.items())+'\n')
-    for f in ['branding/kivo-1024.png','branding/kivo-256.png','packaging/mac_build.py','sync_trust_test.py','sync_cloud_test.py','demo.py','storage_test.py']:
+    for f in ['branding/kivo-1024.png','branding/kivo-256.png','packaging/mac_build.py','packaging/mac_launcher.m','packaging/mac_stage.py','packaging/mac_update_test.py','sync_trust_test.py','sync_cloud_test.py','demo.py','storage_test.py']:
         z.write(root/f,Path(f).name)
     print(len(z.namelist()),'members',len(hooks),'hooks',list(hooks))

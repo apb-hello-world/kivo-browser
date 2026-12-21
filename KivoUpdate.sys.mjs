@@ -1,4 +1,4 @@
-// Windows installations only. Local previews make no network requests.
+// Windows installations and local Mac previews. Local previews make no network requests.
 const feed="https://github.com/apb-hello-world/kivo-browser/releases/latest/download/";
 const hex=s=>Uint8Array.from(s.match(/../g),v=>parseInt(v,16));
 const windows=new Map();
@@ -65,6 +65,14 @@ async function check(){
   checking=true;
   try{
     const exe=Services.dirsvc.get("XREExeF",Ci.nsIFile);
+    if(Services.appinfo.OS==="Darwin"){
+      const app=exe.parent.parent.parent;
+      const marker=PathUtils.join(app.parent.path,".KivoUpdates.noindex","Next.app","Contents","Resources","kivo-build");
+      const version=await IOUtils.exists(marker)?await read(marker):"";
+      const next=/^\d{14}$/.test(version)&&version>Services.appinfo.appBuildID?{version}:null;
+      if(current?.version!==next?.version)changed(next);
+      return;
+    }
     const root=exe.parent.parent.path;
     const config=await read(PathUtils.join(root,"update.conf"));
     if(!/^KIVO1\|(machine|user)\|(github|local)\|\d{14}\|[0-9A-F]{144}$/.test(config))return;
@@ -93,8 +101,10 @@ function restart(){
   Services.obs.notifyObservers(cancel,"quit-application-requested","restart");
   if(cancel.data)return;
   const launch=()=>{
-    const file=Services.dirsvc.get("XREExeF",Ci.nsIFile).parent.parent;
-    file.append("Kivo.exe");
+    const mac=Services.appinfo.OS==="Darwin";
+    const dir=Services.dirsvc.get("XREExeF",Ci.nsIFile).parent;
+    const file=mac?dir:dir.parent;
+    file.append(mac?"Kivo":"Kivo.exe");
     const proc=Cc["@mozilla.org/process/util;1"].createInstance(Ci.nsIProcess);
     proc.init(file);
     proc.runw(false,["--restart-update",String(Services.appinfo.processID),Services.dirsvc.get("ProfD",Ci.nsIFile).path],3);
@@ -121,9 +131,12 @@ export function observeUpdates(w,show){
     return;
   }
   const exe=Services.dirsvc.get("XREExeF",Ci.nsIFile);
-  if(exe.leafName!=="Kivo.exe"||exe.parent.leafName!=="runtime")return;
+  const mac=Services.appinfo.OS==="Darwin";
+  if(mac && (exe.parent.parent.parent.leafName!=="Kivo.app" ||
+             exe.parent.parent.parent.parent.leafName!=="Applications"))return;
+  if(!mac && (exe.leafName!=="Kivo.exe"||exe.parent.leafName!=="runtime"))return;
   const test=Services.prefs.getBoolPref("cardbrowser.update.test",false);
-  if(!test&&!/\\Kivo\\runtime\\Kivo\.exe$/i.test(exe.path))return;
+  if(!mac&&!test&&!/\\Kivo\\runtime\\Kivo\.exe$/i.test(exe.path))return;
   windows.set(w,info=>show(info,restart,()=>{dismissed=info.version;changed(info);}));
   if(current&&current.version!==dismissed)windows.get(w)(current);
   if(!timer){

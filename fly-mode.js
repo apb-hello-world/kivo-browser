@@ -1,6 +1,6 @@
 // Flows runs in the privileged Firefox window, never in page content.
 (() => {
-  const altName=Services.appinfo.OS==="Darwin"?"Option":"Alt";
+  const altName=Services.appinfo.OS==="Darwin"?"⌥ Option":"Alt";
   // Match Firefox SessionStore's popup test. An auth window can start
   // blank and navigate several times before reporting back to its opener.
   if (document.documentElement.hasAttribute("mini-window") ||

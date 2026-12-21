@@ -38,4 +38,12 @@ python3 -c 'import demo; demo.EXE=demo.ROOT/"Kivo.app/Contents/MacOS/Kivo";exec(
 
 For a cross-device check run `python sync_cloud_test.py publish URL` on Windows with KIVO_TEST_STAGE set to the packaged directory and a new /v1/smoke-… URL. Run `python3 sync_cloud_test.py join URL` in the Mac build directory. These tests leave disposable ciphertext on the server.
 
-Keep the previous app for rollback. Replace the bundle only while closed and check `codesign --verify --deep --strict Kivo.app`. This local development build has no Developer ID notarization or automatic Mac updater. Windows-specific global hotkeys and the Windows MCP bridge are outside this build.
+Keep the previous app for rollback. Replace the bundle only while closed and check `codesign --verify --deep --strict Kivo.app`. This local build uses ad hoc signing. It has no public update feed or Developer ID notarization.
+
+## Private Mac updates
+
+Keep the installed bundle at `~/Applications/Kivo.app`. Changing paths can select a fresh Firefox profile. Build in a fresh directory ending in `.noindex` to avoid duplicate Spotlight results. Keep a copy of the previous build for tests. From the new build directory run `python3 mac_update_test.py ../previous.noindex/Kivo.app` with a previous updater-capable build, then `python3 mac_stage.py` while the installed app is running. Use only trusted builds made on this Mac. Ad hoc signatures check integrity and do not attest publisher identity.
+
+The sidebar checks every 15 seconds. Restart now waits for exit and relaunches the same profile. Dismiss leaves the queue for next launch. Quit all profiles for replacement. The launcher verifies the newer bundle, swaps directories atomically, and keeps the prior build in `~/Applications/.KivoUpdates.noindex/Next.app` until the next staging. Check the build stamp in `Contents/Resources/kivo-build` and the profile's compatibility.ini. Keep test apps out of Launch Services.
+
+Windows-specific global hotkeys and the Windows MCP bridge are outside this build.
