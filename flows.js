@@ -1,5 +1,6 @@
 // SessionStore carries the local view and identifies live tabs, including duplicate URLs.
 (() => {
+  const altName=Services.appinfo.OS==="Darwin"?"Option":"Alt";
   const {SessionStore: store} = ChromeUtils.importESModule("moz-src:///browser/components/sessionstore/SessionStore.sys.mjs");
   const key = "cardbrowser-flows-v1";
   const coordinates=new WeakMap(), links=new WeakMap();
@@ -81,10 +82,10 @@
   dock.id="flow-dock";
   const picker=document.createElement("button");
   picker.id="flow-picker";
-  picker.title="Flows · Ctrl+Alt+S or F8";
+  picker.title="Flows · Ctrl+"+altName+"+S or F8";
   const add=document.createElement("button");
   add.setAttribute("aria-label","New card");
-  add.title="New card · Ctrl+T";
+  add.title=Services.appinfo.OS==="Darwin"?"New card · Command+T":"New card · Ctrl+T";
   add.id="new-card";
   const settings=document.createElement("button"), shortcuts=document.createElement("div");
   settings.id="card-settings";

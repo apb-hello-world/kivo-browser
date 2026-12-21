@@ -230,8 +230,8 @@
   function setup(section,confirm,sync,active){
     panel=el(section,"div",null,"sync-providers");
     el(panel,"h3","Sync providers");
-    el(panel,"small","Kivo Sync shares changes through your encrypted folder. Local only keeps them on this profile.");
-    async function setAll(on){
+    el(panel,"small","Kivo Sync shares changes through your encrypted vault. Local only keeps them on this profile.");
+    async function setAll(on,guide=false){
       if(working||blocked||fxBooks()||firefox())return;
       // Don't change the other providers if the Library review is canceled.
       if(on && (!active() || (!booksEnabled() && !await m.folderSync.enableLibrary())))return;
@@ -242,8 +242,9 @@
       p.setBoolPref(key+"extensions",on);
       message="";
       paint();
-      if(active())await sync();
+      if(active() && await sync() && guide && missing.length && active())await install(confirm,active);
     }
+    m.syncOptions.finishSetup=()=>setAll(true,true);
     const bulk=el(panel,"div",null,"sync-bulk");
     allKivo=action(bulk,"Use Kivo Sync for all",()=>setAll(true));
     allLocal=action(bulk,"Keep all local",()=>setAll(false));
@@ -299,5 +300,6 @@
   m.syncOptions={setup,apply,preferences,inventory,scan,
     render(on,busy){connected=on;blocked=busy;paint();},
     booksEnabled,fxBooks,
+    canIncludeAll:()=>!fxBooks()&&!firefox()&&!requestedFx()&&!(booksEnabled()&&syncPrefs()&&extensions()),
     enabled:()=>[syncPrefs(),extensions(),booksEnabled(),fxBooks()]};
 })();

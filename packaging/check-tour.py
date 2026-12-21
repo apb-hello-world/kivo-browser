@@ -135,7 +135,7 @@ def test(relaunch=False):
                 print("Import dropdown",popup)
                 assert popup[0]=='open' and popup[1].startswith('rgb(') and popup[2]>0
             if n==3:
-                assert tour("return q('.bar b').textContent==='Canvas' && !q('.line b')")
+                assert tour("return q('.viewport').classList.contains('practice') && !q('.line b')")
                 tour("q('.pin').click()")
                 assert tour("return q('.pins').children.length===1")
                 assert tour("return getComputedStyle(q('.pin'),'::before').color!==getComputedStyle(q('.pin')).backgroundColor")
@@ -155,32 +155,38 @@ def test(relaunch=False):
                     return tour("""const card=q('article'), b=card.getBoundingClientRect();
                         for(let i=0;i<%d;i++) card.dispatchEvent(new WheelEvent('wheel',
                         {bubbles:true,altKey:true,deltaMode:1,deltaY:%d,clientX:b.x+100,clientY:b.y+70}));
-                        return [q('.bar b').textContent,q('.foot').textContent,card.offsetWidth]"""%(count,delta))
+                        return [q('.viewport.practice')?'Canvas':'Flows',q('.foot').textContent,card.offsetWidth]"""%(count,delta))
                 assert tour("return q('.primary').hidden")
                 def geometry():
                     return tour("const b=q('.viewport').getBoundingClientRect();return [b.width,b.height,b.x,b.y].map(Math.round)")
                 size=geometry()
                 snap(3)
-                assert '10%' in wheel(3,11)[1]
+                assert '5%' in wheel(3,15)[1]
                 assert wheel(3)[0]=='Canvas'
-                assert "100%" in wheel(-3,14)[1]
-                aligned=wheel(-3)
+                assert "100%" in wheel(-3,18)[1]
+                def trackpad(delta):
+                    return tour("""const card=q('article'),b=card.getBoundingClientRect();
+                        for(let i=0;i<14;i++) card.dispatchEvent(new WheelEvent('wheel',
+                          {bubbles:true,altKey:true,deltaMode:0,deltaY:%d,clientX:b.x+60,clientY:b.y+60}));
+                        return ['Canvas',q('.foot').textContent,card.offsetWidth]"""%delta)
+                aligned=trackpad(-5)
                 assert "Aligned" in aligned[1]
                 time.sleep(.3)
                 assert tour("return Math.abs(q('.aligned').getBoundingClientRect().left-q('.viewport').getBoundingClientRect().left-6)<1")
-                fitted=wheel(-3)
+                fitted=trackpad(-5)
                 assert "Fit window" in fitted[1] and fitted[2]>aligned[2]
                 assert tour("return q('.fitted').offsetWidth===q('.viewport').clientWidth-12")
                 assert wheel(3)==aligned
-                assert "10%" in wheel(3,14)[1]
-                assert wheel(3)[0]=="Flows"
+                assert "5%" in wheel(3,18)[1]
+                assert wheel(3)[0]=="Canvas"
+                tour("q('.tour-flows').click()")
                 time.sleep(.25)
                 assert geometry()==size,(geometry(),size)
                 assert tour("return q('.primary').hidden && q('small').textContent.includes('05   /   06')")
                 assert wheel(-3)[0]=="Flows"
                 snap(4)
             if n==4:
-                assert tour("return q('.bar b').textContent==='Flows' && !q('.pin')")
+                assert tour("return q('.board').classList.contains('organize') && !q('.pin')")
                 x,y,u,v=tour("""const [a,b]=[...r.querySelectorAll('.line article:first-child')].map(c=>c.getBoundingClientRect());
                     return [a.x+45,a.y+40,b.x+30,b.y+40].map(Math.round)""")
                 call("WebDriver:PerformActions",actions=[
@@ -239,16 +245,16 @@ def test(relaunch=False):
                     call("WebDriver:ReleaseActions")
                 press("\ue014"+"="*6)
                 assert tour("return !!q('.fitted')")
-                press("-"*13)
+                press("-"*16+"\ue038")
                 time.sleep(.35)
-                assert tour("return q('.bar b').textContent==='Flows'")
+                assert tour("return q('.board').classList.contains('organize')")
                 tour("q('article').focus()")
                 press("\ue007")
                 assert tour("return !!q('.actions')")
                 press("\ue015\ue007\ue007")
                 assert tour("return !!q('.lesson.complete')")
                 press("=")
-                assert tour("return !q('.primary').hidden && q('.bar b').textContent==='Canvas'")
+                assert tour("return !q('.primary').hidden && q('.viewport').classList.contains('practice')")
                 print("PASS keyboard-only lessons")
                 tour("q('.back').click();q('.back').click()")
                 tour("q('.skip-lesson').click();q('.skip-lesson').click()")

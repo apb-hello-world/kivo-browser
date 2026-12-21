@@ -29,11 +29,17 @@
   const metaLimit=64*1024*1024;
 // Only a URL entered into the local storage picker can select a remote vault.
   const remote=p=>p.startsWith("https://");
-  const endpoint=/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.ts\.net(?::8443)?\/v1\/[a-z0-9-]{1,48}$/;
+  function validEndpoint(value){
+    try{
+      const u=new URL(value);
+      return u.protocol==="https:" && !u.username && !u.password && !u.search && !u.hash &&
+        u.origin+u.pathname===value && /^\/v1\/[a-z0-9-]{1,48}$/.test(u.pathname);
+    }catch{return false;}
+  }
   const file=(folder,name)=>remote(folder)?folder+"/"+name:PathUtils.join(folder,name);
   const tagsByPath=new Map();
   async function request(path,method="GET",body,optional=false,create=false){
-    if(!endpoint.test(path.split("/").slice(0,5).join("/"))||path.includes(".."))fail("Invalid cloud path.");
+    if(!validEndpoint(path.split("/").slice(0,5).join("/"))||path.includes(".."))fail("Invalid cloud path.");
     const headers={"X-Kivo-Storage":"1"};
     if(method==="PUT"){
       if(create)headers["If-None-Match"]="*";
@@ -46,7 +52,7 @@
     try{
       r=await fetch(path,{method,headers,body,credentials:"omit",cache:"no-store",
         redirect:"error",referrerPolicy:"no-referrer",signal:AbortSignal.timeout(60000)});
-    }catch{fail("Kivo Cloud is unreachable. Check Tailscale and the vault address.");}
+    }catch{fail("Kivo Cloud is unreachable. Check your connection and the vault address.");}
     if(optional&&r.status===404)return null;
     if(r.status===412)fail("The cloud copy changed. Sync again before continuing.");
     if(!r.ok)fail("Kivo Cloud returned "+r.status+". Check access and available space.");
@@ -82,14 +88,14 @@
   async function cloudAddress(){
     let input;
     if(!await confirmation("Self-hosted Kivo Cloud","Continue",d=>{
-      el(d,"p","Enter a trusted Tailscale vault URL. Use the same address on every device.");
+      el(d,"p","Enter the HTTPS address of your trusted Kivo Cloud vault. Use the same address on each device.");
       input=el(d,"input");
-      input.type="url";input.placeholder="https://server.tailnet.ts.net:8443/v1/home";
+      input.type="url";input.placeholder="https://sync.example.com/v1/home";
       input.setAttribute("aria-label","Vault URL");
       input.style.width="100%";
     }))return;
     const url=input.value.trim().replace(/\/$/,"");
-    if(!endpoint.test(url))fail("Use a Tailscale HTTPS address ending in /v1/ followed by a lowercase vault name.");
+    if(!validEndpoint(url))fail("Use an HTTPS address ending in /v1/ followed by a lowercase vault name.");
     return url;
   }
   async function migrateStorage(){
@@ -128,7 +134,7 @@
     await copy(file(dest,marker),s.header);
     const original=db.data;
     await db.applySync(original,original,json({...checkpoint(),folder:dest}));
-    stopWatching();
+    clearPairNotice();stopWatching();
     Object.assign(s,{folder:dest,store,cache:new Map(),verified:new Set(),stable:null});
     record("Storage switched · original retained");
     await pass(s);
@@ -796,6 +802,7 @@
     const original=db.data;
     const device=prior?.device||s.device;
     const {names,stats,tags,entries}=await inventory(folder);
+    if(s.started)checkRequests(s,entries).catch(()=>{});
     if(s.required.some(n=>!entries.has(n)))fail("Waiting for all rotated profiles to arrive.");
     const label=deviceName(device);
     const options=m.syncOptions;
@@ -1005,6 +1012,18 @@
     m.syncOptions.render(running,busy || !!other());
     ui.name.disabled=!!other();
     if(saved && document.activeElement!==ui.name) ui.name.value=deviceName(saved.device);
+    const peerKey=json([visiblePeers(session).map(p=>[p.device,p.name,p.platform,p.time,p.last]),
+      session?.mail?.hidden,session?.mail?.outgoing.length,busy,!!review]);
+    if(ui.peerKey!==peerKey){
+      ui.peerKey=peerKey;
+      renderPeers();
+    }
+    const logKey=json(activity);
+    if(ui.logKey===logKey)return;
+    ui.logKey=logKey;
+    renderLog();
+  }
+  function renderPeers(){
     ui.peers.replaceChildren();
     for(const peer of visiblePeers(session)){
       const row=el(ui.peers,"div",null,"sync-device");
@@ -1031,6 +1050,8 @@
       }).disabled=busy;
     }
     if(session?.mail?.outgoing.length)el(ui.peers,"small","Links awaiting delivery · "+session.mail.outgoing.length);
+  }
+  function renderLog(){
     ui.log.replaceChildren();
     for(const event of activity){
       const row=el(ui.log,"div",null,"sync-row");
@@ -1039,9 +1060,9 @@
     ui.count.textContent=String(activity.length);
     ui.recent.hidden=!activity.length;
   }
-  async function job(fn){
+  async function job(fn,quiet=false){
     if(busy || window.closed) return false;
-    busy=true;notice="";progress="";render();
+    busy=true;notice="";progress="";if(!quiet)render();
     try{
       if(!m.storageReady || m.storageError || db.error) fail("Workspace storage unavailable.");
       if(other()) fail("Sync is running in another Kivo window.");
@@ -1073,8 +1094,10 @@
       fail("Windows could not unlock sync. Enter the passphrase or forget this device.");
     }
   }
-  function connect(folder,password,create,approve=reviewMerge,saveKey=false,resuming=false,provided=null){
-    return job(async()=>{
+  async function connect(folder,password,create,approve=reviewMerge,saveKey=false,resuming=false,provided=null){
+    let includeAll=false;
+    const merge=approve===reviewMerge?(...args)=>reviewMerge(...args,on=>includeAll=on):approve;
+    const ok=await job(async()=>{
       if(session) fail("Pause the current session first.");
       db.syncOwner=window;
       let secret;
@@ -1088,7 +1111,7 @@
         if(!resuming && !secret && remembered()) await forget();
         session={...unlocked,device:checkpoint()?.device||id(),cache:new Map(),verified:new Set()};
         session.mail=await mailbox(session.vault,session.device);
-        await pass(session,approve);
+        await pass(session,merge);
         if(secret){
           try{await remember(secret);}
           catch{fail("Sync connected, but Windows could not save the key. Try Remember this device again.");}
@@ -1100,6 +1123,8 @@
         throw error;
       }finally{secret?.fill(0);}
     });
+    if(ok && includeAll && session?.started)await m.syncOptions.finishSetup();
+    return ok;
   }
   let backgroundPass;
   async function sync(){
@@ -1110,7 +1135,7 @@
   function pause(){
     if(busy || other()) return;
     prefs.setBoolPref(pref+"paused",true);
-    stopWatching();session=null;review=null;notice="";choices.clear();
+    clearPairNotice();stopWatching();session=null;review=null;notice="";choices.clear();
     if(db.syncOwner===window) db.syncOwner=null;
     record("Paused and locked");render();
   }
@@ -1124,7 +1149,7 @@
   function tick(){
     if(!m.storageReady || busy || review || document.querySelector(".sync-compare[open]") || Date.now()<nextRetry) return;
     if(other()){render();return;}
-    if(session) backgroundPass=job(()=>pass(session,null,true)).finally(()=>{backgroundPass=null;});
+    if(session) backgroundPass=job(()=>pass(session,null,true),true).finally(()=>{backgroundPass=null;});
     else if(remembered() && !paused()) resume();
     else render();
   }
@@ -1363,7 +1388,7 @@
       add("Keep both","Keep both bookmarks and their notes as separate entries.","both");
     view.show();
   }
-  async function reviewMerge(before,after,peers){
+  async function reviewMerge(before,after,peers,include){
     let start="latest";
     const approved=await confirmation("Review Kivo Sync","Merge and sync",dialog=>{
       const ids=new Set(before.map(w=>w.id));
@@ -1395,6 +1420,13 @@
           option(peer.device,peer.name,[peer.platform,"Synced "+time(peer.time)].filter(Boolean).join(" · "));
         option("home","Saved home pages","Start each new card at its home address.");
         el(dialog,"p","One-time choice for imported cards. Missing destinations use the latest visit, then home. Your open pages stay here.");
+      }
+      if(include && m.syncOptions.canIncludeAll()){
+        const label=el(dialog,"label",null,"remember-device");
+        const box=m.checkbox(label);
+        label.append("Also sync Kivo settings, Library and extensions");
+        box.onchange=()=>include(box.checked);
+        el(dialog,"small","Review bookmark merges and choose extensions before installing. Sign-ins stay local.");
       }
       if(m.syncOptions.enabled()[0]) el(dialog,"p","Kivo settings are shared. Existing shared preferences take priority on this device.");
       el(dialog,"p","Attachments, Trash and Card History are included. Edits and closures sync both ways.");
@@ -1484,6 +1516,56 @@
     el(box,"div","Check all six groups on both screens");
     el(box,"strong",group(code.slice(8)),"pair-check");
   }
+  // Only surface a live request. Approval still requires the code from
+  // the other screen and an explicit comparison of the full fingerprint.
+  let pairingNotice, checkingRequests=false;
+  function clearPairNotice(){
+    if(!pairingNotice)return;
+    const {popup,row,timer}=pairingNotice;
+    pairingNotice=null;
+    clearTimeout(timer);popup.remove();row.remove();
+  }
+  async function checkRequests(s,entries){
+    if(checkingRequests || !m.library?.addNotice || !s.started)return;
+    checkingRequests=true;
+    try{
+      const names=s.store===s.folder?entries:new Set(await namesIn(s.folder));
+      if(s!==session || window.closed)return;
+      const pending=[...names].filter(n=>/^[a-f0-9]{32}\.request$/.test(n)&&!names.has(n.slice(0,32)+".answer"));
+      if(pairingNotice && pending.includes(pairingNotice.name))return;
+      clearPairNotice();
+      for(const name of pending.slice(-8)){
+        if(name===s.dismissedRequest)continue;
+        const data=await read(file(s.folder,name),2048);
+        const {expires,header}=JSON.parse(decode.decode(data));
+        if(!Number.isSafeInteger(expires)||expires<=Date.now()||expires>Date.now()+660000||
+           header!==hex(s.header.slice(0,23))||await fingerprint(data)!==name.slice(0,32))continue;
+        if(s!==session||window.closed||review)return;
+        const popup=el(document.documentElement,"section",null,"mc-dialog");
+        popup.id="sync-request";popup.setAttribute("popover","manual");popup.setAttribute("role","status");
+        el(popup,"h2","Pair a new device?");
+        el(popup,"p","Only continue if you started pairing. Have the other screen ready to compare codes.");
+        const controls=el(popup,"div",null,"mc-line");
+        const row=document.createElement("div");row.className="kl-notice mc-pending";
+        async function open(){
+          if(backgroundPass)await backgroundPass;
+          if(busy||review||s!==session||pairingNotice?.name!==name)return;
+          clearPairNotice();
+          await job(()=>approvePair(s));
+        }
+        action(controls,"Dismiss",()=>{s.dismissedRequest=name;clearPairNotice();});
+        action(controls,"Review pairing",open,"mc-primary");
+        const link=action(row,"",open,"kl-link");
+        el(link,"strong","Device pairing requested");
+        el(link,"small","Review and compare codes");
+        m.library.addNotice(row);
+        pairingNotice={name,popup,row,timer:setTimeout(clearPairNotice,Math.max(1,expires-Date.now()))};
+        if(!document.querySelector("dialog[open],#mcp-request"))popup.showPopover();
+        try{window.getAttention();}catch{}
+        return;
+      }
+    }finally{checkingRequests=false;}
+  }
   async function pairingLookup(folder){
     const d=el(document.documentElement,"dialog");
     d.id="sync-password";
@@ -1493,6 +1575,16 @@
     el(form,"p","On the new device, choose Pair with device. Enter the eight characters shown there, or paste the full code.");
     const input=el(el(form,"label","Pairing code"),"input",null,"pair-entry");
     input.placeholder="ABCD-EF12";input.maxLength=48;
+    input.oninput=e=>{
+      const digits=input.value.replace(/[\s-]/g,"").toUpperCase();
+      if(!/^[0-9A-F]{1,32}$/.test(digits))return;
+      const caret=input.value.slice(0,input.selectionStart).replace(/[\s-]/g,"").length;
+      const extra=digits.length===4 && e.inputType==="insertText";
+      input.value=digits.match(/.{1,4}/g).join("-")+(extra?"-":"");
+      const pos=caret+Math.floor(caret/4);
+      input.setSelectionRange(pos,pos);
+      error.textContent="";
+    };
     input.autocomplete="off";input.spellcheck=false;
     const error=el(form,"small");error.setAttribute("role","alert");
     const footer=el(form,"footer");
@@ -1526,6 +1618,7 @@
     });
   }
   async function approvePair(s){
+    clearPairNotice();
     const code=await pairingLookup(s.folder);
     if(!code)return;
     const path=file(s.folder,code+".request");
@@ -1822,7 +1915,7 @@
         await db.applySync(db.data,db.data,"null");
         startSetup();
         prefs.clearUserPref(pref+"library");
-        stopWatching();session=null;review=null;choices.clear();activity.length=0;
+        clearPairNotice();stopWatching();session=null;review=null;choices.clear();activity.length=0;
         prefs.clearUserPref(pref+"last");
         Services.obs.notifyObservers(null,"kivo-handoff-changed");
         if(db.syncOwner===window) db.syncOwner=null;

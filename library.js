@@ -836,7 +836,7 @@ function updateSelection(){
   for(const row of shown)row.toggleAttribute("data-kl-selected",selected.has(identify(row)));
   if(!shown.length)return;
   if(!selecting){
-    button(bar,"check","Select",()=>{selecting=true;updateSelection();},"","Select items · Ctrl+click or Shift+click");
+    button(bar,"check","Select",()=>{selecting=true;updateSelection();},"",Services.appinfo.OS==="Darwin"?"Select items · Command+click or Shift+click":"Select items · Ctrl+click or Shift+click");
     return;
   }
   el(bar,"small",selected.size+" selected");
@@ -1233,7 +1233,7 @@ window.addEventListener("keydown",e=>{
   const key=e.key.toLowerCase();
   if(active&&area&&!e.target.closest?.("input,textarea,select,[contenteditable]")&&
      (expanded||e.target.closest?.(".kl"))){
-    if(ctrl&&key==="a"||selecting&&["Escape","Delete"].includes(e.key)){
+    if((ctrl||e.metaKey&&!e.altKey&&!e.shiftKey)&&key==="a"||selecting&&["Escape","Delete"].includes(e.key)){
       e.preventDefault();e.stopImmediatePropagation();
       if(key==="a")selectAll();
       else if(e.key==="Escape"){clearSelection();updateSelection();}

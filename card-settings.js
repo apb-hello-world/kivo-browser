@@ -30,9 +30,13 @@
   let theme, bindings, capture, status;
   const fields={}, keys={}, shortcuts=new Map();
   const label=id=>id==="float"?prefs.getStringPref(floatPref,commands.float[1]):bindings[id]??commands[id][1];
-  m.keyLabel=label;
+  const mac=Services.appinfo.OS==="Darwin";
+  m.keyLabel=id=>mac?label(id).replace(/\bAlt\b/g,"Option")
+    .replace(/^Ctrl\+/,native[id]&&!bindings[id]?"Command+":"Control+"):label(id);
+  m.defaultShortcut=id=>!bindings[id];
   function combo(e) {
-    const key=e.key.length===1?e.key.toUpperCase():e.key.replace(/^Arrow/,"");
+    // Option can produce a symbol or dead key instead of the letter.
+    const key=mac && e.altKey && /^Key[A-Z]$/.test(e.code)?e.code.slice(3):e.key.length===1?e.key.toUpperCase():e.key.replace(/^Arrow/,"");
     return (e.ctrlKey?"Ctrl+":"")+(e.altKey?"Alt+":"")+(e.shiftKey?"Shift+":"")+key;
   }
   m.shortcut=e=>{
@@ -139,11 +143,11 @@
     for (const id of ["gap","radius"]) fields[id]?.(theme[id]);
     for (const input of document.querySelectorAll(".sidebar-shadow-control")) input.checked=theme.sidebarShadow;
     for (const [id,button] of Object.entries(keys)) {
-      button.textContent=label(id);
-      button.setAttribute("aria-label",commands[id][0]+", "+label(id));
+      button.textContent=m.keyLabel(id);
+      button.setAttribute("aria-label",commands[id][0]+", "+m.keyLabel(id));
       button.nextSibling.disabled=label(id)===commands[id][1];
     }
-    m.picker.title="Flows · "+label("fly")+" or "+label("alternate");
+    m.picker.title="Flows · "+m.keyLabel("fly")+" or "+m.keyLabel("alternate");
     for (const [id,key] of Object.entries(native)) {
       document.getElementById(key)?.toggleAttribute("disabled",!!bindings[id]);
     }
@@ -230,7 +234,7 @@
   window.addEventListener("unload",()=>prefs.removeObserver(pref,read),{once:true});
   function finish(message="") {
     if (capture) {
-      keys[capture].textContent=label(capture);
+      keys[capture].textContent=m.keyLabel(capture);
       keys[capture].removeAttribute("data-listening");
       capture=null;
     }
@@ -247,7 +251,7 @@
     const floatSpace=capture==="float" && ["Ctrl+Shift+Space","Alt+Shift+Space","Ctrl+Alt+Space"].includes(value);
     if (e.isComposing || e.metaKey || e.getModifierState("AltGraph") ||
         (!allowed(value)&&!floatSpace)) {
-      status.textContent="Use Ctrl or Alt with a letter, number, arrow or Enter, or a function key.";
+      status.textContent=(mac?"Use Control or Option":"Use Ctrl or Alt")+" with a letter, number, arrow or Enter, or a function key.";
       return;
     }
     if(capture==="float"&&/(^|\+)F12$/.test(value)){

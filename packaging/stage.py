@@ -108,6 +108,8 @@ prefs=browser/'defaults/preferences/firefox-branding.js'
 with prefs.open('a',encoding='utf8') as out:
     for name,value in {'cardbrowser.flyMode':True,'ui.key.menuAccessKeyFocuses':False,
         'browser.privateWindowSeparation.enabled':False,'browser.firefoxbridge.enabled':False,'browser.shell.checkDefaultBrowser':False,'browser.aboutwelcome.enabled':False,
+        # Suppress Firefox's own first-run terms UI without recording acceptance.
+        'browser.preonboarding.enabled':False,'termsofuse.bypassNotification':True,
         'browser.startup.homepage_override.mstone':'ignore','browser.startup.firstrunSkipsHomepage':True,
         'browser.startup.page':3,'browser.tabs.hoverPreview.showThumbnails':True,
         'browser.startup.preXulSkeletonUI':False,'browser.startup.blankWindow':False,

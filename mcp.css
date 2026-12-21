@@ -21,11 +21,11 @@
   & details:not(.sync-activity) summary{cursor:pointer;padding:12px 0;color:var(--card-text,#7af2db);font-weight:600}
   & svg{display:block;width:16px;height:16px;stroke:currentColor;stroke-width:2;stroke-linecap:round;fill:none}
 }
-section#mcp-request.mc-dialog{
+section:is(#mcp-request,#sync-request).mc-dialog{
   position:fixed;inset:auto 18px 18px auto;z-index:2147483647;width:min(380px,85vw);
   max-height:60vh;pointer-events:auto;margin:0;
 }
-section#mcp-request.mc-dialog::backdrop{background:none;backdrop-filter:none;pointer-events:none}
+section:is(#mcp-request,#sync-request).mc-dialog::backdrop{background:none;backdrop-filter:none;pointer-events:none}
 #mcp-activity .mc-client{display:flex;align-items:center;justify-content:space-between;border-top:1px solid #ffffff20;margin-top:12px;padding-top:10px}
 #mcp-activity :is(.mc-task,small,strong){overflow-wrap:anywhere}
 #mcp-activity .mc-task{margin:6px 0 14px;color:var(--card-text,#7af2db)}

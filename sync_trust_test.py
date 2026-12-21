@@ -6,6 +6,7 @@ from storage_test import browser, demo, run, wait
 if os.getenv("KIVO_TEST_STAGE"):
     demo.EXE = Path(os.environ["KIVO_TEST_STAGE"]) / "runtime/Kivo.exe"
     os.environ["XUL_APP_FILE"] = str(demo.EXE.parent / "browser/application.ini")
+demo.PREFS+='user_pref("cardbrowser.firstFlight.v1", true);\n'
 demo.SITES=["https://example.invalid/test"]
 phrase="preview old test phrase"
 new="preview replacement phrase"
@@ -74,7 +75,11 @@ def exercise(a,b):
     wait(b,"q('#sync-review .pair-short')")
     code=b("q('#sync-review input').checked=false;return q('.pair-short').textContent")
     assert len(code)==9 and b("return q('#sync-review .primary').disabled")
-    click(a,".sync-approve")
+    assert run(a,"return await m.folderSync.sync()")
+    wait(a,"q('#sync-request:popover-open .mc-primary')")
+    click(a,"#sync-request .mc-primary")
+    wait(a,"q('.pair-entry')")
+    assert a("const i=q('.pair-entry');i.value='abcd';i.dispatchEvent(new InputEvent('input',{inputType:'insertText'}));return i.value")== "ABCD-"
     submit(a,"invalid")
     wait(a,"q('#sync-password [role=alert]').textContent.length")
     request=next(folder.glob("*.request"))

@@ -1,5 +1,22 @@
 # Preview 44 · Apple Silicon and self-hosted storage
 
+## Preview 44.1
+
+The browser accepts HTTPS vault URLs on other domains. The pilot server still
+requires a trusted Tailscale Serve identity over a private socket. Keep it
+private. A different deployment needs an authenticated gateway that strips
+client-supplied identity headers and supplies verified identity to the service.
+
+During pairing, the unlocked device can open Review pairing from the sidebar
+or popup. Enter the eight characters and compare all six groups before
+approval. The joining device can opt into settings, Library and extensions
+during merge. Review Library matches and extension permissions before applying.
+Existing profiles retain their provider choices.
+
+The Mac header keeps the Firefox sidebar control in the navigation cluster.
+Replay onboarding to test small trackpad movements and Option hints. Fresh
+profiles skip Firefox's pre-onboarding notice without recording acceptance.
+
 ## Test storage
 
 Back up the source folder and keep the current recovery key separately. Start with a disposable profile and vault. Use a separate test vault for a NAS trial. Never share the live browser profile.

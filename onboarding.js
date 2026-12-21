@@ -1,5 +1,6 @@
 // First Flight is browser chrome. The practice scene owns no tabs or URLs.
 (() => {
+  const altName=Services.appinfo.OS==="Darwin"?"Option":"Alt";
   const m=window.CardFlows, prefs=Services.prefs;
   const {PrivateBrowsingUtils}=ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
   if (PrivateBrowsingUtils.isWindowPrivate(window) || !window.toolbar.visible) return;
@@ -114,13 +115,13 @@
       ["Welcome to Kivo","See your pages side by side. Zoom out for the big picture, then move straight to the page you need."],
       ["Make it yours","Choose your default colors and new tab page. You can change them anytime in Settings."],
       ["Bring your browsing with you","Choose a browser and what to bring over in the import window. You can also continue with what you have."],
-      ["Meet the canvas","Each page lives in a card. Hold Alt over the canvas and try these moves."],
+      ["Meet the canvas","Each page lives in a card. Hold "+altName+" over the canvas and try these moves."],
       ["Organize with Flows","Each row is a flow of related cards. Move a card, then zoom back into the canvas."],
       ["Explore your canvas","Try these shortcuts on your practice cards. When you’re ready, open your own canvas."]
     ];
     let index=0, moving=false, scale=.5, x=0, y=0, drag=null, panned=false, zoomed=false;
     let canvas=false, aligned=null, fitted=false, anchor=null;
-    let lastIn=-Infinity,lastOut=-Infinity, moved=false, selected=null;
+    let wheelDistance=0,lastWheel=-Infinity, moved=false, selected=null;
     let palette=null, created=0, landingUntil=0;
     const done=new Set();
     function progress(){
@@ -144,7 +145,7 @@
     }
     function enterFlows(){
       if (!panned || !done.has("fit")){
-        status.textContent=!panned?"Pan first with Alt + drag or the arrow keys.":"Zoom in and fit a card before opening Flows.";
+        status.textContent=!panned?"Pan first with "+altName+" + drag or the arrow keys.":"Zoom in and fit a card before opening Flows.";
         return;
       }
       render(4);
@@ -163,7 +164,7 @@
         showView(!canvas);
         return true;
       }
-      if (index===4) status.textContent="Alt+scroll up on a card or focus it and press + to continue.";
+      if (index===4) status.textContent=altName+"+scroll up on a card or focus it and press + to continue.";
       else return false;
       return true;
     }
@@ -355,7 +356,7 @@
         selected=item;
         done.add("move");
         progress();
-        foot.textContent="Alt+scroll up over a card to return to Canvas";
+        foot.textContent=altName+"+scroll up over a card to return to Canvas";
       }
       draw();
       const targetCard=[...board.querySelectorAll("article")].find(c=>c.item===item);
@@ -541,7 +542,7 @@
         }
         position();
       } else if (index===4) hint("Drag between rows   ·   Right-click for card actions");
-      else if (index===5) hint("Flows   ·   Alt+scroll up over a card to return");
+      else if (index===5) hint("Flows   ·   "+altName+"+scroll up over a card to return");
       else foot.textContent="";
       if (transition){
         const cards=[...board.querySelectorAll("article")];
@@ -572,13 +573,13 @@
       board.style.transform="translate("+x+"px,"+y+"px) scale("+scale+")";
       if (animate===true && !reduced && from && from!==board.style.transform)
         board.animate([{transform:from},{transform:board.style.transform}],{duration:210,easing:"cubic-bezier(.2,.8,.2,1)"});
-      if (fitted) hint("Fit window   ·   Alt+scroll down to restore","fit");
-      else if (aligned) hint("Aligned   ·   Alt+scroll up to fit window","align");
-      else if (scale===1) hint("100%   ·   Alt+scroll up to align","zoom");
+      if (fitted) hint("Fit window   ·   "+altName+"+scroll down to restore","fit");
+      else if (aligned) hint("Aligned   ·   "+altName+"+scroll up to fit window","align");
+      else if (scale===1) hint("100%   ·   "+altName+"+scroll up to align","zoom");
       else if (scale===.05 && index===3 && !done.has("fit")) hint("5%   ·   Zoom in to fit a card first");
-      else if (scale===.05) hint(wheelFlows()?"5%   ·   Alt+scroll down again for Flows":
+      else if (scale===.05) hint(wheelFlows()?"5%   ·   "+altName+"+scroll down again for Flows":
         "5%   ·   Open Flows with the top-left button or "+m.keyLabel("fly"));
-      else hint((panned?"✓ ":"")+"Alt + drag     /     "+(zoomed?"✓ ":"")+"Alt + scroll     ·     "+Math.round(scale*100)+"%","zoom");
+      else hint((panned?"✓ ":"")+altName+" + drag     /     "+(zoomed?"✓ ":"")+altName+" + scroll     ·     "+Math.round(scale*100)+"%","zoom");
     }
     const resize=new ResizeObserver(position);
     resize.observe(viewport);
@@ -661,10 +662,15 @@
       const rect=viewport.getBoundingClientRect();
       const delta=e.deltaY*(e.deltaMode===1?32:e.deltaMode===2?rect.height:1);
       const now=performance.now();
-      const step=e.deltaMode!==0 || (delta<0?Math.abs(delta)>=80 || now-lastIn>180:now-lastOut>220);
-      lastIn=delta<0?now:-Infinity;
-      lastOut=delta>0?now:-Infinity;
-      zoom(Math.exp(-delta*.0018),e.clientX-rect.left,e.clientY-rect.top,card,step);
+      // Trackpads can deliver dozens of small events without a pause.
+      const fresh=now-lastWheel>180 || Math.sign(delta)!==Math.sign(wheelDistance);
+      if(fresh)wheelDistance=0;
+      lastWheel=now;
+      wheelDistance+=delta;
+      const step=e.deltaMode!==0 || Math.abs(wheelDistance)>=65;
+      const previousScale=scale;
+      zoom(Math.exp(-delta*(e.deltaMode===0 && Services.appinfo.OS==="Darwin" ? .0036 : .0018)),e.clientX-rect.left,e.clientY-rect.top,card,step);
+      if(step || previousScale!==scale)wheelDistance=0;
     },{passive:false});
     function render(n){
       closeMenu();
@@ -688,7 +694,7 @@
       next.hidden=n===3 || n===4;
       skipLesson.hidden=!next.hidden;
       if (n===3 || n<3){scale=.5;x=y=0;}
-      lastIn=lastOut=-Infinity;
+      wheelDistance=0;lastWheel=-Infinity;
       panned=zoomed=false;
       const landing=n===5 && previous===4 && selected;
       showView(n===3 || n===5,landing || null,false,!!landing);
@@ -727,8 +733,8 @@
         position();
       } else if (n===4){
         lesson("move","Move a card","Drag it to the other row. Right-click to pin it if you like.");
-        lesson("return","Return","Alt+scroll up over any card to bring it into focus and finish the lesson.");
-        if (moved) foot.textContent="Alt+scroll up over a card to return to Canvas";
+        lesson("return","Return",altName+"+scroll up over any card to bring it into focus and finish the lesson.");
+        if (moved) foot.textContent=altName+"+scroll up over a card to return to Canvas";
         progress();
         el(controls,"div","Keyboard · Tab to a card, Enter for its menu. Choose Move card to flow, then press + on a card to return.","shortcut");
       } else if (n===5){

@@ -94,8 +94,8 @@
       if (!e.repeat && !e.isComposing) hovered();
     } else if (!dialog.open && (binding==="create" || binding==="undo")) {
       // Keep Firefox's default command route for its own reserved keys.
-      if (binding==="create" && m.keyLabel("create")==="Ctrl+T" ||
-          binding==="undo" && m.keyLabel("undo")==="Ctrl+Shift+T") return;
+      if (binding==="create" && m.defaultShortcut("create") ||
+          binding==="undo" && m.defaultShortcut("undo")) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       if (!e.repeat && m.ready) {

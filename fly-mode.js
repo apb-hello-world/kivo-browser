@@ -1,5 +1,6 @@
 // Flows runs in the privileged Firefox window, never in page content.
 (() => {
+  const altName=Services.appinfo.OS==="Darwin"?"Option":"Alt";
   // Match Firefox SessionStore's popup test. An auth window can start
   // blank and navigate several times before reporting back to its opener.
   if (document.documentElement.hasAttribute("mini-window") ||
@@ -51,10 +52,11 @@
     sheet.href="chrome://browser/content/library.css";
     document.documentElement.append(sheet);
     Services.scriptloader.loadSubScript("chrome://browser/content/library.js",window);
+    // Pairing uses the same request surface on every platform.
+    const requestStyle=link.cloneNode(false);
+    requestStyle.href="chrome://browser/content/mcp.css";
+    document.documentElement.append(requestStyle);
     if(Services.appinfo.OS==="WINNT"){
-      const sheet=link.cloneNode(false);
-      sheet.href="chrome://browser/content/mcp.css";
-      document.documentElement.append(sheet);
       for(const file of ["mcp-tools","mcp-sites","mcp-pages","mcp"])Services.scriptloader.loadSubScript("chrome://browser/content/"+file+".js",window);
     }
   }
@@ -484,7 +486,7 @@
       const label=el(line,"div","label");
       const grip=el(label,"button","flow-grip");
       flowIcon(grip,"M5 3h.1M11 3h.1M5 8h.1M11 8h.1M5 13h.1M11 13h.1");
-      grip.title="Drag to reorder · Alt+↑ / ↓";
+      grip.title="Drag to reorder · "+altName+"+↑ / ↓";
       grip.setAttribute("aria-label","Move "+flow.name);
       const heading=el(label,"div","flow-heading");
       const name=el(heading,"button","flow-name",flow.name);
@@ -874,7 +876,7 @@
     render(v);
     wireDrag(v);
     const footer = el(root,"footer");
-    for (const [keys,action] of [["W A S D  /  ← ↑ ↓ →","Move"],["Drag","Arrange cards"],["Alt+drag","Scroll row"],["Enter","Open"],["Esc","Cancel"]]) {
+    for (const [keys,action] of [["W A S D  /  ← ↑ ↓ →","Move"],["Drag","Arrange cards"],[altName+"+drag","Scroll row"],["Enter","Open"],["Esc","Cancel"]]) {
       const item = el(footer,"span");
       el(item,"kbd","",keys);
       item.append(action);

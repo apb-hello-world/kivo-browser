@@ -1,5 +1,6 @@
 // Live panels retain their original Firefox tab, browser and document.
 (() => {
+  const altName=Services.appinfo.OS==="Darwin"?"Option":"Alt";
   const deck = gBrowser.tabpanels;
   const model = window.CardFlows;
   const panels = new Map(), widths = model.widths;
@@ -331,7 +332,7 @@
     const bar = document.createElement("div");
     bar.className = "card-strip";
     bar.cardTab=t;
-    bar.title="Drag to move · Shift+click to select · Alt+drag to pan";
+    bar.title="Drag to move · Shift+click to select · "+altName+"+drag to pan";
     const focus = event => {
       if (event && (hand?.page || event.altKey || bar.contains(event.target) || event.target.closest?.(".card-grip"))) return;
       if (t !== gBrowser.selectedTab) gBrowser.selectedTab = t;
@@ -945,9 +946,9 @@
     const zoom=canvas?.zoom??1, viewWidth=width/zoom;
     const height=deck.clientHeight;
     if (deck.style.getPropertyValue("--canvas-scale")!==String(zoom)) deck.style.setProperty("--canvas-scale",zoom);
-    const message=wheelFocus?(maximized?"100%   Alt+scroll down to restore":"100%   Alt+scroll up to fit window"):
-      Math.round(zoom*100)+"%"+(zoom===minimum && zoomToFlows() ? "   Alt+scroll again for Flows" :
-      zoom===1 ? "   Alt+scroll up to align" : "");
+    const message=wheelFocus?(maximized?"100%   "+altName+"+scroll down to restore":"100%   "+altName+"+scroll up to fit window"):
+      Math.round(zoom*100)+"%"+(zoom===minimum && zoomToFlows() ? "   "+altName+"+scroll again for Flows" :
+      zoom===1 ? "   "+altName+"+scroll up to align" : "");
     if (drag?.anchor) {
       const w=cardWidth(drag.t,width)-drag.dw,h=cardHeight(drag.t,height)-drag.dh;
       updateHint(Math.round(w)+" × "+Math.round(h)+" px");

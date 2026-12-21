@@ -347,10 +347,17 @@
   @media (min-width: 850px) {
     & #TabsToolbar {min-height:44px!important;padding-top:0!important;}
     & #TabsToolbar > .toolbar-items {align-items:center!important;padding-block:0!important;}
-    & #sidebar-button {position:fixed!important;left:6px;top:2px;height:39px!important;width:36px;}
+    @media not (-moz-platform: macos) {
+      & #sidebar-button {position:fixed!important;left:6px;top:2px;height:39px!important;width:36px;}
+    }
     & #nav-bar {
       position:relative;margin-top:-43px!important;height:42px!important;
       margin-inline:max(50vw,calc(100vw - 485px)) 155px!important;background:transparent!important;
+      /* Let macOS reserve its own traffic lights. Keep the sidebar toggle
+         in the native toolbar cluster, including during fullscreen transitions. */
+      @media (-moz-platform: macos) {
+        margin-inline:max(60vw,calc(100vw - 375px)) 8px!important;
+      }
       box-shadow:none!important;border:0!important;
     }
   }
