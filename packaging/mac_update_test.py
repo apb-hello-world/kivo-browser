@@ -23,7 +23,12 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT) as t:
             pid=js('return Services.appinfo.processID')
             print('VERSION',js('return [Services.appinfo.appBuildID,Services.dirsvc.get("XREExeF",Ci.nsIFile).path]'),pid)
             assert js('return Services.appinfo.appBuildID')==stamp(app)
+            # Exercise replacement of the retained previous bundle.
+            queue=parent/'.KivoUpdates.noindex'
+            queue.mkdir(mode=0o700)
+            subprocess.check_call(['ditto',app,queue/'Next.app'])
             stage(parent)
+            assert stamp(queue/'Next.app')==new
             for i in range(100):
                 if js('return !!document.querySelector(".kl-update")'):break
                 time.sleep(.2)

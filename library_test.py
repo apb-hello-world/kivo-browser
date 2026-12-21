@@ -65,6 +65,9 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
           window.browserDOMWindow.openURI(Services.io.newURI('https://test.route.invalid/'),null,
             Ci.nsIBrowserDOMWindow.OPEN_NEWTAB,Ci.nsIBrowserDOMWindow.OPEN_EXTERNAL,
             Services.scriptSecurityManager.getSystemPrincipal(),null)""")
+        # External links open in Float first. Keep should honor the rule.
+        wait(js,"m.floatWindow?.document.querySelector('#float-keep:enabled')")
+        js("m.floatWindow.document.querySelector('#float-keep').click()")
         wait(js,"m.flows.find(f=>f.id===dest).tabs.some(t=>t.linkedBrowser.currentURI.spec.includes('test.route.invalid'))")
         js("Services.prefs.clearUserPref(m.defaultKey)")
         js("m.library.open('Downloads')")

@@ -12,7 +12,7 @@ def stamp(app):
         raise ValueError('Missing build stamp')
     return version
 
-def stage(parent):
+def stage(parent, *, supersede=None):
     target=parent/'Kivo.app'
     queue=parent/'.KivoUpdates.noindex'
     queue.mkdir(mode=0o700,exist_ok=True)
@@ -32,14 +32,28 @@ def stage(parent):
             pending=queue/'Next.app'
             if stamp(new)<=stamp(target):
                 raise ValueError('Already installed or older')
+            if pending.is_symlink():
+                raise PermissionError(pending)
             if pending.exists():
-                if stamp(pending)>stamp(target):
+                prior=stamp(pending)
+                if prior>stamp(target) and (prior!=supersede or prior>=stamp(new)):
                     raise ValueError('Another update is pending')
-                pending.rename(Path(tmp)/'previous.app')
-            new.rename(pending)
+                # Publish atomically, like the launcher. Even on failure the old
+                # queue remains usable. Only the verified new build can replace it.
+                import ctypes
+                swap=ctypes.CDLL(None,use_errno=True).renamex_np
+                swap.argtypes=[ctypes.c_char_p,ctypes.c_char_p,ctypes.c_uint]
+                if swap(os.fsencode(new),os.fsencode(pending),2):  # RENAME_SWAP
+                    err=ctypes.get_errno()
+                    raise OSError(err,os.strerror(err))
+            else:
+                new.rename(pending)
             print('Queued',stamp(pending))
         finally:
             os.close(fd)
 
 if __name__=='__main__':
-    stage(Path.home()/'Applications')
+    import argparse
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--supersede',help='Exact build ID of an older queued local preview')
+    stage(Path.home()/'Applications',supersede=parser.parse_args().supersede)

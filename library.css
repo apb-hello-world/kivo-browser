@@ -3,6 +3,8 @@
  display:flex;flex-direction:column;overflow:hidden;min-height:0;
 }
 #pins-sidebar>.kl{flex:1;gap:10px}
+#pins-sidebar>.kl-footer{flex:none}
+#pins-sidebar>.kl-notices:empty+.kl-footer{margin-top:10px}
 #kivo-library{position:absolute;inset:0;z-index:108;background:#0d1421;padding:28px clamp(20px,3vw,52px);gap:18px}
 .kl,#library-form,#library-picker{font:14px/1.45 system-ui;color:#edf2fc;color-scheme:dark;--mint:#7cebd6;--line:#ffffff19}
 .kl *{box-sizing:border-box;min-width:0;scrollbar-width:thin;scrollbar-color:#42516a transparent}
@@ -138,7 +140,7 @@
   content:"";position:absolute;inset:0;border:1px solid #7cebd6;border-radius:11px;pointer-events:none;
 }
 .kl [data-kl-item]{user-select:none}
-#pins-sidebar[data-cards-view]>.kl-notices:not(:empty){
+#pins-sidebar>.kl-notices:not(:empty){
  display:flex;flex-direction:column;gap:7px;flex:0 1 auto;min-height:0;max-height:34%;overflow:auto;padding:6px 0 10px
 }
 .kl-notice{position:relative;display:flex;align-items:center;gap:4px;padding:6px;flex:none;background:#202e46;border:1px solid #ffffff1c;border-radius:10px;overflow:hidden}

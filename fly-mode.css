@@ -740,16 +740,20 @@
 #tabbrowser-tabbox:has([peeking]) :is(#sleep-clip,#canvas-controls,#canvas-connections) {visibility:hidden;}
 
 /* One workspace shelf. Only the card list scrolls under the pinned section. */
+#pins-sidebar:is([data-cards-view],[data-library]):not([hidden]) {
+  display:flex;flex-direction:column;overflow:hidden;padding-top:14px;
+}
 #pins-sidebar[data-cards-view]:not([hidden]) {
-  display:flex;flex-direction:column;overflow:hidden;padding-block:14px 6px;
+  padding-bottom:6px;
 }
 #pins-sidebar[data-cards-view] > :not(.side-list,.pins-grid) {flex:none;}
-#pins-sidebar .side-heading {gap:8px;padding-inline:4px;}
+#pins-sidebar .side-heading {gap:8px;padding-inline:4px;min-height:32px;flex:none;}
+#pins-sidebar .kl-tabs {flex:none;}
 #pins-sidebar .side-heading strong {flex:1;min-width:0;}
 #pins-sidebar .side-filter {
   max-width:58%;min-width:0;overflow:hidden;text-overflow:ellipsis;
   border:1px solid #ffffff20;border-radius:8px;background:#ffffff0a;color:#e4ebff;
-  font:500 13px system-ui;padding:6px 8px;cursor:pointer;
+  font:500 13px/18px system-ui;padding:6px 8px;cursor:pointer;
 }
 #pins-sidebar .side-filter span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
 #pins-sidebar .side-filter::after {transform:rotate(90deg)}

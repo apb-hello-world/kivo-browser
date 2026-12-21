@@ -1070,7 +1070,9 @@ function draw(){
   contents(area);bindSelection();area.scrollTop=scroll;
   search.oninput=()=>{query=search.value;clearSelection();contents(area);bindSelection();area.scrollTop=0;};
   const [label,fn,i]=sectionActions()[section];
-  const cta=button(side,i||"plus",label,fn,"kl-primary");
+  const footer=sidebar.querySelector(".kl-footer");
+  footer.replaceChildren();
+  const cta=button(footer,i||"plus",label,fn,"kl-primary");
   if(section==="Received")cta.disabled=!m.portableURL(spec(gBrowser.selectedTab));
   if(section==="Trash")cta.disabled=area.querySelector(".trash-head button")?.disabled??true;
 }
@@ -1233,7 +1235,11 @@ function render(parent){
   const library=button(tabs,"library","Library",()=>{if(!active)open(section,!expanded);});
   for(const [b,on] of [[cards,!active],[library,active]])b.setAttribute("aria-pressed",String(on));
   if(active){
-    el(parent,"div",null,"kl");draw();
+    el(parent,"div",null,"kl");
+    // Keep activity outside the section redraw so live controls retain focus.
+    mountNotices(parent);
+    el(parent,"div",null,"kl kl-footer");
+    draw();
   }
   return !active;
 }
