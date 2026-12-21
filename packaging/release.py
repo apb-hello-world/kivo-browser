@@ -81,6 +81,7 @@ trap 'echo failed > result' ZERR
 exec > >(tee build.log) 2>&1
 python3 mac_build.py --developer-id
 python3 canvas_paste_test.py
+python3 canvas_item_test.py
 python3 -c 'import demo; demo.EXE=demo.ROOT/"Kivo.app/Contents/MacOS/Kivo";exec(open("sync_trust_test.py").read().replace(",ignore_cleanup_errors=True",""))'
 python3 mac_update_test.py ~/Applications/Kivo.app
 """ + ("python3 mac_notary.py --submit\n" if opts.channel!="local" else "")+

@@ -14,6 +14,10 @@
   let priorFlow = null;
   const minWidth = 280;
   let hand=null, canvas=null, alignTab=null, remote=null, batch=null;
+  // Item focus belongs to this camera only. Replacing the camera (pan,
+  // workspace switch, page navigation) leaves the saved item bounds intact.
+  let itemFocus=null;
+  const focusedItem=()=>itemFocus?.camera===canvas ? itemFocus : null;
   let wheelFocus=null,resumeOffset,fitRequest=null;
   let startup=true;
   const resizeSides=["right","bottom","corner","left","top","top-left","top-right","bottom-left"];
@@ -188,6 +192,7 @@
   });
   gBrowser.tabContainer.addEventListener("TabSelect",e=>{
     if (e.target.kivoTemporary) return;
+    itemFocus=null;
     if (wheelFocus && model.members(e.target).includes(wheelFocus.tab)) wheelFocus.tab=e.target;
     if (wheelFocus?.tab!==e.target) wheelFocus=null;
     if (fitRequest?.tab!==e.target) fitRequest=null;
@@ -946,7 +951,8 @@
     const zoom=canvas?.zoom??1, viewWidth=width/zoom;
     const height=deck.clientHeight;
     if (deck.style.getPropertyValue("--canvas-scale")!==String(zoom)) deck.style.setProperty("--canvas-scale",zoom);
-    const message=wheelFocus?(maximized?"100%   "+altName+"+scroll down to restore":"100%   "+altName+"+scroll up to fit window"):
+    if(itemFocus && (!focusedItem() || creating || !model.noteBoxes().includes(itemFocus.item))) itemFocus=null;
+    const message=itemFocus?"100%   "+altName+(itemFocus.maximized?"+scroll down to restore":"+scroll up to fit window"):wheelFocus?(maximized?"100%   "+altName+"+scroll down to restore":"100%   "+altName+"+scroll up to fit window"):
       Math.round(zoom*100)+"%"+(zoom===minimum && zoomToFlows() ? "   "+altName+"+scroll again for Flows" :
       zoom===1 ? "   "+altName+"+scroll up to align" : "");
     if (drag?.anchor) {
@@ -1081,15 +1087,15 @@
     // An aligned window-sized page can fill the deck without entering
     // maximized mode. Keep even pre-existing overlaps behind that page.
     const front=noteView && zoom===1 && !panning() && !drag && !model.movingNote && positions.get(active);
-    const covered=front && Math.abs(front.x-camera)<1 && Math.abs(front.y)<1 &&
+    const covered=!itemFocus && front && Math.abs(front.x-camera)<1 && Math.abs(front.y)<1 &&
       front.w>=width-1 && cardHeight(active,height)>=height-1;
     const pageView=maximized || !!covered;
     deck.toggleAttribute("data-page-view",pageView);
     deck.style.setProperty("--dot-x",Math.round(-camera*zoom)%20+"px");
     deck.style.setProperty("--dot-y",Math.round(-(canvas?.y||0)*zoom)%20+"px");
-    model.drawNotes(covered?null:noteView);
+    model.drawNotes(covered?null:noteView,itemFocus);
     sleepLayer.style.removeProperty("translate");
-    model.drawLines(!show || maximized ? [] : noteView ? boardRects.map(({t,x,y,w,h})=>
+    model.drawLines(!show || maximized || itemFocus?.maximized ? [] : noteView ? boardRects.map(({t,x,y,w,h})=>
       [t,{x:(x-camera)*zoom,y:(y-canvas.y)*zoom,w:w*zoom,h:h*zoom}]) : logical.map(t=>{
       const p=positions.get(t);
       return [t,{x:(p.x-camera)*zoom,y:(p.y??0)*zoom,w:p.w*zoom,h:cardHeight(t,height)*zoom}];
@@ -1574,10 +1580,19 @@
     model.diagnostics?.event(fit?"card-maximize":"card-restore");
     schedule();
   }
+  function focusItem(item,x,y,maximized){
+    model.selectCanvasItem(item);
+    model.restoreCamera({x:item.x,y:item.y,zoom:1});
+    itemFocus={item,camera:canvas,x,y,maximized};
+    model.diagnostics?.event(maximized?"card-maximize":"card-align");
+  }
   function zoomPastFull(e) {
     const {clientX:x,clientY:y}=e;
     const note=e.target.closest?.(".canvas-note");
-    if (note) return model.editNote(note.note);
+    const focus=focusedItem();
+    if(focus && (note?.note===focus.item || Math.hypot(x-focus.x,y-focus.y)<=8))
+      return focusItem(focus.item,x,y,true);
+    if(note) return focusItem(note.note,x,y,false);
     const hit=document.elementsFromPoint(x,y).map(n=>n.closest(".live-card,.sleep-card")).find(Boolean);
     if (hit?.cardTab) {
       align(hit.cardTab);
@@ -1611,8 +1626,15 @@
       }
     }
     if (e.target.closest?.("#pins-sidebar")) return;
-    if (model.movingNote || model.placing() || hand || remote?.moved || drag || e.ctrlKey || e.metaKey || (!leavingFly && !available())) return;
-    const magnify=e.altKey && !e.shiftKey;
+    if (model.movingNote || model.placing() || hand || remote?.moved || drag || e.metaKey || (!leavingFly && !available())) return;
+    // Gecko converts a macOS trackpad pinch to Ctrl + pixel wheel. Never
+    // claim that event over a live browser, even with Option held.
+    const pinch=Services.appinfo.OS==="Darwin" && e.ctrlKey && e.deltaMode===0;
+    const target=e.target;
+    const background=target===deck || target===surface || target.closest?.(".sleep-card,#canvas-notes [data-overview] .canvas-note");
+    if(e.ctrlKey && !(pinch && (background || (e.altKey && target.closest?.(".canvas-note,.card-strip"))))) return;
+    const magnify=!e.shiftKey && (e.altKey || background);
+    if(!e.altKey && !e.shiftKey && Math.abs(e.deltaX)>Math.abs(e.deltaY)) return;
     if (!magnify && (e.altKey || (!e.shiftKey && !e.target.closest?.(".card-strip")))) return;
     const unit=e.deltaMode===1 ? 32 : e.deltaMode===2 ? deck.clientWidth : 1;
     const delta=unit*(!magnify && Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.deltaY);
@@ -1628,9 +1650,11 @@
       lastIn=delta<0?now:-Infinity;
       lastOut=delta>0 ? now : -Infinity;
       if (old===1 && delta<0) {
-        if (inwardStep && !wheelFocus?.maximized && !leavingFly) zoomPastFull(e);
+        if (inwardStep && !focusedItem()?.maximized && !wheelFocus?.maximized && !leavingFly) zoomPastFull(e);
         return;
       }
+      const focus=focusedItem();
+      if(focus?.maximized && delta>0) return focusItem(focus.item,focus.x,focus.y,false);
       if (wheelFocus?.maximized && delta>0) {
         setFitted(false);
         return;
@@ -1647,7 +1671,7 @@
     if (magnify) {
       beginTransition();
       // Opposite wheel deltas can round-trip to 0.9999999999999999.
-      const raw=old*Math.exp(-delta*.0018);
+      const raw=old*Math.exp(-delta*(pinch ? .01 : .0018));
       const zoom=raw>=1-1e-9?1:Math.max(minimum,raw);
       const rect=surface.getBoundingClientRect(), change=1/old-1/zoom;
       canvas={zoom,x:start.x+(e.clientX-rect.left)*change,y:start.y+(e.clientY-rect.top)*change};
@@ -1726,7 +1750,7 @@
       endRemote();
       remote={browser,point:pointerPosition(),...origin()};
     } else if (name==="wheel") {
-      wheel({...data,clientX:data.screenX-window.mozInnerScreenX,
+      wheel({...data,target:browser,clientX:data.screenX-window.mozInnerScreenX,
         clientY:data.screenY-window.mozInnerScreenY,preventDefault(){},stopPropagation(){}});
     }
   };
@@ -1776,13 +1800,15 @@
   };
   model.toggleFit=()=>{
     if (!available()) return;
+    const focus=focusedItem();
+    if(focus) return focusItem(focus.item,focus.x,focus.y,!focus.maximized);
     fitRequest=null;
     canvas=null;
     wheelFocus??={tab:gBrowser.selectedTab,x:-Infinity,y:-Infinity};
     setFitted(!wheelFocus.maximized);
   };
   window.addEventListener("keydown",e=>{
-    if (model.placing() || drag || e.isComposing || e.metaKey ||
+    if (document.getElementById("note-editor")?.open || model.placing() || drag || e.isComposing || e.metaKey ||
         document.querySelector("#card-options:popover-open,.card-popup:popover-open")) return;
     if (document.querySelector("#pinned-cards:popover-open,#card-destinations:popover-open,#card-group-menu:popover-open")) return;
     if (model.ready && model.shortcut(e)==="sleep" && !document.querySelector("#close-card[open],#fly .flow-editor,#kivo-tour[open]")) {
@@ -1816,6 +1842,8 @@
       if (!e.repeat) model.togglePageSleep(model.hoveredCard());
     } else if (binding==="fit" && available() && !editor.matches(":focus-within")) {
       if (!e.repeat) model.toggleFit();
+    } else if (focusedItem()?.maximized && e.key==="Escape") {
+      focusItem(itemFocus.item,itemFocus.x,itemFocus.y,false);
     } else if ((canvas || wheelFocus?.maximized) && e.key==="Escape" && !editor.matches(":focus-within")) {
       align(gBrowser.selectedTab);
     } else if (Object.values(arrows).includes(binding)) move(binding);

@@ -225,6 +225,7 @@
       m.jumpNote(item);
     },"note-link").title=space(item).name;
   }
+  m.selectCanvasItem=n=>{selected=n;};
   m.jumpNote=n=>{
     m.library?.minimize();
     m.closeOverview();
@@ -264,13 +265,87 @@
   function reference(type,id,name){
     return "["+name.replace(/[\[\]\n]/g," ")+"](kivo:"+type+":"+id+")";
   }
+  const icons={
+    plus:"M12 5v14M5 12h14",
+    arrow:"m9 6 6 6-6 6",
+    edit:"M15 5l4 4M4 20l4-1L21 6l-4-4L4 15z",
+    back:"M10 6l-6 6 6 6M4 12h10q6 0 6 7",
+    page:"M3 4h18v16H3zM3 9h18",
+    expand:"M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6",
+    restore:"M10 4v6H4m16 0h-6V4M4 14h6v6m4 0v-6h6",
+    list:"m3 6 2 2 4-4M12 6h9M3 13l2 2 4-4m3 2h9M3 20h18",
+    star:"m12 2 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z",
+    idea:"M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9zM10 21h4",
+    code:"m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16",
+    book:"M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
+    flag:"M5 21V4q4-2 8 0t7 0v10q-4 2-7 0t-8 0",
+    heart:"M12 21 3 12C-2 4 7 0 12 6c5-6 14-2 9 6z",
+    note:"M5 3h10l4 4v14H5zM14 3v5h5M9 12h6M9 16h4"
+  };
+  function glyph(parent,key){
+    const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.setAttribute("viewBox","0 0 24 24");
+    svg.setAttribute("aria-hidden","true");
+    svg.classList.add("note-icon");
+    const path=document.createElementNS(svg.namespaceURI,"path");
+    path.setAttribute("d",icons[key]);
+    svg.append(path);
+    parent.append(svg);
+  }
   const dialog=el(document.documentElement,"dialog");
   dialog.id="note-editor";
   dialog.setAttribute("aria-label","Edit Markdown note");
-  const head=el(dialog,"header"),name=el(head,"input");
+  const head=el(dialog,"header");
+  const choices={note:"Document",list:"Checklist",star:"Star",idea:"Idea",code:"Code",book:"Book",flag:"Flag",heart:"Heart"};
+  const iconFor=n=>Object.hasOwn(choices,n.icon)?n.icon:"note";
+  const pick=action(head,"",()=>showIcons(palette.hidden),"note-tool");
+  const name=el(head,"input");
+  const palette=el(dialog,"div",null,"note-palette");
+  palette.hidden=true;
+  palette.setAttribute("role","group");
+  palette.setAttribute("aria-label","Note icon");
+  pick.setAttribute("aria-expanded","false");
+  function showIcons(open){
+    palette.hidden=!open;
+    pick.setAttribute("aria-expanded",String(open));
+    if(open) palette.querySelector('[aria-pressed="true"]').focus();
+  }
+  function paintIcon(){
+    const key=iconFor(active);
+    pick.replaceChildren();
+    glyph(pick,key);
+    pick.setAttribute("aria-label",pick.title="Change icon · "+choices[key]);
+    for(const b of palette.children)b.setAttribute("aria-pressed",String(b.dataset.icon===key));
+  }
+  for(const [key,label] of Object.entries(choices)){
+    const b=action(palette,"",()=>{
+      active.icon=key;
+      persist();
+      paintIcon();
+      showIcons(false);
+      pick.focus();
+    },"note-tool");
+    b.dataset.icon=key;
+    b.setAttribute("aria-label",b.title=label);
+    glyph(b,key);
+  }
+  dialog.addEventListener("pointerdown",e=>{
+    if(!pick.contains(e.target)&&!palette.contains(e.target))showIcons(false);
+  });
+  dialog.addEventListener("cancel",e=>{
+    if(!palette.hidden){e.preventDefault();showIcons(false);pick.focus();}
+  });
   name.placeholder="Untitled note";name.maxLength=160;name.setAttribute("aria-label","Note title");
   const archive=action(head,"Move to Trash",()=>{trash(active);dialog.close();});
   archive.title="Restore later from Trash";
+  const size=action(head,"",()=>editorSize(!dialog.hasAttribute("data-full")),"note-tool note-size");
+  function editorSize(full){
+    dialog.toggleAttribute("data-full",full);
+    size.setAttribute("aria-label",size.title=full?"Restore editor":"Maximize editor");
+    size.replaceChildren();
+    glyph(size,full?"restore":"expand");
+  }
+  editorSize(false);
   action(head,"Done",()=>dialog.close(),"note-done");
   const tools=el(dialog,"div",null,"note-toolbar");
   const body=el(dialog,"div",null,"note-columns");
@@ -399,6 +474,8 @@
     if(dialog.open || n.archived) return;
     styleItem(dialog,n);
     active=n;
+    showIcons(false);
+    paintIcon();
     name.value=n.title;
     destinations=[];
     source.value=n.body.replace(/\[([^\]\n]*)\]\(kivo:(note|card):([\w-]+)\)/g,(_,caption,type,id)=>{
@@ -413,24 +490,6 @@
 
 
   const expanded=new WeakSet();
-  const icons={
-    plus:"M12 5v14M5 12h14",
-    arrow:"m9 6 6 6-6 6",
-    edit:"M15 5l4 4M4 20l4-1L21 6l-4-4L4 15z",
-    back:"M10 6l-6 6 6 6M4 12h10q6 0 6 7",
-    page:"M3 4h18v16H3zM3 9h18",
-    note:"M5 3h10l4 4v14H5zM9 11h6M9 15h4"
-  };
-  function glyph(parent,key){
-    const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
-    svg.setAttribute("viewBox","0 0 24 24");
-    svg.setAttribute("aria-hidden","true");
-    svg.classList.add("note-icon");
-    const path=document.createElementNS(svg.namespaceURI,"path");
-    path.setAttribute("d",icons[key]);
-    svg.append(path);
-    parent.append(svg);
-  }
   const day=86400000,retentionKey="cardbrowser.trashDays";
   const retention=()=>Services.prefs.getIntPref(retentionKey,30);
   function offerRestore(n){
@@ -526,7 +585,7 @@
     for(const n of list){
       const row=el(panel,"div",null,"trash-row");row.libraryItem=n;
       const info=el(row,"div",null,"trash-info");
-      glyph(info,n.asset?"page":"note");
+      glyph(info,n.asset?"page":iconFor(n));
       const name=el(info,"strong",title(n));name.title=title(n);
       const left=Math.ceil((n.removedAt-Date.now())/day+days);
       const status=keep.has(n)?"Protected by a link":!days?"Kept indefinitely":
@@ -652,7 +711,7 @@
     const dx=side.includes("w")?-1:side.includes("e")?1:0;
     const dy=side.includes("n")?-1:side.includes("s")?1:0;
     handle.onpointerdown=e=>{
-      if(e.button || !e.isPrimary || e.altKey || e.target.closest("button,audio,video") || m.dragging()) return;
+      if(handle.closest("[data-full]") || e.button || !e.isPrimary || e.altKey || e.target.closest("button,audio,video") || m.dragging()) return;
       e.preventDefault();e.stopPropagation();
       moved=false;
       const view=m.camera(),original={x:n.x,y:n.y,w:n.w,h:n.h};
@@ -745,6 +804,7 @@
       return;
     }
     const bar=el(node,"header");
+    glyph(bar,iconFor(n));
     el(bar,"strong",title(n));
     action(bar,"Edit",()=>m.editNote(n));
     gesture(bar,n);
@@ -757,12 +817,15 @@
     backlinks(el(node,"footer",null,"note-backlinks"),n);
     resizeHandles(node,n);
   }
-  m.drawNotes=view=>{
+  m.drawNotes=(view,focus)=>{
     if(!view && !layer.hidden) m.files?.pauseCanvas();
     layer.hidden=!view;
     if(!view) return;
     m.styleWorkspace(plane,m.activeSpace());
-    plane.toggleAttribute("data-overview",view.zoom<.48);
+    const full=focus?.maximized;
+    plane.toggleAttribute("data-overview",!full && view.zoom<.48);
+    plane.toggleAttribute("data-map",view.zoom<.35);
+    plane.toggleAttribute("data-full",!!full);
     plane.style.setProperty("--note-border",Math.ceil(1/view.zoom)+"px");
     plane.style.setProperty("--media-scale",1/view.zoom);
     plane.style.setProperty("--note-focus",Math.ceil(2/view.zoom)+"px");
@@ -782,6 +845,12 @@
     plane.style.transform="translate("+(-view.x*view.zoom)+"px,"+(-view.y*view.zoom)+"px) scale("+view.zoom+")";
     for(const node of plane.children){
       const n=node.note;
+      const fitted=full && focus.item===n;
+      node.toggleAttribute("data-full",!!fitted);
+      if(fitted){
+        Object.assign(node.style,{left:view.x+"px",top:view.y+"px",width:deck.clientWidth+"px",height:deck.clientHeight+"px"});
+        continue;
+      }
       if(node.hasAttribute("data-playing")){
         const w=n.w*view.zoom,h=n.h*view.zoom;
         const x=(n.x-view.x)*view.zoom,y=(n.y-view.y)*view.zoom;
