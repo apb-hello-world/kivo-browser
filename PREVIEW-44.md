@@ -62,6 +62,25 @@ Future updates to that installation must use the signed build command too.
 This is a local test build. Notarize and test Gatekeeper separately before
 external distribution.
 
+## Notarize the tested Developer ID build
+
+Use the Mac's logged-in Terminal session for interactive Keychain operations.
+Once per Mac, set up the local profile with Apple's secure password prompt.
+Generate an app-specific password at [Apple Account](https://account.apple.com).
+Never pass that password on the command line or through SSH.
+
+```sh
+xcrun notarytool store-credentials Kivo-Notary --apple-id "$APPLE_ID" --team-id "$TEAM_ID" --validate
+```
+
+From the fresh signed build directory run `python3 -u mac_notary.py --submit`.
+This uploads a private ZIP of Kivo.app to Apple's notary service. Leave the
+original signed app unchanged. If the wait times out, run
+`python3 -u mac_notary.py` to resume from distribution/submission.json.
+Review distribution/notary-log.json for errors and warnings. Only use
+`distribution/Kivo-<build>-arm64.zip` after the final verification succeeds.
+The submission ZIP predates stapling. Test the final download on a clean Mac.
+
 ## Mac tester and release signing checklist
 
 The current launcher and staging queue are for locally built previews only.
