@@ -59,12 +59,24 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
           start()""")
         wait(js,"q('.float-activate')")
         wait(js,"q('.float-tile').getBoundingClientRect().width>100 && stored()===base+'read#part'")
+        wait(js,"q('.float-tile canvas')?.width >= Math.min(600,q('.float-tile').clientWidth-1)")
         js("q('.float-activate').click()")
         wait(js,"m.floatBrowser(a)?.browsingContext.id===id0")
         wait(js,"m.floatBrowser(a).hasLayers && stored()===base+'read#part'")
         assert js("""const b=m.floatBrowser(a),r=b.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
           return b.docShellIsActive && b.hasLayers && f.document.elementFromPoint(x,y)===b &&
             stored()===base+'read#part' && m.context(f.gBrowser.getTabForBrowser(b))===1""")
+        # Force the live page across the header and test the actual hit target.
+        js("""const r=m.floatBrowser(a).getBoundingClientRect();
+          window.fitTop=r.top;
+          q('#float-view').dispatchEvent(new f.WheelEvent('wheel',{deltaY:-800,bubbles:true,
+            clientX:r.left+r.width/2,clientY:r.top+r.height/2}))""")
+        wait(js,"m.floatBrowser(a).getBoundingClientRect().top<0")
+        assert js("""const r=m.floatBrowser(a).getBoundingClientRect(),bar=q('#nav-bar').getBoundingClientRect();
+          return !q('#TabsToolbar').getBoundingClientRect().height && bar.height>20 &&
+            !!f.document.elementFromPoint(r.left+r.width/2,bar.top+20)?.closest('#nav-bar')""")
+        js("q('#float-tools button:first-child').click()")
+        wait(js,"Math.abs(m.floatBrowser(a).getBoundingClientRect().top-fitTop)<2")
         js("""const b=m.floatBrowser(a),r=b.getBoundingClientRect();
           for(const type of ["mousedown","mouseup"])f.synthesizeMouseEvent(type,r.left+r.width/2,r.top+r.height/2,{button:0,buttons:type==="mouseup"?0:1,clickCount:1},{isDOMEventSynthesized:true})""")
         wait(js,"m.floatBrowser(a).contentTitle==='clicked|1234|fixture=container|0'")
@@ -73,6 +85,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         wait(js,"stored()===base+'read#later' && m.floatBrowser(a).contentTitle==='clicked-edited|2099|fixture=container|1'")
         js("q('.float-tile').click()")
         wait(js,"!q('#float-view')&&f.gBrowser.selectedBrowser.browsingContext.id===id0")
+        assert js("return !q('#TabsToolbar').getBoundingClientRect().height")
         js("q('#float-canvas').click()")
         wait(js,"q('.float-live')")
         js("f.close()")

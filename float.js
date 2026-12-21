@@ -98,19 +98,29 @@
     gBrowser.tabContainer.addEventListener("TabClose",e=>m.returnLivePage(e.target),true);
     gBrowser.tabContainer.addEventListener("TabSelect",e=>m.returnLivePage(e.target),true);
   }
+  // Match the displayed crop in physical pixels. Round up in steps so
+  // continuous zoom doesn't request a new bitmap on every wheel event.
+  function previewScale(browser,width,height,dpr){
+    const bw=Math.max(1,browser.clientWidth),bh=Math.max(1,browser.clientHeight);
+    const target=Math.max(width/bw,height/bh)*dpr;
+    return Math.min(2,Math.sqrt(2400000/(bw*bh)),Math.ceil(target*4)/4);
+  }
   // Only sample already-painted surfaces. Keep previews in the window and
   // discard late results if the page or its tile changed during capture.
-  async function snapshot(browser,cover,small=false){
+  async function snapshot(browser,cover,requested=0){
     if(privateWindow || !browser?.hasLayers)return;
     const uri=browser.currentURI.spec;
     try{
-      const scale=Math.min(.6,(small?520:900)/Math.max(1,browser.clientWidth),
-        (small?340:640)/Math.max(1,browser.clientHeight));
+      const scale=requested || previewScale(browser,browser.clientWidth,browser.clientHeight,
+        browser.ownerGlobal.devicePixelRatio);
       const bitmap=await browser.drawSnapshot(0,0,0,0,scale*browser.fullZoom,"#fff",true);
       if(!bitmap)return;
       try{
-        if(!cover.isConnected || (small&&uri!==browser.currentURI.spec))return;
-        cover.prepend(m.webPanels.frame(cover.ownerDocument,bitmap));
+        if(!cover.isConnected || (requested&&uri!==browser.currentURI.spec))return;
+        const frame=m.webPanels.frame(cover.ownerDocument,bitmap);
+        const old=cover.querySelector("canvas");
+        if(old)old.replaceWith(frame);
+        else cover.prepend(frame);
       }finally{bitmap.close();}
     }catch{} // Hidden and discarded pages may have no compositor surface.
   }
@@ -324,19 +334,25 @@
     const mounted=new Set(),waking=new Set(),web=m.webPanels;
     const cachedTiles=new Set();
     let previews=0;
-    function preview(tile,source){
-      if(tile.previewTried || previews>=2 || source.hasAttribute("pending") || privateWindow)return;
+    function preview(tile,source,width,height){
+      if(tile.capturing || previews>=2 || source.hasAttribute("pending") || privateWindow)return;
       const browser=sourceBrowser(source);
       if(!browser?.hasLayers)return;
-      if(cachedTiles.size>=12){
-        const oldest=cachedTiles.values().next().value;
+      const scale=previewScale(browser,width,height,w.devicePixelRatio);
+      if(tile.previewScale>=scale)return;
+      if(!cachedTiles.has(tile)&&cachedTiles.size>=12){
+        const oldest=[...cachedTiles].find(t=>!t.capturing&&!t.inView);
+        if(!oldest)return;
         oldest.querySelector("canvas")?.remove();
+        oldest.previewScale=0;
         cachedTiles.delete(oldest);
       }
       cachedTiles.add(tile);
-      tile.previewTried=true;
+      tile.previewScale=scale;
+      tile.capturing=true;
       previews++;
-      snapshot(browser,tile,true).finally(()=>{
+      snapshot(browser,tile,scale).finally(()=>{
+        tile.capturing=false;
         previews--;
         if(tile.isConnected&&!opened)w.requestAnimationFrame(()=>{if(panel.isConnected)project();});
       });
@@ -346,10 +362,13 @@
       const visible=new Set(),browsers=[];
       const width=panel.clientWidth,height=panel.clientHeight;
       if(!opened)for(const [i,b] of boxes.entries()){
-        if(b.item||!web.intersects(b.x,b.y,b.w,b.h,-x/z,-y/z,width/z,height/z))continue;
+        if(b.item)continue;
+        const tile=scene.children[i];
+        tile.inView=web.intersects(b.x,b.y,b.w,b.h,-x/z,-y/z,width/z,height/z);
+        if(!tile.inView)continue;
         const tab=session.lookup(b.t);
         if(!tab||!web.liveAt(z)){
-          if(b.w*z>100 && m.canFloatPage(b.t))preview(scene.children[i],b.t);
+          if(b.w*z>100 && m.canFloatPage(b.t))preview(tile,b.t,b.w*z,b.h*z-Math.max(28,34*z));
           continue;
         }
         const left=Math.round(x)+Math.round(b.x*z),top=Math.round(y)+Math.round(b.y*z);
@@ -554,7 +573,8 @@
     const doc=w.document,gb=w.gBrowser;
     const style=doc.createElement("style");
     style.textContent=`
-      :root[mini-window] #navigator-toolbox {position:relative!important;transform:none!important;opacity:1!important;transition:none!important;}
+      :root[mini-window] #TabsToolbar {display:none!important;}
+      :root[mini-window] #navigator-toolbox {position:relative!important;z-index:5!important;transform:none!important;opacity:1!important;transition:none!important;}
       :root[mini-window] #browser {transform:none!important;}
       #mini-window-audio-button,#mini-window-restore-button,#mini-window-close-button {display:none!important;}
       #nav-bar {
@@ -618,13 +638,13 @@
       #float-scene .float-activate:disabled {background:#283948;color:#d3e1ed;cursor:progress;}
       :root[float-hand] #tabbrowser-tabpanels[float-project] > .float-live {pointer-events:none!important;}
       :root[float-hand] #float-view * {pointer-events:none;}
-      .float-tile canvas {position:absolute;inset:var(--strip) 0 0;width:100%;height:calc(100% - var(--strip));object-fit:cover;object-position:top;opacity:.46;pointer-events:none;}
+      .float-tile canvas {position:absolute;inset:var(--strip) 0 0;width:100%;height:calc(100% - var(--strip));object-fit:cover;object-position:top;pointer-events:none;}
       .float-domain {position:relative;align-self:center;font-size:.9em;color:#c3d4ea;}
       #float-scene .float-tile:has(canvas) .float-domain {display:none;}
       #float-scene .float-tile[data-live] .float-heading::before {content:"";display:inline-block;width:7px;height:7px;background:#7af2db;border-radius:50%;margin-inline-end:8px;}
       #float-scene[data-map] .float-activate {display:none;}
       #float-scene .float-tile:focus-within {border-color:var(--tint);}
-      #tabbrowser-tabpanels[float-project] {position:relative;z-index:3;pointer-events:none;background:transparent!important;}
+      #tabbrowser-tabpanels[float-project] {overflow:clip!important;clip-path:inset(0);position:relative;z-index:3;pointer-events:none;background:transparent!important;}
       #tabbrowser-tabpanels[float-project] > :not(.float-live) {visibility:hidden!important;}
       #tabbrowser-tabpanels[float-project] > .float-live {
         position:absolute!important;inset:0 auto auto 0!important;visibility:visible!important;pointer-events:auto;
