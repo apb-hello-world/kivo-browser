@@ -128,6 +128,12 @@
               const {source,update}=root.noteEditor||{};
               const editing=!!source;
               const rows=(editing?source.value:n.body).split("\n");
+              // A reader can lag behind an edit in another window.
+              if(!editing&&(n.archived||editors.has(n)||!/^[-*] \[[ xX]\] /.test(rows[row])||
+                  rows[row].slice(5)!==line.slice(5))){
+                check.checked=!check.checked;
+                return;
+              }
               rows[row]=rows[row].replace(/^([-*] \[)[ xX]\]/,(_,open)=>open+(check.checked?"x":" ")+"]");
               if(editing){
                 const {selectionStart,selectionEnd,selectionDirection,scrollTop}=source;
@@ -509,6 +515,10 @@
     return {edit,release};
   }
   m.editNote=createEditor(window,document.documentElement).edit;
+  m.canvasItems.renderNote=(n,root)=>{
+    styleItem(root,n);
+    markdown(n,root);
+  };
   m.canvasItems.floatEditor=(host,parent,n,done)=>{
     const editor=createEditor(host,parent,done);
     editor.edit(n);

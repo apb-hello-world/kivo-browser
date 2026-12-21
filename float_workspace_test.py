@@ -76,7 +76,11 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as t,
           return !q('#float-view').hasAttribute('data-full')&&Math.abs(r.x-v.x)<1&&Math.abs(r.y-v.y)<1""")
         js("wheelNote(-100)")
         assert js("return q('#float-view').hasAttribute('data-full')&&!q('#float-detail textarea')&&noteTile().clientWidth>=q('#float-view').clientWidth-3")
-        js("wheelNote(100);q('#float-tools button:first-child').click()")
+        js("q('#float-compact').click()")
+        wait(js,"q('#float-view').getBoundingClientRect().top<1")
+        js("wheelNote(100)")
+        wait(js,"noteTile().getBoundingClientRect().top>=2 && noteTile().getBoundingClientRect().top<6")
+        js("q('#float-compact').click();q('#float-tools button:first-child').click()")
         assert js("return !q('#float-view').hasAttribute('data-full') && JSON.stringify(m.camera())===cam")
         js("""window.dragCanvas=(x,y,dx,dy)=>{
             const mouse=(type,x,y,buttons=0)=>f.synthesizeMouseEvent(type,x,y,{button:0,buttons,clickCount:1});
@@ -112,7 +116,20 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as t,
         js("m.floatSelection([{t:n,item:true,x:50,y:50,w:360,h:300},...m.board().slice(0,1)])")
         wait(js,"latest()?.document.querySelectorAll('.float-tile').length===2")
         js("latest().close();m.floatItem(n)")
-        wait(js,"latest()?.document.querySelector('#float-detail textarea')?.value==='Iron ore'")
+        wait(js,"latest()?.document.querySelector('.float-reader')?.textContent.includes('Iron ore')")
+        js("""window.reader=latest();window.rq=s=>reader.document.querySelector(s);
+          rq('#float-edit').click();
+          const field=rq('#float-detail textarea');
+          field.value="- [ ] Iron ore";field.dispatchEvent(new reader.Event('input'));
+          rq('.note-done').click()""")
+        wait(js,"!reader.closed && rq('.float-reader .task input') && !m.canvasItems.editing(n)")
+        js("rq('#float-compact').click();rq('.float-reader .task input').click()")
+        assert js("return rq('.float-reader').clientHeight>0 && n.body==='- [x] Iron ore' && rq('#float-edit').clientWidth>0")
+        js("rq('#float-edit').click()")
+        assert js("return rq('.note-done').clientWidth>0 && rq('#float-detail textarea').value===n.body")
+        js("rq('.note-done').click()")
+        wait(js,"!reader.closed && rq('.float-reader .task input')?.checked")
+        print("PASS standalone reader, Edit, Done and compact checklist")
         js("latest().close()")
         print("PASS flow, selection, independent camera and shared note")
         js("m.openFloat("+json.dumps(url)+");window.f=m.floatWindow")

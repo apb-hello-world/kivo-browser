@@ -558,13 +558,43 @@
       detail.hidden=true;scene.hidden=fit.hidden=false;overlay.hidden=false;
       render();paint();
     }
-    function open(n){
+    const edit=el(tools,"button","Edit");
+    edit.id="float-edit";edit.hidden=true;
+    tools.insertBefore(edit,create);
+    function read(n){
+      clearEditor();
+      let shown;
+      const content=el(detail,"article");
+      content.className="note-markdown float-reader";
+      edit.onclick=()=>open(n);
+      refresh=()=>{
+        if(!valid(n)){
+          edit.hidden=true;detail.textContent="Note unavailable";refresh=null;
+          return;
+        }
+        grip.textContent=m.noteTitle(n);
+        const busy=items.editing(n);
+        edit.hidden=false;edit.disabled=busy;
+        edit.title=busy?"Editing in another window":"Edit note";
+        if(shown===n.body&&content.busy===busy)return;
+        const top=content.scrollTop;
+        shown=n.body;content.busy=busy;
+        items.renderNote(n,content);
+        if(!content.childElementCount)el(content,"p","Empty note");
+        for(const check of content.querySelectorAll("input"))check.disabled=busy;
+        content.scrollTop=top;
+      };
+      refresh();
+    }
+    function open(n,reading=false){
+      edit.hidden=true;
       if(waking.size){waking.clear();signature="";}
       opened=n;overlay.hidden=true;project();add.hidden=create.hidden=true;
       grip.textContent=m.noteTitle(n);scene.hidden=fit.hidden=true;
       clearEditor();detail.hidden=false;
       if(n.asset){picture(detail,n);return;}
-      const done=()=>spec.item?w.close():overview();
+      const done=()=>spec.item?read(n):overview();
+      if(reading){read(n);return;}
       if(!valid(n)){el(detail,"small","Note unavailable");return;}
       if(items.editing(n)){
         const status=el(detail,"small","Editing in another window · Read only");
@@ -737,7 +767,7 @@
     listen("keyup",e=>{if(e.code==="Space"){space=false;hand();}});
     listen("deactivate",()=>{space=false;hand();});
     resize?.observe(panel);
-    if(spec.item)open(spec.item);
+    if(spec.item)open(spec.item,!!spec.item.body?.trim());
     else {
       overview();
       if(camera){({x,y,z,focus,full}=camera);paint();}
@@ -805,7 +835,7 @@
       #float-close:hover {background:#b64153;}
       #float-keep:hover {background:#b1ffef;}
       #float-keep:disabled {opacity:.5;}
-      #float-keep {margin-right:0;border-radius:8px 0 0 8px;}
+      #float-keep:has(~ #float-more:not([hidden])) {margin-right:0;border-radius:8px 0 0 8px;}
       #float-more,#float-roll,#float-compact {display:grid;place-items:center;align-self:center;border:0;background:none;color:#d1dcee;border-radius:8px;width:32px;height:32px;padding:0;-moz-window-dragging:no-drag;}
       #float-more {background:#7af2db;color:#0a2425;border-left:1px solid #15253742;border-radius:0 8px 8px 0;margin-right:5px;}
       #float-more:disabled {opacity:.5;}
@@ -855,6 +885,10 @@
       :root[float-compact] #nav-bar {min-height:34px!important;}
       :root[float-compact]:not([float-board]) #float-origin {display:block;flex:8;color:#bcd0e8;-moz-window-dragging:drag;}
       :root[float-board] #float-grip {font-size:13px;gap:6px;}
+      /* Inset the entire projection, including Gecko panels and resize handles. */
+      :root[float-compact][float-board] #browser:has(#float-view:not([data-full]) > #float-scene:not([hidden])) {
+        padding-top:3px!important;background:#0b1220!important;
+      }
       #float-overlay {position:absolute;inset:0;overflow:clip;pointer-events:none;z-index:4;}
       #float-area {position:absolute;background:#7af2db22;border:1px solid #7af2db;border-radius:4px;}
       .float-size {position:absolute;left:0;top:0;width:19px;height:19px;pointer-events:auto;cursor:nwse-resize;}
@@ -898,7 +932,9 @@
       #float-detail > textarea {flex:1;padding:16px;color:inherit;background:none;border:0;font:16px/1.6 system-ui;}
       #float-detail #note-editor {position:absolute;inset:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;border:0;border-radius:0;}
       #float-detail #note-editor .note-size,
-      :root[float-compact] #float-detail :is(header,.note-toolbar,.note-backlinks,.note-markdown) {display:none;}
+      :root[float-compact] #float-detail #note-editor :is(.note-toolbar,.note-backlinks,.note-markdown) {display:none;}
+      #float-detail .float-reader {padding:22px 24px;font:16px/1.6 system-ui;color:#edf4ff;}
+      :root[float-compact] #float-detail #note-editor header {padding-top:16px;}
       :root[float-compact] #float-detail .note-columns {display:flex;}
       :root[float-compact] #float-detail textarea {flex:1;}
       #float-window-menu {position:fixed;inset:auto;margin:0;background:#151f32;border:1px solid #425574;border-radius:10px;padding:4px;}
@@ -916,7 +952,7 @@
       #float-switch button {margin:0;background:none;border-color:transparent;color:#b6c5dc;}
       #float-switch button[aria-pressed=true] {background:#273a4d;border-color:#405872;color:#8cf3df;}
       #float-switch button:hover {color:white;}
-      #float-welcome[hidden],:root[float-compact] #float-tools {display:none!important;}
+      #float-welcome[hidden],:root[float-compact] #float-tools:not(:has(#float-edit:not([hidden]))) {display:none!important;}
       @media(max-width:740px){#float-tools button:not([hidden]),#float-switch button {padding-inline:6px;}}
       @media(max-width:560px){#float-grip {max-width:32px;padding:0 4px;}#float-switch button {padding-inline:4px;}}
       #float-launcher:is(:hover,[aria-expanded=true]) {color:#7af2db;background:#29404d;}
