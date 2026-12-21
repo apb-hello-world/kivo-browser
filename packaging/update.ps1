@@ -1,12 +1,15 @@
 # Private key stays in the Windows user key store. The public key is installed
 # with the application, never read from an incoming update.
 param([Parameter(Mandatory)][string]$Stage,[switch]$Machine,[switch]$Sign,
-      [string]$Installer,[switch]$StageUpdate)
+      [string]$Installer,[switch]$StageUpdate,[switch]$Preview,[switch]$MacArchive)
 $ErrorActionPreference='Stop'
-$scope=if($Machine){'machine'}else{'user'}
-$channel=if($Sign){'github'}else{'local'}
+if($Preview -and !$Sign){throw 'Preview releases require signing'}
+if($MacArchive -and (!$Sign -or $Machine -or $StageUpdate)){throw 'Invalid Mac release options'}
+$scope=if($MacArchive){'macos-arm64'}elseif($Machine){'machine'}else{'user'}
+$channel=if($Preview){'preview'}elseif($Sign){'github'}else{'local'}
 $conf=Join-Path $Stage 'update.conf'
-$name="Kivo.Update.v1.$channel"
+$keyChannel=if($Sign){'github'}else{'local'}
+$name="Kivo.Update.v1.$keyChannel"
 $kind=[Security.Cryptography.CngKey]
 if(!$kind::Exists($name)){
     if($Installer){throw 'Missing update signing key'}
@@ -25,7 +28,8 @@ try {
     $version=$config.Split('|')[3]
     if($config -cne "KIVO1|$scope|$channel|$version|$public"){throw 'Update key or build mismatch'}
     $setup=Get-Item -LiteralPath $Installer
-    if($Sign -and (Get-AuthenticodeSignature $setup.FullName).Status -ne 'Valid'){throw 'Unsigned release'}
+    if($MacArchive -and $setup.Name -cne 'Kivo-macos-arm64.zip'){throw 'Unexpected Mac archive'}
+    if($Sign -and !$MacArchive -and (Get-AuthenticodeSignature $setup.FullName).Status -ne 'Valid'){throw 'Unsigned release'}
     $hash=(Get-FileHash $setup.FullName -Algorithm SHA256).Hash
     $data="KIVO1|$scope|$channel|$version|$($setup.Length)|$hash"
     $signature=ConvertTo-KivoHex ($signer.SignData([Text.Encoding]::ASCII.GetBytes($data)))

@@ -1,0 +1,18 @@
+name: Release checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node release_test.mjs
+      - run: python3 -m compileall -q packaging
+      - shell: pwsh
+        run: |
+          ./release.ps1 -Channel Preview -Platform Both -Version 0.0.1 -Draft -Plan
+          ./release.ps1 -Channel Stable -Platform Windows -Version 1.0.0 -Publish -Plan
+          ./release.ps1 -Channel Local -Platform Mac -Plan

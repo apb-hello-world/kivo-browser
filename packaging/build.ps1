@@ -1,5 +1,5 @@
 param([switch]$Machine,[switch]$Sign,[switch]$StartupProbe,[string]$PreviousStage,
-      [switch]$Install,[switch]$StageUpdate)
+      [switch]$Install,[switch]$StageUpdate,[switch]$Preview)
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
@@ -41,7 +41,7 @@ try {
     python packaging/stage.py @stageArgs
     if ($LASTEXITCODE) { throw "Kivo staging failed" }
     $stage = Get-Content dist/stage.txt
-    $updateArgs=@{Stage=$stage;Machine=$Machine;Sign=$Sign}
+    $updateArgs=@{Stage=$stage;Machine=$Machine;Sign=$Sign;Preview=$Preview}
     & .\packaging\update.ps1 @updateArgs
     if ($Sign) {
         $inputs = Get-Content "$PSScriptRoot\signing-inputs.json" -Raw | ConvertFrom-Json

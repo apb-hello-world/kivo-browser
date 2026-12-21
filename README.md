@@ -22,7 +22,7 @@ Run **dist/KivoSetup.exe** on x64 Windows to install Kivo for the current user. 
 
 To handle web links, open **Settings → Apps → Default apps → Kivo → Set default**. The installer registers HTTP, HTTPS, .htm and .html and leaves the choice to you. To remove the preview, close Kivo and use **Settings → Apps → Installed apps → Kivo → Uninstall**. This preserves the Kivo profile.
 
-Local builds default to unsigned Windows executables. Use signed installers for GitHub releases. See [staged Windows updates](PREVIEW-40-UPDATES.md) for local testing and GitHub release requirements. Kivo does not receive upstream Firefox security updates automatically.
+Local builds default to unsigned Windows executables. Use signed installers for GitHub releases. See [cross-platform releases](PREVIEW-RELEASES.md) and [staged Windows updates](PREVIEW-40-UPDATES.md) for local testing and GitHub release requirements. Kivo does not receive upstream Firefox security updates automatically.
 
 ### Install scope and migration
 

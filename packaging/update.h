@@ -92,7 +92,7 @@ static void apply(const wstring& root,const wstring& exe,bool restarting,void (*
   if(_wcsicmp(root.c_str(),install.c_str()))return; // Never update from a test or portable copy.
   if(FAILED(SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,0,location)))return;
   auto folder=wstring(location)+L"\\Kivo\\Updates\\"+(machine?L"machine-":L"user-")+
-    (c[2]=="github"?L"github\\":L"local\\");
+    (c[2]=="github"?L"github\\":c[2]=="preview"?L"preview\\":L"local\\");
   auto pending=folder+L"pending";
   if(GetFileAttributesW(pending.c_str())==INVALID_FILE_ATTRIBUTES)return;
   Handle gate(CreateMutexW(nullptr,FALSE,L"Local\\Kivo.InstallUpdate.v1"));

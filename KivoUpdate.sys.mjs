@@ -1,5 +1,24 @@
 // Windows installations and local Mac previews. Local previews make no network requests.
-const feed="https://github.com/apb-hello-world/kivo-browser/releases/latest/download/";
+const repository="apb-hello-world/kivo-browser";
+// Resolve each asset independently. A Mac-only tag cannot displace Windows.
+export async function releaseFeed(channel,asset,get){
+  const preview=channel==="preview";
+  const prefix=preview?"preview-":"stable-";
+  for(let page=1;page<=10;page++){
+    const res=await get("https://api.github.com/repos/"+repository+"/releases?per_page=100&page="+page);
+    if(!res.ok)return null;
+    const releases=await res.json();
+    for(const r of releases){
+      if(r.draft||r.prerelease!==preview||!r.tag_name.startsWith(prefix)||
+         !/^[a-zA-Z0-9._-]+$/.test(r.tag_name))continue;
+      if([asset,asset+".manifest"].every(name=>r.assets.some(a=>a.name===name&&a.state==="uploaded")))
+        return "https://github.com/"+repository+"/releases/download/"+r.tag_name+"/";
+    }
+    if(releases.length<100)break;
+  }
+  return null;
+}
+const request=url=>fetch(url,{credentials:"omit",cache:"no-store",signal:AbortSignal.timeout(120000)});
 const hex=s=>Uint8Array.from(s.match(/../g),v=>parseInt(v,16));
 const windows=new Map();
 let current=null, dismissed="", timer, checking=false, nextFetch=0, verified="";
@@ -31,13 +50,17 @@ async function valid(path,info,cache=true){
   return true;
 }
 export async function download(config,folder,get){
-  const asset=config.split("|")[1]==="machine"?"KivoSetup-AllUsers-Signed.exe":"KivoSetup-Signed.exe";
+  const [,scope,channel]=config.split("|");
+  const mac=scope==="macos-arm64";
+  const asset=mac?"Kivo-macos-arm64.zip":scope==="machine"?"KivoSetup-AllUsers-Signed.exe":"KivoSetup-Signed.exe";
+  const feed=channel==="local"?"":await releaseFeed(channel,asset,get);
+  if(feed===null)return;
   const meta=await get(feed+asset+".manifest");
   if(!meta.ok||Number(meta.headers.get("content-length"))>512)return;
   const text=await meta.text();
   const info=await verifyManifest(crypto,config,text);
   if(!info)return;
-  await IOUtils.makeDirectory(folder);
+  await IOUtils.makeDirectory(folder,{permissions:0o700});
   const target=PathUtils.join(folder,info.hash+".exe");
   const tmp=target+"."+Services.uuid.generateUUID().toString()+".part";
   const marker=PathUtils.join(folder,"pending");
@@ -56,9 +79,36 @@ export async function download(config,folder,get){
       }
     }finally{await reader.cancel().catch(()=>{});}
     if(size!==info.size||!await valid(tmp,info,false))throw Error("Incomplete update");
+    if(mac)return await stageMac(tmp,folder,config,info.version);
     await IOUtils.move(tmp,target);
     await IOUtils.writeUTF8(marker,text,{tmpPath:tmp,flush:true});
   }finally{await IOUtils.remove(tmp,{ignoreAbsent:true});}
+}
+// Extract only after checking the signed channel, size and digest. The
+// launcher independently enforces Developer ID and team before swapping.
+async function stageMac(zip,folder,config,version){
+  const temp=PathUtils.join(folder,Services.uuid.generateUUID().toString()+".noindex");
+  const next=PathUtils.join(folder,"Next.app");
+  await IOUtils.makeDirectory(temp,{permissions:0o700});
+  try{
+    const file=Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
+    file.initWithPath("/usr/bin/ditto");
+    const proc=Cc["@mozilla.org/process/util;1"].createInstance(Ci.nsIProcess);
+    proc.init(file);
+    await new Promise((resolve,reject)=>proc.runwAsync(["-x","-k",zip,temp],4,{
+      observe(_,topic){if(topic==="process-finished"&&proc.exitValue===0)resolve();else reject(Error("Mac extraction failed"));}
+    }));
+    const app=PathUtils.join(temp,"Kivo.app");
+    const stamp=path=>read(PathUtils.join(path,"Contents","Resources","kivo-build"));
+    const parts=config.split("|");parts[3]=version;
+    if(await stamp(app)!==version||await read(PathUtils.join(app,"Contents","Resources","update.conf"))!==parts.join("|"))
+      throw Error("Mac release mismatch");
+    if(await IOUtils.exists(next)){
+      if(await stamp(next)>Services.appinfo.appBuildID)return;
+      await IOUtils.move(next,PathUtils.join(temp,"Previous.app"),{noOverwrite:true});
+    }
+    await IOUtils.move(app,next,{noOverwrite:true});
+  }finally{await IOUtils.remove(temp,{recursive:true,ignoreAbsent:true});}
 }
 async function check(){
   if(checking||!windows.size)return;
@@ -71,11 +121,18 @@ async function check(){
       const version=await IOUtils.exists(marker)?await read(marker):"";
       const next=/^\d{14}$/.test(version)&&version>Services.appinfo.appBuildID?{version}:null;
       if(current?.version!==next?.version)changed(next);
+      const path=PathUtils.join(app.path,"Contents","Resources","update.conf");
+      if(!next&&Date.now()>=nextFetch&&await IOUtils.exists(path)){
+        nextFetch=Date.now()+4*3600000;
+        const config=await read(path);
+        if(/^KIVO1\|macos-arm64\|(github|preview)\|\d{14}\|[0-9A-F]{144}$/.test(config))
+          await download(config,PathUtils.join(app.parent.path,".KivoUpdates.noindex"),request);
+      }
       return;
     }
     const root=exe.parent.parent.path;
     const config=await read(PathUtils.join(root,"update.conf"));
-    if(!/^KIVO1\|(machine|user)\|(github|local)\|\d{14}\|[0-9A-F]{144}$/.test(config))return;
+    if(!/^KIVO1\|(machine|user)\|(github|preview|local)\|\d{14}\|[0-9A-F]{144}$/.test(config))return;
     const [,scope,channel]=config.split("|");
     const local=Services.dirsvc.get("LocalAppData",Ci.nsIFile).path;
     const folder=PathUtils.join(local,"Kivo","Updates",scope+"-"+channel);
@@ -86,9 +143,9 @@ async function check(){
       return;
     }
     if(current)changed(null);
-    if(channel==="github"&&Date.now()>=nextFetch){
+    if(channel!=="local"&&Date.now()>=nextFetch){
       nextFetch=Date.now()+4*3600000;
-      await download(config,folder,url=>fetch(url,{credentials:"omit",cache:"no-store",signal:AbortSignal.timeout(600000)}));
+      await download(config,folder,request);
     }
   }catch(e){
     if(current)changed(null);

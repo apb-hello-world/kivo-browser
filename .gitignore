@@ -14,6 +14,13 @@
 !/INVESTIGATION.md
 !/mozconfig
 !/build.ps1
+!/release.ps1
+!/release_test.mjs
+!/.github/
+/.github/*
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/release-checks.yml
 !/Launch *.cmd
 !/*.js
 !/sync_merge_test.cjs

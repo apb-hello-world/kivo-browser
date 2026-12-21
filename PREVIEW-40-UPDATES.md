@@ -31,7 +31,7 @@ Run `python update_native_test.py` on the Windows build machine to test deferred
 
 ## GitHub release workflow
 
-Use -Sign for the GitHub channel and publish the exact matching pair produced by packaging as assets of a public latest release on apb-hello-world/kivo-browser.
+Use the [release coordinator](PREVIEW-RELEASES.md) to publish matching installer and manifest pairs. Stable uses the github channel. Preview uses a separate signed channel. New builds look up the newest matching release for their installation scope.
 
 - All users use KivoSetup-AllUsers-Signed.exe and KivoSetup-AllUsers-Signed.exe.manifest.
 - Current user uses KivoSetup-Signed.exe and KivoSetup-Signed.exe.manifest.

@@ -19,6 +19,12 @@ p.update(CFBundleName='Kivo',CFBundleDisplayName='Kivo',CFBundleIdentifier='day.
 p.pop('CFBundleIconName',None)
 from datetime import datetime, timezone
 build=datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')
+if Path("update.conf").exists():
+    config=Path("update.conf").read_text()
+    if not signer or not re.fullmatch(r"KIVO1\|macos-arm64\|(preview|github)\|[0-9]{14}\|[A-F0-9]{144}",config):
+        raise ValueError("Invalid signed release configuration")
+    build=config.split("|")[3]
+    (r/"update.conf").write_text(config)
 p['CFBundleVersion']=build
 info.write_bytes(plistlib.dumps(p))
 (r/'kivo-build').write_text(build)
