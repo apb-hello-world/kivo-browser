@@ -57,26 +57,33 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
           window.q=s=>f.document.querySelector(s);
           window.stored=()=>JSON.parse(m.database.data).spaces.flatMap(s=>s.flows.flatMap(f=>f.pages)).find(p=>p.id===key0)?.url;
           start()""")
-        wait(js,"q('.float-activate')")
+        wait(js,"q('.float-tile')")
         wait(js,"q('.float-tile').getBoundingClientRect().width>100 && stored()===base+'read#part'")
         wait(js,"q('.float-tile canvas')?.width >= Math.min(600,q('.float-tile').clientWidth-1)")
-        js("q('.float-activate').click()")
         wait(js,"m.floatBrowser(a)?.browsingContext.id===id0")
         wait(js,"m.floatBrowser(a).hasLayers && stored()===base+'read#part'")
         assert js("""const b=m.floatBrowser(a),r=b.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
           return b.docShellIsActive && b.hasLayers && f.document.elementFromPoint(x,y)===b &&
             stored()===base+'read#part' && m.context(f.gBrowser.getTabForBrowser(b))===1""")
-        # Force the live page across the header and test the actual hit target.
-        js("""const r=m.floatBrowser(a).getBoundingClientRect();
-          window.fitTop=r.top;
-          q('#float-view').dispatchEvent(new f.WheelEvent('wheel',{deltaY:-800,bubbles:true,
-            clientX:r.left+r.width/2,clientY:r.top+r.height/2}))""")
+        js("""window.zoomFloat=deltaY=>{
+          const r=m.floatBrowser(a).getBoundingClientRect();
+          q('#float-view').dispatchEvent(new f.WheelEvent('wheel',{deltaY,bubbles:true,
+            clientX:r.left+r.width/2,clientY:r.top+r.height/2}));
+        };zoomFloat(-800);zoomFloat(-100);zoomFloat(-100)""")
+        wait(js,"q('#float-view').hasAttribute('data-full')")
+        assert js("return m.floatBrowser(a).clientWidth>=q('#float-view').clientWidth-5")
+        js("zoomFloat(100)")
+        wait(js,"!q('#float-view').hasAttribute('data-full')")
+        js("q('#float-view').dispatchEvent(new f.WheelEvent('wheel',{deltaX:1,deltaY:100,bubbles:true}))")
         wait(js,"m.floatBrowser(a).getBoundingClientRect().top<0")
         assert js("""const r=m.floatBrowser(a).getBoundingClientRect(),bar=q('#nav-bar').getBoundingClientRect();
           return !q('#TabsToolbar').getBoundingClientRect().height && bar.height>20 &&
             !!f.document.elementFromPoint(r.left+r.width/2,bar.top+20)?.closest('#nav-bar')""")
         js("q('#float-tools button:first-child').click()")
-        wait(js,"Math.abs(m.floatBrowser(a).getBoundingClientRect().top-fitTop)<2")
+        wait(js,"m.floatBrowser(a).getBoundingClientRect().top>0")
+        assert js("""const b=m.floatBrowser(a),r=b.getBoundingClientRect();
+          return f.document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===b""")
+        print("PASS automatic transfer, align, maximize, restore and header clipping")
         js("""const b=m.floatBrowser(a),r=b.getBoundingClientRect();
           for(const type of ["mousedown","mouseup"])f.synthesizeMouseEvent(type,r.left+r.width/2,r.top+r.height/2,{button:0,buttons:type==="mouseup"?0:1,clickCount:1},{isDOMEventSynthesized:true})""")
         wait(js,"m.floatBrowser(a).contentTitle==='clicked|1234|fixture=container|0'")
@@ -95,7 +102,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
           stored()===base+'read#later'""")
         print("PASS live Float input, draft, container cookie, storage, Page and Canvas, close")
         js("start()")
-        wait(js,"q('.float-activate')")
+        wait(js,"q('.float-tile')")
         js("q('.float-tile').click()")
         wait(js,"f.gBrowser.selectedBrowser.browsingContext.id===id0 && q('#float-keep').textContent==='Return'")
         js("q('#float-keep').click()")
@@ -127,8 +134,6 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         js("""window.cid=c.linkedBrowser.browsingContext.id;
           m.floatSelection([{t:a,x:0,y:0,w:550,h:430},{t:c,x:570,y:0,w:550,h:430}]);
           window.f=[...m.floatViews].at(-1)""")
-        wait(js,"f.document.querySelectorAll('.float-activate').length===2")
-        js("q('.float-activate').click();q('.float-activate').click()")
         wait(js,"f.document.querySelectorAll('.float-live').length===2 && m.floatBrowser(a).hasLayers && m.floatBrowser(c).hasLayers")
         assert js("""return [a,c].every(t=>{
           const b=m.floatBrowser(t),r=b.getBoundingClientRect();
@@ -140,12 +145,28 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         wait(js,"f.document.querySelectorAll('.float-live').length===2")
         js("m.jumpCard(a)")
         wait(js,"!m.floatBrowser(a) && a.linkedBrowser.browsingContext.id===id0 && m.floatBrowser(c)?.browsingContext.id===cid")
+        import time
+        time.sleep(.45)
+        assert js("return !m.floatBrowser(a)")
         js("q('#float-close').click()")
         wait(js,"f.closed && !m.floatBrowser(c) && c.linkedBrowser.browsingContext.id===cid")
         print("PASS two interactive cards, independent containers, selective reclaim and Close")
+        js("""window.batch=Array.from({length:5},(_,i)=>gBrowser.addTab(base+'large'+i,{
+            triggeringPrincipal:Services.scriptSecurityManager.getSystemPrincipal()}));
+          for(const t of batch)gBrowser.selectedTab=t""")
+        wait(js,"batch.every(t=>t.linkedBrowser.contentTitle.startsWith('shell')&&!t.hasAttribute('busy'))")
+        js("""m.floatSelection(batch.map((t,i)=>({t,x:i*220,y:0,w:210,h:300})));
+          window.f=[...m.floatViews].at(-1)""")
+        wait(js,"f.document.querySelectorAll('.float-live').length===3")
+        time.sleep(.4)
+        assert js("return batch.filter(t=>m.floatBrowser(t)).length===3")
+        js("""q('#float-view').dispatchEvent(new f.WheelEvent('wheel',{deltaX:650,deltaY:1,bubbles:true}))""")
+        wait(js,"m.floatBrowser(batch[4])&&!m.floatBrowser(batch[0])")
+        js("f.close()")
+        wait(js,"f.closed&&batch.every(t=>!m.floatBrowser(t))")
+        print("PASS automatic transfer limit and viewport changes")
         js("start()")
-        wait(js,"q('.float-activate')")
-        js("q('.float-activate').click()")
+        wait(js,"q('.float-tile')")
         wait(js,"m.floatBrowser(a)?.browsingContext.id===id0")
         assert js("return stored()===base+'read#later'")
     print("PASS shutdown with page in Float")

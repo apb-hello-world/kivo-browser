@@ -1562,6 +1562,34 @@
     schedule();
   };
   const minimum=model.minimumZoom=.05;
+  // Both windows use the same world-space camera. The window owns its
+  // gesture clock and decides which document receives the resulting action.
+  model.canvasInput={
+    pan(e,gesture){
+      const mode=Services.prefs.getStringPref("cardbrowser.canvasScrolling","auto");
+      const precise=e.deltaMode===0 && (gesture==="pan" || e.deltaX!==0 || Math.abs(e.deltaY)<60);
+      return mode==="pan" || (mode!=="zoom" && precise);
+    },
+    unit(e,width){return e.deltaMode===1?32:e.deltaMode===2?width:1;},
+    zoomAt(start,old,delta,pinch,u,v){
+      const raw=old*Math.exp(-delta*(pinch ? .01 : .0018));
+      const zoom=raw>=1-1e-9?1:Math.max(minimum,raw);
+      const change=1/old-1/zoom;
+      return {zoom,x:start.x+u*change,y:start.y+v*change};
+    },
+    step(clock,e,delta,old,pinch,maximized){
+      const now=performance.now();
+      const separate=e.deltaMode!==0 || now-clock.out>220;
+      const inward=e.deltaMode!==0 || Math.abs(delta)>=80 || now-clock.in>180;
+      clock.in=delta<0?now:-Infinity;
+      clock.out=delta>0?now:-Infinity;
+      if(old===1&&delta<0)return !pinch&&inward&&!maximized?"focus":"stop";
+      if(maximized&&delta>0)return "restore";
+      if(old===minimum&&delta>0)return separate?"limit":"stop";
+      return "zoom";
+    },
+    sameTarget(focus,x,y){return Math.hypot(x-focus.x,y-focus.y)<=8;}
+  };
   const zoomToFlows=()=>Services.prefs.getBoolPref("cardbrowser.zoomToFlows",false);
   model.resumeCard=state=>{
     fitRequest=null;
@@ -1594,8 +1622,12 @@
     if (canvas) return canvas;
     const active=gBrowser.selectedTab;
     if (model.activeSpace().free) {
+      // A newly kept card can still need placement around existing notes.
+      // Resolve it before saving the camera, just as the renderer does.
       const p=model.coordinates.get(active);
-      if (p) return {x:p.x,y:p.y};
+      const box=p&&!p.place&&p.space===model.activeSpace().id?p:
+        model.board().find(b=>b.t===model.representative(active));
+      if (box) return {x:box.x,y:box.y};
     }
     const rows=canvasRows();
     const r=rows.findIndex(row=>row.includes(active));
@@ -1710,7 +1742,8 @@
   surface.addEventListener("lostpointercapture",e=>{if(e.target===surface) finish(e);});
   window.addEventListener("dragstart",e=>{if(hand?.moved) e.preventDefault();},true);
   window.addEventListener("deactivate",finish);
-  let lastOut=-Infinity,lastIn=-Infinity,lastWheel=-Infinity,pageScrollUntil=0;
+  const clock={out:-Infinity,in:-Infinity};
+  let lastWheel=-Infinity,pageScrollUntil=0;
   function setFitted(fit) {
     canvas=null;
     wheelFocus.maximized=fit;
@@ -1729,7 +1762,7 @@
     const {clientX:x,clientY:y}=e;
     const note=e.target.closest?.(".canvas-note");
     const focus=focusedItem();
-    if(focus && (note?.note===focus.item || Math.hypot(x-focus.x,y-focus.y)<=8))
+    if(focus && (note?.note===focus.item || model.canvasInput.sameTarget(focus,x,y)))
       return focusItem(focus.item,x,y,true);
     if(note) return focusItem(note.note,x,y,false);
     const hit=document.elementsFromPoint(x,y).map(n=>n.closest(".live-card,.sleep-card")).find(Boolean);
@@ -1743,7 +1776,7 @@
     // Alignment can move a different card beneath a stationary pointer.
     // A deliberate move to another card starts a new alignment instead.
     if (focused && (model.members(focused).some(t=>hit===panels.get(t)?.panel) ||
-        Math.hypot(x-wheelFocus.x,y-wheelFocus.y)<=8)) {
+        model.canvasInput.sameTarget(wheelFocus,x,y))) {
       setFitted(true);
       return;
     }
@@ -1783,11 +1816,8 @@
       pageScrollUntil=performance.now()+175;
       return;
     }
-    const unit=e.deltaMode===1 ? 32 : e.deltaMode===2 ? deck.clientWidth : 1;
-    const mode=Services.prefs.getStringPref("cardbrowser.canvasScrolling","auto");
-    // Some wheel drivers emit one large vertical pixel delta per notch.
-    const precise=pixels && (gesture==="pan" || e.deltaX!==0 || Math.abs(e.deltaY)<60);
-    if((mode==="pan" || (mode!=="zoom" && precise)) &&
+    const unit=model.canvasInput.unit(e,deck.clientWidth);
+    if(model.canvasInput.pan(e,gesture) &&
         !pinch && !e.shiftKey && owns && !leavingFly){
       if(!e.deltaX && !e.deltaY)return;
       e.preventDefault();e.stopPropagation();
@@ -1811,25 +1841,12 @@
     else if(performance.now()-lastWheel>250)model.rememberView();
     lastWheel=performance.now();
     if (magnify) {
-      const now=performance.now();
-      const separate=e.deltaMode!==0 || now-lastOut>220;
-      const inwardStep=e.deltaMode!==0 || Math.abs(delta)>=80 || now-lastIn>180;
-      lastIn=delta<0?now:-Infinity;
-      lastOut=delta>0 ? now : -Infinity;
-      if(pinch && old===1 && delta<0)return;
-      if (old===1 && delta<0) {
-        if (inwardStep && !focusedItem()?.maximized && !wheelFocus?.maximized && !leavingFly) zoomPastFull(e);
-        return;
-      }
       const focus=focusedItem();
-      if(focus?.maximized && delta>0) return focusItem(focus.item,focus.x,focus.y,false);
-      if (wheelFocus?.maximized && delta>0) {
-        setFitted(false);
-        return;
-      }
-      if (old===minimum && delta>0) {
-        if (separate && zoomToFlows()) model.openOverview(true);
-        return;
+      switch(model.canvasInput.step(clock,e,delta,old,pinch,focus?.maximized||wheelFocus?.maximized)){
+        case "focus": if(!leavingFly)zoomPastFull(e);return;
+        case "restore": return focus?.maximized?focusItem(focus.item,focus.x,focus.y,false):setFitted(false);
+        case "limit": if(zoomToFlows())model.openOverview(true);return;
+        case "stop": return;
       }
     }
     const start=origin();
@@ -1838,11 +1855,8 @@
     model.diagnostics?.event(magnify?(delta>0?"zoom-out":"zoom-in"):"scroll");
     if (magnify) {
       beginTransition();
-      // Opposite wheel deltas can round-trip to 0.9999999999999999.
-      const raw=old*Math.exp(-delta*(pinch ? .01 : .0018));
-      const zoom=raw>=1-1e-9?1:Math.max(minimum,raw);
-      const rect=surface.getBoundingClientRect(), change=1/old-1/zoom;
-      canvas={zoom,x:start.x+(e.clientX-rect.left)*change,y:start.y+(e.clientY-rect.top)*change};
+      const rect=surface.getBoundingClientRect();
+      canvas=model.canvasInput.zoomAt(start,old,delta,pinch,e.clientX-rect.left,e.clientY-rect.top);
     } else {
       canvas={zoom:old,x:start.x+delta/old,y:start.y};
     }
@@ -1956,7 +1970,7 @@
     canvas={zoom,
       x:left+side+u*(cardWidth(tab,width)-2*side)-(e.clientX-bounds.x)/zoom,
       y:(placed?placed.y:rowBounds(rows,bounds.height)[r])+top+v*(cardHeight(tab,bounds.height)-top-bottom)-(e.clientY-bounds.y)/zoom};
-    lastOut=-Infinity;
+    clock.out=-Infinity;
     schedule();
   };
   model.continueZoom=e=>wheel(e,true);

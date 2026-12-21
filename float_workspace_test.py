@@ -27,6 +27,13 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as t,
         wait(js,"q('#float-more')&&!q('#float-more').disabled")
         js("q('#float-compact').click()")
         assert js("return !q('#float-keep').clientWidth&&q('#float-origin').clientWidth>0")
+        js("""window.hoverFloat=y=>f.synthesizeMouseEvent("mousemove",100,y,{button:0,buttons:0});
+          hoverFloat(160)""")
+        wait(js,"q('#navigator-toolbox').getBoundingClientRect().bottom<=6")
+        assert js("return f.gBrowser.selectedBrowser.getBoundingClientRect().top<8")
+        js("hoverFloat(2)")
+        wait(js,"q('#navigator-toolbox').getBoundingClientRect().top>=-1")
+        print("PASS compact overlay and hover reveal")
         js("q('#float-roll').click()")
         wait(js,"f.outerHeight<100 && q('#browser').inert")
         js("q('#float-roll').click()")
@@ -47,6 +54,33 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as t,
         wait(js,"latest()?.document.querySelectorAll('.float-tile').length>=2")
         js("window.f=latest()")
         time.sleep(.25)
+        wait(js,"m.floatBrowser(source)?.hasLayers")
+        js("""window.noteTile=()=>[...f.document.querySelectorAll('.float-tile')].find(b=>b.card===n);
+          window.wheelNote=deltaY=>{
+            const r=noteTile().getBoundingClientRect();
+            noteTile().dispatchEvent(new f.WheelEvent('wheel',{deltaY,bubbles:true,
+              clientX:r.left+r.width/2,clientY:r.top+r.height/2}));
+          };
+          wheelNote(-3000);wheelNote(-100);wheelNote(-100)""")
+        assert js("return q('#float-view').hasAttribute('data-full')&&!q('#float-detail textarea')&&noteTile().clientWidth>=q('#float-view').clientWidth-3")
+        js("wheelNote(100);q('#float-tools button:first-child').click()")
+        assert js("return !q('#float-view').hasAttribute('data-full') && JSON.stringify(m.camera())===cam")
+        js("""window.dragCanvas=(x,y,dx,dy)=>{
+            const mouse=(type,x,y,buttons=0)=>f.synthesizeMouseEvent(type,x,y,{button:0,buttons,clickCount:1});
+            mouse("mousemove",x,y);mouse("mousedown",x,y,1);
+            mouse("mousemove",x+dx,y+dy,1);mouse("mouseup",x+dx,y+dy);
+          };
+          const r=q('#float-view').getBoundingClientRect();
+          dragCanvas(r.left+4,r.top+4,r.width-10,r.height-10)""")
+        assert js("return f.document.querySelectorAll('[data-picked]').length===2")
+        js("""window.startX=n.x;window.webX=m.board().find(b=>b.t===source).x;
+          const r=noteTile().getBoundingClientRect();dragCanvas(r.left+20,r.top+10,38,15)""")
+        assert js("return startX!==n.x && Math.abs((n.x-startX)-(m.board().find(b=>b.t===source).x-webX))<1")
+        js("""q('#float-tools button:first-child').click();window.startWidth=n.w;
+          const r=noteTile().handle.getBoundingClientRect();dragCanvas(r.right-6,r.bottom-6,-35,-25)""")
+        assert js("return n.w<startWidth && JSON.stringify(m.camera())===cam")
+        print("PASS Float marquee, mixed move and note resize")
+        print("PASS note align and maximize without opening editor")
         assert js("""const s=q('#float-scene'),old=s.style.transform;
           q('#float-view').dispatchEvent(new f.WheelEvent('wheel',{deltaY:120,bubbles:true}));
           return old!==s.style.transform&&JSON.stringify(m.camera())===cam""")

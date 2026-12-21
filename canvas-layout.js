@@ -75,6 +75,13 @@
     if(moved.length) m.canvasItems.change();
     m.save();
   }
+  m.moveBoxes=(changes)=>{
+    const all=m.board(),local=new Set(m.noteBoxes());
+    if(!changes.length||!changes.every(b=>b.item?local.has(b.t):all.some(a=>a.t===b.t&&!a.locked)))return false;
+    saveLayout(all,changes);
+    m.redrawBoard();
+    return true;
+  };
   function revert() {
     const space=m.activeSpace(),state=undo.get(space);
     if (!state) return;
@@ -97,12 +104,15 @@
   }
   function fit(list=[...visible(),...m.noteBoxes()]) {
     if (!list.length) return;
+    m.rememberView();
+    m.restoreCamera(m.fitBounds(list,deck.clientWidth,deck.clientHeight));
+  }
+  m.fitBounds=(list,width,height)=>{
     const x=Math.min(...list.map(b=>b.x)),y=Math.min(...list.map(b=>b.y));
     const w=Math.max(...list.map(b=>b.x+b.w))-x,h=Math.max(...list.map(b=>b.y+b.h))-y;
-    const zoom=Math.max(m.minimumZoom,Math.min(1,(deck.clientWidth-64)/w,(deck.clientHeight-64)/h));
-    m.rememberView();
-    m.restoreCamera({x:x+(w-deck.clientWidth/zoom)/2,y:y+(h-deck.clientHeight/zoom)/2,zoom});
-  }
+    const zoom=Math.max(m.minimumZoom,Math.min(1,(width-64)/w,(height-64)/h));
+    return {x:x+(w-width/zoom)/2,y:y+(h-height/zoom)/2,zoom};
+  };
   m.organize=()=>{
     m.closeOverview();
     saveLayout(m.board(),m.board(true));
@@ -318,7 +328,15 @@
     if (y!=null) gy.style.top=(y-view.y)*view.zoom+"px";
   };
   m.placing=()=>!!drag;
-  function axis(name,size,delta,zoom,guide) {
+  m.moveDelta=(d,x,y,z,shift,gx,gy)=>{
+    const snapping=snap()&&!shift;
+    return {
+      dx:snapping?axis(d,"x","w",x/z,z,gx):x/z,
+      dy:snapping?axis(d,"y","h",y/z,z,gy):y/z,
+      snapping
+    };
+  };
+  function axis(drag,name,size,delta,zoom,guide){
     const anchor=drag.anchor;
     let best=8/zoom,adjust=0,line;
     for (const other of drag.rest) {
@@ -329,27 +347,31 @@
         }
       }
     }
-    guide.hidden=line==null;
+    if(guide)guide.hidden=line==null;
     if (line==null) return Math.round((anchor[name]+delta)/grid)*grid-anchor[name];
-    guide.style[name==="x"?"left":"top"]=(line-drag.view[name])*zoom+"px";
+    if(guide)guide.style[name==="x"?"left":"top"]=(line-drag.view[name])*zoom+"px";
     return delta+adjust;
   }
   const marquee=m.el(surface,"div",null,"canvas-marquee");
   marquee.hidden=true;
-  function selectArea(d,e){
+  m.selectionRect=(d,e)=>{
     const r=d.rect;
     const endX=Math.max(r.left,Math.min(r.right,e.clientX));
     const endY=Math.max(r.top,Math.min(r.bottom,e.clientY));
     const x=Math.min(d.x,endX),y=Math.min(d.y,endY);
     const w=Math.abs(d.x-endX),h=Math.abs(d.y-endY);
-    if(marquee.hidden && Math.hypot(w,h)<5)return;
-    marquee.hidden=false;
-    suppress=true;
-    Object.assign(marquee.style,{left:x-r.left+"px",top:y-r.top+"px",width:w+"px",height:h+"px"});
     const next=new Set(d.add?d.previous:[]);
     for(const {t,rect} of d.targets){
       if(x<rect.right && x+w>rect.left && y<rect.bottom && y+h>rect.top)next.add(t);
     }
+    return {x,y,w,h,next};
+  };
+  function selectArea(d,e){
+    const {rect:r}=d,{x,y,w,h,next}=m.selectionRect(d,e);
+    if(marquee.hidden && Math.hypot(w,h)<5)return;
+    marquee.hidden=false;
+    suppress=true;
+    Object.assign(marquee.style,{left:x-r.left+"px",top:y-r.top+"px",width:w+"px",height:h+"px"});
     selected.clear();
     for(const t of next)selected.add(t);
     for(const {t,node} of d.targets)node.toggleAttribute("data-picked",selected.has(t));
@@ -428,10 +450,9 @@
       suppress=true;
     }
     const z=d.view.zoom;
-    const snapping=snap() && !e.shiftKey;
-    guides.hidden=!snapping;
-    d.dx=snapping?axis("x","w",x/z,z,gx):x/z;
-    d.dy=snapping?axis("y","h",y/z,z,gy):y/z;
+    const delta=m.moveDelta(d,x,y,z,e.shiftKey,gx,gy);
+    guides.hidden=!delta.snapping;
+    d.dx=delta.dx;d.dy=delta.dy;
     for (const node of d.nodes) {
       node.setAttribute("data-placing","");
       const scale=node.note?1:z;

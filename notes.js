@@ -724,6 +724,47 @@
   window.addEventListener("CardFlowsChanged",()=>{dirty=true;});
   m.panNotes=offset=>{if(!layer.hidden) plane.style.translate=offset;};
   let moved=false;
+  m.dragBounds=(original,n,view,targets,resize,dx,dy,mx,my,p,minWidth=260,minHeight=180)=>{
+    function axis(key,size,delta,min,direction){
+      if(resize && !direction) return [original[size],null];
+      const sign=direction||1;
+      const fixed=original[key]+(sign<0?original[size]:0);
+      const v=original[resize?size:key]+sign*delta/view.zoom;
+      const bound=value=>Math.max(resize?min:-Infinity,Math.round(value));
+      if(p.shiftKey || !Services.prefs.getBoolPref("cardbrowser.gridSnap",true)) return [bound(v),null];
+      let best=7/view.zoom,result=Math.round(v/32)*32,guide=null;
+      for(const other of targets){
+        for(const edge of [other[key],other[key]+other[size]]){
+          for(const offset of resize?[fixed]:[0,original[size]]){
+            const candidate=sign*(edge-offset);
+            const distance=Math.abs(candidate-v);
+            if(distance<best && (!resize || candidate>=min)){
+              best=distance;result=candidate;guide=edge;
+            }
+          }
+        }
+      }
+      return [bound(result),guide];
+    }
+    const ratio=n.asset?.ratio,bar=n.frameless?0:44;
+
+    let [x,gx]=axis("x","w",mx,ratio?160:minWidth,dx);
+    let [y,gy]=axis("y","h",my,ratio?Math.round(160/ratio)+bar:minHeight,dy);
+    if(resize){
+      if(ratio){
+        // Keep the opposite corner fixed, or the opposite edge's midpoint.
+        if(!dx || (dy && Math.abs(my)>Math.abs(mx))){
+          x=Math.max(160,Math.round((y-bar)*ratio));
+          gx=null;
+        } else gy=null;
+        y=Math.round(x/ratio)+bar;
+      }
+      return {w:x,h:y,gx,gy,
+      x:original.x+Math.round((original.w-x)*(1-dx)/2),
+      y:original.y+Math.round((original.h-y)*(1-dy)/2)};
+    }
+    return {x,y,gx,gy};
+  };
   function resizeHandles(node,n){
     for(const side of ["n","ne","e","se","s","sw","w","nw"]){
       const grip=el(node,"div",null,"note-grip");
@@ -749,44 +790,8 @@
         if(p.pointerId!==e.pointerId) return;
         if(!moved && Math.hypot(p.clientX-e.clientX,p.clientY-e.clientY)<4) return;
         moved=true;
-        function axis(key,size,delta,min,direction){
-          if(resize && !direction) return [original[size],null];
-          const sign=direction||1;
-          const fixed=original[key]+(sign<0?original[size]:0);
-          const v=original[resize?size:key]+sign*delta/view.zoom;
-          const bound=value=>Math.max(resize?min:-Infinity,Math.round(value));
-          if(p.shiftKey || !Services.prefs.getBoolPref("cardbrowser.gridSnap",true)) return [bound(v),null];
-          let best=7/view.zoom,result=Math.round(v/32)*32,guide=null;
-          for(const other of targets){
-            for(const edge of [other[key],other[key]+other[size]]){
-              for(const offset of resize?[fixed]:[0,original[size]]){
-                const candidate=sign*(edge-offset);
-                const distance=Math.abs(candidate-v);
-                if(distance<best && (!resize || candidate>=min)){
-                  best=distance;result=candidate;guide=edge;
-                }
-              }
-            }
-          }
-          return [bound(result),guide];
-        }
-        const ratio=n.asset?.ratio,bar=n.frameless?0:44;
-        const mx=p.clientX-e.clientX,my=p.clientY-e.clientY;
-        let [x,gx]=axis("x","w",mx,ratio?160:260,dx);
-        let [y,gy]=axis("y","h",my,ratio?Math.round(160/ratio)+bar:180,dy);
-        if(resize){
-          if(ratio){
-            // Keep the opposite corner fixed, or the opposite edge's midpoint.
-            if(!dx || (dy && Math.abs(my)>Math.abs(mx))){
-              x=Math.max(160,Math.round((y-bar)*ratio));
-              gx=null;
-            } else gy=null;
-            y=Math.round(x/ratio)+bar;
-          }
-          n.w=x;n.h=y;
-          n.x=original.x+Math.round((original.w-x)*(1-dx)/2);
-          n.y=original.y+Math.round((original.h-y)*(1-dy)/2);
-        } else {n.x=x;n.y=y;}
+        const {gx,gy,...bounds}=m.dragBounds(original,n,view,targets,resize,dx,dy,p.clientX-e.clientX,p.clientY-e.clientY,p);
+        Object.assign(n,bounds);
         m.resizeGuides(view,gx,gy);
         m.redrawBoard();
       };
