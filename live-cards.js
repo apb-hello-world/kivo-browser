@@ -1091,8 +1091,8 @@
       front.w>=width-1 && cardHeight(active,height)>=height-1;
     const pageView=maximized || !!covered;
     deck.toggleAttribute("data-page-view",pageView);
-    deck.style.setProperty("--dot-x",Math.round(-camera*zoom)%20+"px");
-    deck.style.setProperty("--dot-y",Math.round(-(canvas?.y||0)*zoom)%20+"px");
+    gridClip.hidden=!show || pageView || !!overview || !!itemFocus?.maximized;
+    positionGrid(camera,canvas?.y??0,zoom);
     model.showSelection(show && !overview && !pageView && !itemFocus?.maximized && !model.peek);
     model.drawNotes(covered?null:noteView,itemFocus);
     sleepLayer.style.removeProperty("translate");
@@ -1200,11 +1200,15 @@
     const inline=current && target.has(active) && !current.bar.hidden && zoom===1 &&
       Math.abs(current.x)<1 && Math.abs(current.box.y)<1;
     viewSwitch.hidden=!show || !!overview || !!model.peek;
-    if (inline) {
+    const itemHeader=itemFocus?.maximized && surface.querySelector("#canvas-notes .canvas-note[data-full]:not([data-plain]) > header");
+    if (itemHeader) {
+      if(viewSwitch.parentNode!==itemHeader)itemHeader.append(viewSwitch);
+    } else if (inline && !itemFocus) {
       if (viewSwitch.parentNode!==current.bar) current.close.before(viewSwitch);
     } else if (viewSwitch.parentNode!==surface) surface.append(viewSwitch);
-    pageButton.setAttribute("aria-pressed",String(pageView));
-    canvasButton.setAttribute("aria-pressed",String(!pageView));
+    const fitted=pageView || !!itemFocus?.maximized;
+    pageButton.setAttribute("aria-pressed",String(fitted));
+    canvasButton.setAttribute("aria-pressed",String(!fitted));
     if (keep.length) timer=setTimeout(()=>{
       gBrowser.cardBrowsers=[...target].map(t=>t.linkedBrowser);
       for (const t of keep) detach(t,panels.get(t));
@@ -1271,6 +1275,7 @@
           canvas.y>batch.minY && canvas.y<batch.maxY) {
         const offset=dx*batch.zoom+"px "+dy*batch.zoom+"px";
         deck.style.translate=offset;
+        positionGrid(canvas.x,canvas.y,batch.zoom);
         model.panLines(offset);
         model.panNotes(offset);
         if (sleepers.size) sleepLayer.style.translate=offset;
@@ -1284,6 +1289,18 @@
   // Capture on a stable chrome element. The card under the initial press can
   // slide entirely out of view and be detached before the pointer is released.
   const surface=deck.parentElement;
+  // Keep the grid clipped to the viewport, independent of the translated
+  // card deck. One extra tile per edge covers any signed phase offset.
+  const gridClip=model.el(surface,"div",null,"canvas-grid-clip");
+  gridClip.hidden=true;
+  gridClip.setAttribute("aria-hidden","true");
+  surface.prepend(gridClip);
+  const grid=model.el(gridClip,"div");
+  const pitch=20;
+  grid.style.setProperty("--grid-step",pitch+"px");
+  function positionGrid(x,y,zoom){
+    grid.style.translate=Math.round(-x*zoom)%pitch+"px "+Math.round(-y*zoom)%pitch+"px";
+  }
   const viewSwitch=model.el(surface,"div",null,"view-switch");
   viewSwitch.hidden=true;
   viewSwitch.setAttribute("role","group");
@@ -1297,15 +1314,20 @@
     // Selecting another card clears the old return view during TabSelect.
     if (previous) returnView={t,canvas:previous};
   }
-  const pageButton=button(viewSwitch,"Page","Fit selected page",()=>openPage(gBrowser.selectedTab));
+  const pageButton=button(viewSwitch,"Page","Fit selected page",()=>{
+    const focus=focusedItem();
+    if(focus)focusItem(focus.item,focus.x,focus.y,true);
+    else openPage(gBrowser.selectedTab);
+  });
   model.showLibraryCanvas=()=>{
     if (!available() || canvas?.zoom<1) return;
     endEditing();
     const t=gBrowser.selectedTab;
-    const box=model.board().find(b=>b.t===t);
+    const item=focusedItem()?.item;
+    const box=item || model.board().find(b=>b.t===t);
     if (!box) return;
     const zoom=.35;
-    const next=returnView?.t===t ? returnView.canvas : {
+    const next=!item && returnView?.t===t ? returnView.canvas : {
       zoom,x:box.x+(box.w-deck.clientWidth/zoom)/2,
       y:box.y+(box.h-deck.clientHeight/zoom)/2
     };
