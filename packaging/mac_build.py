@@ -2,6 +2,11 @@
 from pathlib import Path
 import json, plistlib, subprocess, zipfile, re, shutil, os
 run=subprocess.check_call
+import argparse, mac_sign
+parser=argparse.ArgumentParser()
+parser.add_argument("--developer-id",action="store_true")
+args=parser.parse_args()
+signer=mac_sign.identity() if args.developer_id else None
 app=Path('Kivo.app')
 if app.exists(): raise FileExistsError(app)
 run(['ditto','../ARM.app',app])
@@ -71,7 +76,11 @@ for base in (r,r/'browser'):
             for f in Path('assets').iterdir():dst.write(f,'chrome/browser/content/browser/'+f.name)
     os.replace(base/'new.ja',jar)
 if hooks: raise ValueError(list(hooks))
-run(['clang','-arch','arm64','-fobjc-arc','-framework','Foundation','mac_launcher.m','-o',c/'MacOS/Kivo'])
-run(['codesign','--force','--deep','--sign','-',app])
+flags=['-DKIVO_TEAM="'+signer[1]+'"'] if signer else []
+run(['clang','-arch','arm64',*flags,'-fobjc-arc','-framework','Foundation','mac_launcher.m','-o',c/'MacOS/Kivo'])
+if signer:
+    mac_sign.sign(app,signer)
+else:
+    run(['codesign','--force','--deep','--sign','-',app])
 run(['codesign','--verify','--deep','--strict',app])
 run(['file',c/'MacOS/Kivo',c/'MacOS/firefox'])

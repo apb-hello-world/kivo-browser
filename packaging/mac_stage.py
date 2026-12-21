@@ -1,6 +1,7 @@
 """Queue a locally built preview on the Mac. Never use for untrusted artifacts."""
 from pathlib import Path
 from subprocess import check_call
+import mac_sign
 import fcntl
 import os
 import tempfile
@@ -22,6 +23,9 @@ def stage(parent):
         new=Path(tmp)/'Kivo.app'
         check_call(['ditto','Kivo.app',new])
         check_call(['codesign','--verify','--deep','--strict','-R=identifier "day.aterrible.kivo.preview"',new])
+        team=mac_sign.signed_team(target)
+        candidate=mac_sign.signed_team(new)
+        if team or candidate:mac_sign.verify(new,team or candidate)
         fd=os.open(queue,os.O_RDONLY)
         try:
             fcntl.flock(fd,fcntl.LOCK_EX)

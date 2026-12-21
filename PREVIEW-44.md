@@ -48,6 +48,20 @@ The sidebar checks every 15 seconds. Restart now waits for exit and relaunches t
 
 Windows-specific global hotkeys and the Windows MCP bridge are outside this build.
 
+## Developer ID local testing
+
+For a Developer ID preview, use a fresh build directory ending in .noindex.
+Run `python3 mac_build.py --developer-id` on the Mac with one valid Developer
+ID Application identity in the login keychain. Approve signing only for this
+build. No key export is required. Inspect the signing inventory and run
+`python3 canvas_paste_test.py` and the isolated trust tests before staging.
+Run `python3 mac_stage.py` from the verified build directory. After switching,
+the signed launcher and staging tool require a matching Developer ID team.
+Future updates to that installation must use the signed build command too.
+
+This is a local test build. Notarize and test Gatekeeper separately before
+external distribution.
+
 ## Mac tester and release signing checklist
 
 The current launcher and staging queue are for locally built previews only.

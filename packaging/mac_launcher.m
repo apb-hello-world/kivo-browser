@@ -39,7 +39,11 @@ static void apply(NSString *app, NSString *exe) {
     if (version.length!=14 || build(app).length!=14 || [version compare:build(app)]!=NSOrderedDescending || running(exe)) return;
     NSTask *verify=[NSTask new];
     verify.launchPath=@"/usr/bin/codesign";
-    verify.arguments=@[@"--verify",@"--deep",@"--strict",@"-R=identifier \"day.aterrible.kivo.preview\"",next];
+    NSString *requirement=@"-R=identifier \"day.aterrible.kivo.preview\"";
+#ifdef KIVO_TEAM
+    requirement=[requirement stringByAppendingFormat:@" and anchor apple generic and certificate leaf[subject.OU] = \"%s\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists", KIVO_TEAM];
+#endif
+    verify.arguments=@[@"--verify",@"--deep",@"--strict",requirement,next];
     if (![verify launchAndReturnError:nil]) return;
     [verify waitUntilExit];
     if (verify.terminationStatus || running(exe)) return;
