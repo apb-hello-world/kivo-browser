@@ -8,7 +8,7 @@
   const latest=new WeakMap(), seen=new WeakMap();
   let connected=false,queued=false,last="",placeholder;
   const allTabs=()=>m.spaces.flatMap(w=>w.flows.flatMap(f=>f.tabs));
-  const url=t=>t.linkedBrowser?.currentURI?.spec||"about:blank";
+  const url=t=>(m.floatBrowser?.(t)??t.linkedBrowser)?.currentURI?.spec||"about:blank";
   const blank=s=>["about:blank","about:newtab","about:home"].includes(s);
   const prefs=Services.prefs;
   const portable=/^cardbrowser\.(?:autoConnect|cardsWidth|confirmClose|fly\.appearance|followCard|frameTheme|gridSnap|navigation\.(?:behavior|side)|peek\.(?:external|shift)|preparePan|settings\.v1|showConnections|sleepMinutes|snap|snapshotCount|startup|windowWidth|zoomToFlows)$/;
@@ -299,10 +299,14 @@
     if(!connected || m.applyingStorage || !web?.isTopLevel || !uri?.spec) return;
     const t=gBrowser.getTabForBrowser(browser);
     if(!t || t.kivoTemporary || t.hasAttribute("pending")) return;
+    if(m.floatBrowser?.(t))return;
     if(t===placeholder && !blank(uri.spec)) {
       placeholder=null;
       m.insert(t,m.current());
     }
+    recordLocation(t,uri);
+  }};
+  function recordLocation(t,uri){
     if(!m.find(t) || seen.get(t)===uri.spec) return;
     seen.set(t,uri.spec);
     const previous=latest.get(t);
@@ -311,10 +315,22 @@
     latest.set(t,{url:uri.spec,title:same?previous.title:uri.spec,
       home:previous?.home||destination(uri.spec),visitedAt:same?previous.visitedAt:Date.now()});
     m.storageChanged();
-  }};
+  }
+  m.recordFloatLocation=(t,browser)=>{
+    if(!connected||m.applyingStorage||!t.isConnected||t.closing||!browser?.currentURI)return;
+    const uri=browser.currentURI;
+    if(!uri.schemeIs("http")&&!uri.schemeIs("https"))return;
+    recordLocation(t,uri);
+    const p=latest.get(t);
+    if(p?.url===uri.spec && browser.contentTitle && p.title!==browser.contentTitle){
+      p.title=browser.contentTitle;
+      m.storageChanged();
+    }
+  };
   gBrowser.tabContainer.addEventListener("TabAttrModified",e=>{
     if(!connected || m.applyingStorage || !e.detail.changed.some(k=>k==="label" || k==="image")) return;
     const t=e.target, p=latest.get(t);
+    if(m.floatBrowser?.(t))return;
     if(e.detail.changed.includes("image")) m.storageChanged();
     if(p && !t.hasAttribute("pending") && p.url===url(t) && t.label) {
       p.title=t.label;

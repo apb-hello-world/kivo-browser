@@ -45,6 +45,11 @@
       w.focus();
       if(url==="about:blank"){if(!w.document.documentElement.hasAttribute("float-board"))w.gURLBar?.select();}
       else if(w.gBrowser?.selectedBrowser&&m.context(w.gBrowser.selectedTab)===(params.userContextId||0)){
+        // External links must not navigate a borrowed card.
+        if(w.kivoSelectIndependent?.()===false){launch(url,params,{external:true});return;}
+        if(m.context(w.gBrowser.selectedTab)!==(params.userContextId||0)){
+          return m.openFloat(url,params,destination);
+        }
         w.kivoReturnToPage?.();
         URILoadingHelper.openLinkIn(w,url,"current",{...params,targetBrowser:w.gBrowser.selectedBrowser});
       }else{
@@ -59,11 +64,138 @@
   const extras=new Set();
   m.floatViews=extras;
   window.addEventListener("unload",()=>{for(const w of extras)if(!w.closed)w.close();},{once:true});
-  m.canFloatPage=t=>/^https?:\/\//i.test(t?.linkedBrowser?.currentURI?.spec);
+  // One live document per source tab. Only an explicit card action transfers it.
+  const loans=new Map();
+  const liveEnabled=Services.prefs.getBoolPref("cardbrowser.float.liveCards",false);
+  m.floatBrowser=t=>loans.get(t)?.tab.linkedBrowser;
+  const sourceBrowser=t=>m.floatBrowser(t)??t?.linkedBrowser;
+  const canLend=t=>liveEnabled && m.canFloatPage(t) && m.find(t) && !t.closing &&
+    !t.hasAttribute("pending") && !t.hasAttribute("busy") && !t.pinned && !t.splitview &&
+    !m.group(t) && !t.pictureinpicture && t.linkedPanel && t.linkedBrowser.isRemoteBrowser;
+  m.returnLivePage=t=>loans.get(t)?.restore();
+  function returnAll(){
+    for(const loan of [...loans.values()])loan.restore();
+  }
+  if(liveEnabled){
+    window.addEventListener("close",e=>{if(e.target===document||e.target===window)returnAll();},true);
+    window.addEventListener("beforeunload",e=>{if(e.target===document)returnAll();},true);
+    document.getElementById("urlbar-container")?.addEventListener("focusin",()=>m.returnLivePage(gBrowser.selectedTab),true);
+    window.addEventListener("unload",e=>{if(e.target===document)returnAll();},true);
+    gBrowser.tabContainer.addEventListener("TabClose",e=>m.returnLivePage(e.target),true);
+    gBrowser.tabContainer.addEventListener("TabSelect",e=>m.returnLivePage(e.target),true);
+  }
+  function liveSession(w,changed){
+    const gb=w.gBrowser,owned=new Map();
+    w.kivoSelectIndependent=()=>{
+      if(!owned.has(gb.selectedTab))return;
+      const independent=gb.tabs.find(t=>!t.closing&&!owned.has(t));
+      if(!independent)return false;
+      gb.selectedTab=independent;
+      return true;
+    };
+    gb.tabpanels.addEventListener("mousedown",e=>{
+      if(!e.target.closest?.(".float-live"))return;
+      const tab=gb.getTabForBrowser(e.target);
+      if(owned.has(tab)&&gb.selectedTab!==tab)gb.selectedTab=tab;
+    },true);
+    function restoreAll(){
+      for(const loan of [...owned.values()])loan.restore(w.closed);
+      return !owned.size;
+    }
+    // Restore before Gecko tears down its tab listeners. A programmatic
+    // window.close() can bypass the chrome close event.
+    const close=w.close.bind(w);
+    w.close=()=>{if(restoreAll())close();};
+    w.addEventListener("close",e=>{
+      if((e.target===w.document||e.target===w)&&!restoreAll())e.preventDefault();
+    },true);
+    w.addEventListener("beforeunload",e=>{if(e.target===w.document)restoreAll();},true);
+    w.addEventListener("unload",e=>{if(e.target===w.document)restoreAll();},true);
+    gb.tabContainer.addEventListener("TabClose",e=>owned.get(e.target)?.restore(true),true);
+    gb.addTabsProgressListener({onLocationChange(browser,progress){
+      if(!progress?.isTopLevel)return;
+      const loan=owned.get(gb.getTabForBrowser(browser));
+      if(loan&&!loan.swapping)m.recordFloatLocation(loan.source,browser);
+    }});
+    async function snapshot(browser,cover){
+      if(privateWindow || !browser.hasLayers)return;
+      try{
+        const scale=Math.min(.6,900/Math.max(1,browser.clientWidth),640/Math.max(1,browser.clientHeight));
+        const bitmap=await browser.drawSnapshot(0,0,0,0,scale*browser.fullZoom,"#fff",true);
+        if(!bitmap)return;
+        try{
+          if(!cover.isConnected)return;
+          const canvas=document.createElement("canvas");
+          canvas.width=bitmap.width;canvas.height=bitmap.height;
+          canvas.getContext("bitmaprenderer").transferFromImageBitmap(bitmap);
+          cover.prepend(canvas);
+        }finally{bitmap.close();}
+      }catch{} // A background tab may have no painted frame.
+    }
+    function take(source){
+      const prior=loans.get(source);
+      if(prior?.host===w)return prior.tab;
+      if(!canLend(source))return null;
+      if(prior && !prior.restore())return null;
+      if(!source.linkedBrowser.browsingContext || source.linkedBrowser.browsingContext.currentWindowGlobal?.hasActivePeerConnections())return null;
+      const original=source.linkedBrowser;
+      const tab=gb.addWebTab("about:blank",{userContextId:m.context(source),
+        preferredRemoteType:original.remoteType,initialBrowsingContextGroupId:original.browsingContext.group.id,
+        skipLoad:true,skipAnimation:true});
+      const cover=document.createElement("button");
+      cover.className="float-away";
+      const hint=document.createElement("span");
+      hint.textContent="Open in Float · Bring back here";
+      cover.append(hint);
+      snapshot(original,cover);
+      cover.onclick=()=>m.returnLivePage(source);
+      const loan={source,tab,host:w,swapping:true,restore};
+      function restore(closing=false){
+        if(loan.swapping||!owned.has(tab))return false;
+        loan.swapping=true;
+        try{
+          m.recordFloatLocation(source,tab.linkedBrowser);
+          gBrowser.swapBrowsers(source,tab);
+        }catch(error){
+          loan.swapping=false;
+          console.error("Float return failed",error);
+          return false;
+        }
+        loans.delete(source);owned.delete(tab);cover.remove();
+        m.recordFloatLocation(source,original);
+        gBrowser.setTabTitle(source);
+        if(!closing && !tab.closing){
+          gb.removeTab(tab,{animate:false,skipSessionStore:true});
+          changed();
+        }
+        m.redrawBoard();
+        return true;
+      }
+      loans.set(source,loan);owned.set(tab,loan);
+      try{
+        gb.swapBrowsers(tab,source);
+      }catch(error){
+        loans.delete(source);owned.delete(tab);
+        gb.removeTab(tab,{animate:false,skipSessionStore:true});
+        console.error("Float transfer failed",error);
+        return null;
+      }
+      loan.swapping=false;
+      original.closest(".browserContainer").append(cover);
+      tab.linkedBrowser.addEventListener("DOMTitleChanged",()=>{
+        if(owned.has(tab)&&!loan.swapping)m.recordFloatLocation(source,tab.linkedBrowser);
+      });
+      gb.setTabTitle(tab);
+      m.redrawBoard();
+      return tab;
+    }
+    return {take,owned,lookup:t=>loans.get(t)?.host===w?loans.get(t).tab:null};
+  }
+  m.canFloatPage=t=>/^https?:\/\//i.test(sourceBrowser(t)?.currentURI?.spec);
   m.floatPage=(t,host=window)=>{
     if(!m.canFloatPage(t)||!m.find(t))return;
     const userContextId=m.context(t);
-    launch(t.linkedBrowser.currentURI.spec,{userContextId,
+    launch(sourceBrowser(t).currentURI.spec,{userContextId,
       triggeringPrincipal:Services.scriptSecurityManager.createNullPrincipal({userContextId,privateBrowsingId:privateWindow?1:0})},
       {source:t},host);
   };
@@ -108,7 +240,7 @@
       menu.firstChild.focus();
     };
   }
-  function setupBoard(w,spec,grip,openPage,camera){
+  function setupBoard(w,spec,grip,openPage,camera,session){
     const doc=w.document,items=m.canvasItems;
     function el(parent,tag,text=""){
       const node=doc.createElement(tag);node.textContent=text;parent.append(node);return node;
@@ -165,6 +297,38 @@
       return web.concat(items.all().filter(n=>!n.archived&&items.itemFlow(n)===spec.flow)
         .map(t=>({t,item:true,x:t.x,y:t.y,w:t.w,h:t.h})));
     }
+    const deck=w.gBrowser.tabpanels;
+    const resize=session?new w.ResizeObserver(()=>{if(panel.isConnected)project();}):null;
+    const mounted=new Set();
+    function project(){
+      if(!session)return;
+      const visible=new Set(),browsers=[];
+      if(!opened && z>=.35)for(const b of boxes){
+        const tab=!b.item&&session.lookup(b.t);
+        if(!tab)continue;
+        const left=x+b.x*z,top=y+b.y*z;
+        if(left>=panel.clientWidth || top>=panel.clientHeight || left+b.w*z<=0 || top+b.h*z<=0)continue;
+        const frame=doc.getElementById(tab.linkedPanel);
+        if(!frame)continue;
+        const offset=Math.max(28,34*z);
+        m.placeWebPanel(frame,(left+2)/z,(top+offset)/z,b.w-4/z,Math.max(1,b.h-(offset+2)/z));
+        frame.style.setProperty("--canvas-scale",z);
+        frame.classList.add("float-live","split-view-panel-active");
+        visible.add(frame);browsers.push(tab.linkedBrowser);
+      }
+      for(const frame of mounted)if(!visible.has(frame))frame.classList.remove("float-live","split-view-panel-active");
+      mounted.clear();
+      for(const frame of visible)mounted.add(frame);
+      deck.inert=!visible.size;
+      deck.toggleAttribute("float-project",!!visible.size);
+      w.gBrowser.cardBrowsers=browsers;
+      for(const {tab} of session.owned.values()){
+        const b=tab.linkedBrowser;
+        if(!b?.isConnected)continue;
+        const active=!doc.hidden && browsers.includes(b);
+        if(b.docShellIsActive!==active)b.docShellIsActive=active;
+      }
+    }
     function paint(){
       // Draw at display resolution. Scaling the border with the scene
       // makes a thin edge disappear at fractional zoom levels.
@@ -177,6 +341,7 @@
           width:Math.max(2,Math.round(b.w*z))+"px",height:Math.max(2,Math.round(b.h*z))+"px",
           borderRadius:Math.max(3,Math.min(18,18*z))+"px"});
       }
+      project();
       fit.title="Fit canvas · "+Math.round(z*100)+"%";
     }
     function reset(){
@@ -200,7 +365,9 @@
       create.hidden=!spec.flow||m.owner(spec.flow)!==m.activeSpace();
       grip.textContent=label();
       boxes=contents();
-      const next=JSON.stringify(boxes.map(b=>[b.x,b.y,b.w,b.h,b.item?b.t.id:m.identity(b.t),b.t.title,b.t.body?.slice(0,1600),b.t.label,b.t.linkedBrowser?.currentURI?.spec]));
+      const next=JSON.stringify(boxes.map(b=>[b.x,b.y,b.w,b.h,b.item?b.t.id:m.identity(b.t),
+        b.t.title,b.t.body?.slice(0,1600),b.t.label,sourceBrowser(b.t)?.currentURI?.spec,
+        !b.item&&!!session?.lookup(b.t),!b.item&&!!session&&!!canLend(b.t)]));
       if(next===signature)return;
       signature=next;scene.replaceChildren();
       panel.toggleAttribute("empty",!boxes.length);
@@ -217,7 +384,15 @@
           tile.onclick=()=>open(t);
         }else{
           tile.disabled=!m.canFloatPage(t);
-          el(tile,"span",tile.disabled?"Open in Kivo":t.linkedBrowser.currentURI.prePath);
+          el(tile,"span",tile.disabled?"Open in Kivo":sourceBrowser(t).currentURI.prePath);
+          if(session && !session.lookup(t) && canLend(t)){
+            const activate=el(tile,"span","Use live page");
+            activate.className="float-activate";
+            activate.onclick=e=>{
+              e.stopPropagation();
+              if(session.take(t)){signature="";render();}
+            };
+          }
           tile.onclick=()=>openPage(t);
         }
       }
@@ -231,11 +406,11 @@
     function overview(){
       clearEditor();
       opened=null;refresh=null;grip.textContent=label();
-      detail.hidden=true;scene.hidden=fit.hidden=false;
+      detail.hidden=true;scene.hidden=fit.hidden=false;project();
       render();
     }
     function open(n){
-      opened=n;add.hidden=create.hidden=true;
+      opened=n;project();add.hidden=create.hidden=true;
       grip.textContent=m.noteTitle(n);scene.hidden=fit.hidden=true;
       clearEditor();detail.hidden=false;
       if(n.asset){picture(detail,n);return;}
@@ -284,6 +459,7 @@
       panel.setPointerCapture(e.pointerId);x=drag.left+dx;y=drag.top+dy;paint();
     };
     panel.onpointerup=panel.onpointercancel=()=>drag=null;
+    resize?.observe(panel);
     if(spec.item)open(spec.item);
     else {
       overview();
@@ -296,7 +472,12 @@
         refresh?.();
       }else if(!drag)render();
     },750);
-    return ()=>{w.clearInterval(refreshTimer);clearEditor();panel.remove();tools.remove();picker.remove();return {x,y,z};};
+    return ()=>{
+      resize?.disconnect();
+      if(session){opened=true;project();}
+      w.clearInterval(refreshTimer);clearEditor();panel.remove();tools.remove();picker.remove();
+      return {x,y,z};
+    };
   }
   function setup(w,blank,spec){
     if(spec)w.addEventListener("unload",()=>extras.delete(w),{once:true});
@@ -361,6 +542,14 @@
       :root[float-compact]:not([float-board]) #float-origin {display:block;flex:8;color:#bcd0e8;-moz-window-dragging:drag;}
       :root[float-board] #float-grip {font-size:13px;gap:6px;}
       #float-view {position:absolute;inset:0;z-index:2;overflow:hidden;background:radial-gradient(#435169 1px,transparent 1px) 0 0/20px 20px #0b1220;color:#e3edff;font:14px system-ui;cursor:grab;}
+      #float-scene .float-activate {background:#27524f;color:#89ffe5;padding:7px 12px;margin-inline:12px;border-radius:7px;}
+      #tabbrowser-tabpanels[float-project] {position:relative;z-index:3;pointer-events:none;background:transparent!important;}
+      #tabbrowser-tabpanels[float-project] > :not(.float-live) {visibility:hidden!important;}
+      #tabbrowser-tabpanels[float-project] > .float-live {
+        position:absolute!important;inset:0 auto auto 0!important;visibility:visible!important;pointer-events:auto;
+        width:var(--card-width)!important;height:var(--card-height)!important;overflow:clip;border-radius:0 0 14px 14px;
+        transform-origin:0 0;transform:scale(var(--canvas-scale)) translate(var(--card-x),var(--card-y));
+      }
       #float-view[empty]::after {content:"No cards in this flow";position:absolute;inset:45% 0;text-align:center;color:#aec0d8;}
       #float-scene {position:absolute;transform-origin:0 0;inset:0;}
       .float-tile {box-sizing:border-box;position:absolute;display:flex;flex-direction:column;text-align:left;gap:.6em;background:#172338;border:1px solid color-mix(in srgb,var(--tint) 70%,#43536e);color:inherit;border-radius:18px;font:var(--font) system-ui;overflow:hidden;padding:0;cursor:pointer;}
@@ -438,11 +627,16 @@
       b.onclick=fn;nav.append(b);return b;
     }
     const root=doc.documentElement;
-    let onBoard=!!spec&&!spec.source;
+    let onBoard=!!spec&&!spec.source&&!spec.external;
     let pageFlow=spec?.source?m.find(spec.source):spec?.flow;
     const destination=()=>spec?(m.owner(pageFlow)?pageFlow:m.current()):keepFlow&&m.owner(keepFlow)?keepFlow:m.current();
-    const keep=control("float-keep",spec?"Keep copy":"Keep","Keep in current flow",()=>adopt(destination()));
+    const keep=control("float-keep",spec&&!spec.external?"Keep copy":"Keep","Keep in current flow",()=>adopt(destination()));
     function adopt(flow){
+      const active=session?.owned.get(gb.selectedTab);
+      if(active){
+        if(active.restore()){window.focus();m.jumpCard(active.source);}
+        return;
+      }
       if(!flow||!m.owner(flow))return;
       if(window.closed||keep.disabled)return;
       m.library?.close();m.closeOverview();
@@ -595,6 +789,7 @@
       if(!cleanup)return;
       detach();onBoard=false;syncSwitch();
       gb.tabpanels.inert=false;
+      if(session && !doc.hidden)gb.selectedBrowser.docShellIsActive=true;
       root.removeAttribute("float-board");
       grip.textContent="Float";
       welcome.hidden=false;
@@ -615,26 +810,34 @@
       onBoard=true;root.setAttribute("float-board","");
       compact.disabled=false;
       syncSwitch();
-      cleanup=setupBoard(w,view,grip,openCard,cameras.get(view.flow||view.list));
+      cleanup=setupBoard(w,view,grip,openCard,cameras.get(view.flow||view.list),session);
     }
     function openCard(t){
       if(!m.canFloatPage(t)||!m.find(t))return;
       browse.hidePopover();
       const userContextId=m.context(t);
-      if(m.context(gb.selectedTab)!==userContextId){
-        // A different cookie jar requires a separate browser.
-        m.floatPage(t,w);return;
-      }
+      if(!session && m.context(gb.selectedTab)!==userContextId){m.floatPage(t,w);return;}
       const fromSelection=viewing?.list&&viewing.list.some(b=>b.t===t);
       pageFlow=m.find(t);
       if(!spec)keepFlow=pageFlow;
       if(!fromSelection)lastView={flow:pageFlow};
+      const borrowed=session?.take(t);
+      if(borrowed){
+        gb.selectedTab=borrowed;
+        leaveBoard();update();
+        gb.selectedBrowser.focus();
+        return;
+      }
+      if(session?.owned.has(gb.selectedTab)||m.context(gb.selectedTab)!==userContextId){
+        // A different cookie jar requires a separate browser.
+        m.floatPage(t,w);return;
+      }
       leaveBoard();syncSwitch();
-      if(gb.selectedBrowser.currentURI.spec===t.linkedBrowser.currentURI.spec){
+      if(gb.selectedBrowser.currentURI.spec===sourceBrowser(t).currentURI.spec){
         gb.selectedBrowser.focus();return;
       }
       w.gURLBar.view.close();w.gURLBar.inputField.blur();
-      URILoadingHelper.openLinkIn(w,t.linkedBrowser.currentURI.spec,"current",{
+      URILoadingHelper.openLinkIn(w,sourceBrowser(t).currentURI.spec,"current",{
         targetBrowser:gb.selectedBrowser,userContextId,
         triggeringPrincipal:Services.scriptSecurityManager.createNullPrincipal({userContextId,privateBrowsingId:privateWindow?1:0})
       });
@@ -660,7 +863,7 @@
       const byFlow=new Map(rows.map(r=>[r.flow,r.entries]));
       for(const {flow,entries} of rows){
         for(const t of flow.tabs)if(!t.closing&&m.canFloatPage(t))
-          entries.push({name:t.label,kind:"Page",url:t.linkedBrowser.currentURI.spec,separate:()=>m.floatPage(t,w),run:()=>openCard(t)});
+          entries.push({name:t.label,kind:"Page",url:sourceBrowser(t).currentURI.spec,separate:()=>m.floatPage(t,w),run:()=>openCard(t)});
       }
       for(const n of items.all())if(!n.archived)
         byFlow.get(items.itemFlow(n))?.push({name:m.noteTitle(n),kind:n.asset?"File":"Note",separate:()=>m.floatItem(n,w),run:()=>display({item:n})});
@@ -756,8 +959,14 @@
       dragSurface(welcome);
       gb.tabpanels.parentElement.append(welcome);
     }
+    const session=liveEnabled?liveSession(w,()=>update()):null;
     const update=()=>{
-      keep.disabled=gb.selectedBrowser.currentURI.spec==="about:blank";
+      const borrowed=session?.owned.has(gb.selectedTab);
+      keep.textContent=borrowed?"Return":spec&&!spec.external?"Keep copy":"Keep";
+      keep.title=borrowed?"Return live page to Kivo":"Keep in current flow";
+      keep.setAttribute("aria-label",keep.title);
+      more.hidden=!!borrowed;
+      keep.disabled=!borrowed&&gb.selectedBrowser.currentURI.spec==="about:blank";
       compact.disabled=!onBoard&&keep.disabled;
       more.disabled=keep.disabled;
       if(!keep.disabled)welcome.remove();
@@ -767,6 +976,7 @@
       syncSwitch();
     };
     gb.addProgressListener({onLocationChange:update});
+    if(session)gb.tabContainer.addEventListener("TabSelect",update);
     update();
     w.addEventListener("keydown",e=>{
       if(separate.matches(":popover-open")||menu.matches(":popover-open")||browse.matches(":popover-open")||doc.querySelector("#float-note-picker:popover-open"))return;

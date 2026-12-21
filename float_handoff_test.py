@@ -1,0 +1,124 @@
+"""Transfer a container page into Float, navigate and return it without reloading."""
+import sys
+from contextlib import ExitStack
+import tempfile
+import threading
+import json
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from storage_test import demo, browser, wait
+
+class Site(BaseHTTPRequestHandler):
+    def log_message(self,*args): pass
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type","text/html")
+        self.end_headers()
+        if self.path=='/step':
+            self.wfile.write(b'next' if advance else b'wait')
+            return
+        hits.append(self.path)
+        self.wfile.write(b"""<!DOCTYPE html><input><div style="height:5000px"></div><script>
+        if(location.pathname=='/read'){
+          document.cookie='fixture=container';
+          const field=document.querySelector('input');
+          field.value='draft';
+          let step=0;onclick=()=>field.value='clicked';
+          history.pushState({},'', '/read#part');
+          scrollTo(0,1234);
+          setInterval(async()=>{
+            if(step===0 && await (await fetch('/step')).text()==='next'){
+              step++;field.value+='-edited';scrollTo(0,2099);
+              history.pushState({},'', '/read#later');
+            }
+            document.title=[field.value,scrollY,document.cookie,step].join('|')
+          },120)
+        }else document.title='shell|'+document.cookie;
+        </script>""")
+
+hits=[]
+advance=False
+if sys.platform=="darwin":
+    demo.EXE=demo.ROOT/"Kivo.app/Contents/MacOS/Kivo"
+demo.PREFS+='user_pref("cardbrowser.float.liveCards",true);\n'
+demo.PREFS+='user_pref("cardbrowser.firstFlight.v1",true);\n'
+with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tmp, ThreadingHTTPServer(("127.0.0.1",0),Site) as server, ExitStack() as cleanup:
+    threading.Thread(target=server.serve_forever,daemon=True).start()
+    cleanup.callback(server.shutdown)
+    base="http://127.0.0.1:%d/"%server.server_port
+    demo.SITES=[base]
+    with browser(Path(tmp)/"profile") as js:
+        js("""m.closeOverview();window.base="""+json.dumps(base)+""";
+          window.a=gBrowser.addTab(base+'read',{userContextId:1,triggeringPrincipal:Services.scriptSecurityManager.getSystemPrincipal()});
+          gBrowser.selectedTab=a;""")
+        wait(js,"a.linkedBrowser.contentTitle.startsWith('draft|')")
+        wait(js,"m.find(a)&&!a.hasAttribute('busy')")
+        js("""window.id0=a.linkedBrowser.browsingContext.id;window.key0=m.identity(a);
+          window.start=()=>{m.floatSelection([{t:a,x:0,y:0,w:860,h:620}]);window.f=[...m.floatViews].at(-1)};
+          window.q=s=>f.document.querySelector(s);
+          window.stored=()=>JSON.parse(m.database.data).spaces.flatMap(s=>s.flows.flatMap(f=>f.pages)).find(p=>p.id===key0)?.url;
+          start()""")
+        wait(js,"q('.float-activate')")
+        wait(js,"q('.float-tile').getBoundingClientRect().width>100 && stored()===base+'read#part'")
+        js("q('.float-activate').click()")
+        wait(js,"m.floatBrowser(a)?.browsingContext.id===id0")
+        wait(js,"m.floatBrowser(a).hasLayers && stored()===base+'read#part'")
+        assert js("""const b=m.floatBrowser(a),r=b.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+          return b.docShellIsActive && b.hasLayers && f.document.elementFromPoint(x,y)===b &&
+            stored()===base+'read#part' && m.context(f.gBrowser.getTabForBrowser(b))===1""")
+        js("""const b=m.floatBrowser(a),r=b.getBoundingClientRect();
+          for(const type of ["mousedown","mouseup"])f.synthesizeMouseEvent(type,r.left+r.width/2,r.top+r.height/2,{button:0,buttons:type==="mouseup"?0:1,clickCount:1},{isDOMEventSynthesized:true})""")
+        wait(js,"m.floatBrowser(a).contentTitle==='clicked|1234|fixture=container|0'")
+        assert js("return f.gBrowser.selectedBrowser===m.floatBrowser(a)")
+        advance=True
+        wait(js,"stored()===base+'read#later' && m.floatBrowser(a).contentTitle==='clicked-edited|2099|fixture=container|1'")
+        js("q('.float-tile').click()")
+        wait(js,"!q('#float-view')&&f.gBrowser.selectedBrowser.browsingContext.id===id0")
+        js("q('#float-canvas').click()")
+        wait(js,"q('.float-live')")
+        js("f.close()")
+        wait(js,"f.closed && !m.floatBrowser(a)")
+        assert js("""return a.linkedBrowser.browsingContext.id===id0 && m.identity(a)===key0 &&
+          !m.floatBrowser(a) && a.linkedBrowser.contentTitle==='clicked-edited|2099|fixture=container|1' &&
+          stored()===base+'read#later'""")
+        print("PASS live Float input, draft, container cookie, storage, Page and Canvas, close")
+        js("start()")
+        wait(js,"q('.float-activate')")
+        js("q('.float-tile').click()")
+        wait(js,"f.gBrowser.selectedBrowser.browsingContext.id===id0 && q('#float-keep').textContent==='Return'")
+        js("q('#float-keep').click()")
+        wait(js,"!m.floatBrowser(a) && a.linkedBrowser.browsingContext.id===id0")
+        js("f.close()")
+        wait(js,"f.closed")
+        assert hits.count('/read')==1
+        print("PASS explicit return without reload")
+        js("""window.c=gBrowser.addTab(base+'other',{triggeringPrincipal:Services.scriptSecurityManager.getSystemPrincipal()});""")
+        wait(js,"c.linkedBrowser.contentTitle==='shell|'&&!c.hasAttribute('busy')")
+        js("""window.cid=c.linkedBrowser.browsingContext.id;
+          m.floatSelection([{t:a,x:0,y:0,w:550,h:430},{t:c,x:570,y:0,w:550,h:430}]);
+          window.f=[...m.floatViews].at(-1)""")
+        wait(js,"f.document.querySelectorAll('.float-activate').length===2")
+        js("q('.float-activate').click();q('.float-activate').click()")
+        wait(js,"f.document.querySelectorAll('.float-live').length===2 && m.floatBrowser(a).hasLayers && m.floatBrowser(c).hasLayers")
+        assert js("""return [a,c].every(t=>{
+          const b=m.floatBrowser(t),r=b.getBoundingClientRect();
+          return f.document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===b
+        })""")
+        js("""q('#float-view').dispatchEvent(new f.WheelEvent('wheel',{deltaY:4000,bubbles:true}))""")
+        wait(js,"!q('.float-live') && !m.floatBrowser(a).docShellIsActive && !m.floatBrowser(c).docShellIsActive")
+        js("q('#float-tools button:first-child').click()")
+        wait(js,"f.document.querySelectorAll('.float-live').length===2")
+        js("m.jumpCard(a)")
+        wait(js,"!m.floatBrowser(a) && a.linkedBrowser.browsingContext.id===id0 && m.floatBrowser(c)?.browsingContext.id===cid")
+        js("q('#float-close').click()")
+        wait(js,"f.closed && !m.floatBrowser(c) && c.linkedBrowser.browsingContext.id===cid")
+        print("PASS two interactive cards, independent containers, selective reclaim and Close")
+        js("start()")
+        wait(js,"q('.float-activate')")
+        js("q('.float-activate').click()")
+        wait(js,"m.floatBrowser(a)?.browsingContext.id===id0")
+        assert js("return stored()===base+'read#later'")
+    print("PASS shutdown with page in Float")
+    with browser(Path(tmp)/"profile") as js:
+        wait(js,"JSON.parse(m.database.data).spaces.some(s=>s.flows.some(f=>f.pages.some(p=>p.url.endsWith('/read#later')&&p.context===1)))")
+        print("PASS persisted address and container after relaunch")

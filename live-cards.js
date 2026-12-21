@@ -92,6 +92,13 @@
     camera=0;
     schedule();
   };
+  // Main and Float panels use the same unscaled card coordinates.
+  model.placeWebPanel=(panel,x,y,width,height)=>{
+    panel.style.setProperty("--card-width",width+"px");
+    panel.style.setProperty("--card-height",height+"px");
+    panel.style.setProperty("--card-x",x+"px");
+    panel.style.setProperty("--card-y",y+"px");
+  };
   model.focusCard=align;
   model.captureView=()=>{
     const selected=gBrowser.selectedTab, fit=wheelFocus, saved={zoom:1,...origin()};
@@ -112,6 +119,7 @@
     model.save();
   };
   function align(t,forceFit=false,alignOnly=false) {
+    model.returnLivePage?.(t);
     if(gesture)endGesture();
     if(canvas && model.ready && !startup)model.rememberView();
     beginTransition();
@@ -295,7 +303,7 @@
   };
   function paintTitle(t, item) {
     item.attachments.hidden=!model.notesFor(t).length;
-    const uri = t.linkedBrowser?.currentURI;
+    const uri = (model.floatBrowser?.(t)??t.linkedBrowser)?.currentURI;
     const host = uri && ["http","https"].includes(uri.scheme) ? uri.displayHost : t.label;
     if (item.address.textContent!==host) item.address.textContent=host;
     const flowName=model.find(t)?.name||"";
@@ -352,6 +360,7 @@
   function createControls(t,panel) {
     const bar = document.createElement("div");
     bar.className = "card-strip";
+    bar.addEventListener("pointerdown",()=>model.returnLivePage?.(t),true);
     bar.cardTab=t;
     bar.title="Drag to move · Shift+click to select · "+altName+"+drag to pan";
     const focus = event => {
@@ -1167,7 +1176,7 @@
       const left=Math.round((p.w-model.gap)*before/sum);
       const end=Math.round((p.w-model.gap)*(before+(group?weight(t):1))/sum);
       const h=maximized && model.representative(t)===active?height:cardHeight(t,height);
-      panel.style.setProperty("--card-height",h+"px");
+
       const secondary=!!group && (usable(group.active)?group.active:pages.find(usable))!==t;
       for (const edge of item.edges) {
         edge.toggleAttribute("hidden",secondary);
@@ -1203,9 +1212,7 @@
       item.out=false;
       panel.classList.remove("card-out");
       item.x=p.x-camera;
-      panel.style.setProperty("--card-width",p.w+"px");
-      panel.style.setProperty("--card-x",item.x+"px");
-      panel.style.setProperty("--card-y",(p.y??0)+"px");
+      model.placeWebPanel(panel,item.x,p.y??0,p.w,h);
       if (old?.w!==p.w) grip.setAttribute("aria-valuenow",p.w);
       if (!old || width!==lastWidth) grip.setAttribute("aria-valuemin",Math.min(width,minWidth));
       bar.style.left=(batch?0:Math.max(0,-item.x))+6+"px";

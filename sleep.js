@@ -12,6 +12,7 @@
     gBrowser.tabContainer.addEventListener(name,e=>m.leftView(e.target));
   }
   function blocker(t,single) {
+    if(m.floatBrowser?.(t))return "Page is open in Float";
     const b=t.linkedBrowser;
     if (!t.isConnected || t.closing || t.pinned || t.splitview ||
         t.undiscardable || !t.linkedPanel || !b?.isConnected || !b.isRemoteBrowser ||
