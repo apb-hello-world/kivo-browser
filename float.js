@@ -858,8 +858,8 @@
       :root:is([float-board],[float-compact]) #float-grip {flex:1;}
       :root[float-rolled] {min-height:0!important;min-width:0!important;}
       :root[float-rolled] #browser {opacity:0!important;pointer-events:none!important;min-height:0!important;}
-      :root[float-rolled]:not([float-board]) #float-grip[data-site] {font-size:0;gap:0;}
-      :root[float-rolled]:not([float-board]) #float-grip[data-site]::after {content:attr(data-site);font-size:13px;margin-inline-start:8px;overflow:hidden;text-overflow:ellipsis;}
+      #float-grip > span {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+      #float-grip::before {flex:none;}
       :root[float-rolled] #nav-bar {height:36px!important;min-height:36px!important;}
       :root[float-rolled] #nav-bar > :not(#float-grip,#float-roll,#float-close) {display:none!important;}
       :root[float-rolled] #float-grip {flex:1;min-width:0;max-width:none;font-size:13px;gap:6px;}
@@ -954,7 +954,11 @@
       #float-switch button:hover {color:white;}
       #float-welcome[hidden],:root[float-compact] #float-tools:not(:has(#float-edit:not([hidden]))) {display:none!important;}
       @media(max-width:740px){#float-tools button:not([hidden]),#float-switch button {padding-inline:6px;}}
-      @media(max-width:560px){#float-grip {max-width:32px;padding:0 4px;}#float-switch button {padding-inline:4px;}}
+      @media(max-width:560px){
+        #float-grip {padding:0 4px;}
+        :root:not([float-board],[float-rolled]) #float-grip {max-width:32px;font-size:0;gap:0;}
+        #float-switch button {padding-inline:4px;}
+      }
       #float-launcher:is(:hover,[aria-expanded=true]) {color:#7af2db;background:#29404d;}
       :is(#float-launcher,#float-browse) svg {width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round;}
       #float-browse {position:fixed;inset:43px 12px auto auto;margin:0;background:#151f32;color:#edf4ff;width:min(365px,94vw);box-sizing:border-box;max-height:calc(100vh - 52px);padding:10px;border:1px solid #425574;border-radius:13px;box-shadow:0 14px 42px #0007;font:13px system-ui;color-scheme:dark;-moz-window-dragging:no-drag;}
@@ -979,7 +983,6 @@
       }
       #float-welcome::before {content:"";background:url(chrome://browser/content/kivo-mark.svg) center/contain no-repeat;width:42px;height:42px;margin-bottom:6px;}
       #float-welcome small {font:13px system-ui;color:#b8c9e0;}
-      @media(max-width:560px){#float-grip {font-size:0;gap:0;}}
     `;
     const sheet=doc.createElement("link");
     sheet.rel="stylesheet";sheet.href="chrome://browser/content/notes.css";
@@ -991,8 +994,9 @@
     doc.documentElement.append(sheet,style,separate);
     const nav=doc.getElementById("nav-bar");
     const grip=doc.createElement("span");
-    grip.id="float-grip";grip.textContent="Float";
-    nav.prepend(grip);
+    const handle=doc.createElement("span");
+    handle.id="float-grip";grip.textContent="Float";
+    handle.append(grip);nav.prepend(handle);
     function control(id,label,hint,fn){
       const b=doc.createElement("button");
       b.id=id;b.textContent=label;b.title=hint;b.setAttribute("aria-label",hint);
@@ -1345,7 +1349,20 @@
           w.resizeTo(width,height+frame);
       }));
     });
+    function pageTitle(){
+      if(onBoard||!root.hasAttribute("float-rolled"))return;
+      const browser=gb.selectedBrowser,uri=browser.currentURI;
+      const site=uri.schemeIs("http")||uri.schemeIs("https")?uri.displayHost:"";
+      const title=browser.contentTitle?.trim()||site||"Float";
+      grip.textContent=title;
+      handle.title=site&&title!==site?title+" · "+site:title;
+    }
     function setRollIcon(on){
+      if(on)pageTitle();
+      else {
+        handle.removeAttribute("title");
+        if(!onBoard)grip.textContent="Float";
+      }
       roll.title=on?"Restore Float":"Roll up";
       roll.setAttribute("aria-label",roll.title);
       roll.setAttribute("aria-expanded",String(!on));
@@ -1434,13 +1451,16 @@
       if(!keep.disabled)welcome.remove();
       const uri=gb.selectedBrowser.currentURI;
       origin.textContent=uri.schemeIs("https")||uri.schemeIs("http")?uri.prePath:"";
-      if(origin.textContent)grip.setAttribute("data-site",uri.displayHost);
-      else grip.removeAttribute("data-site");
+      pageTitle();
       if(!origin.textContent&&!onBoard)setCompact(false);
       syncSwitch();
     };
     gb.addProgressListener({onLocationChange:update});
-    if(session)gb.tabContainer.addEventListener("TabSelect",update);
+    gb.tabContainer.addEventListener("TabSelect",update);
+    gb.tabContainer.addEventListener("TabAttrModified",e=>{
+      if(e.target===gb.selectedTab&&e.detail.changed.includes("label"))pageTitle();
+    });
+    w.addEventListener("DOMTitleChanged",pageTitle,true);
     update();
     function hand(e){
       root.toggleAttribute("float-hand",!!(onBoard&&e.altKey&&!doc.querySelector("#float-detail:not([hidden])")));

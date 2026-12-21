@@ -10,7 +10,9 @@ class Page(SimpleHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.end_headers()
-        self.wfile.write(b"<title>Float test</title>")
+        self.wfile.write(b"""<title>Float test</title><script>
+          addEventListener('resize',()=>{if(innerWidth<400)document.title='Crafting ingredients - WoW guide'});
+        </script>""")
 
 demo.PREFS+='user_pref("cardbrowser.firstFlight.v1",true);\n'
 with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as t,ThreadingHTTPServer(("127.0.0.1",0),Page) as server:
@@ -35,7 +37,11 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as t,
         js("hoverFloat(11)")
         wait(js,"q('#navigator-toolbox').getBoundingClientRect().top>=-1")
         print("PASS compact overlay and hover reveal")
+        wait(js,"f.gBrowser.selectedBrowser.contentTitle==='Float test'")
         js("q('#float-roll').click()")
+        wait(js,"q('#float-grip').textContent==='Crafting ingredients - WoW guide'")
+        assert js("return q('#float-grip').title.includes('127.0.0.1') && q('#float-grip span').clientWidth>100")
+        print("PASS rolled page follows document title changes")
         wait(js,"Math.abs(f.innerHeight-q('#nav-bar').clientHeight)<=1 && q('#browser').inert")
         js("q('#float-roll').click()")
         wait(js,"f.outerHeight>100 && !q('#browser').inert")
@@ -118,6 +124,13 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as t,
         js("latest().close();m.floatItem(n)")
         wait(js,"latest()?.document.querySelector('.float-reader')?.textContent.includes('Iron ore')")
         js("""window.reader=latest();window.rq=s=>reader.document.querySelector(s);
+          reader.resizeTo(550,550)""")
+        wait(js,"reader.innerWidth<=560")
+        assert js("""const label=rq('#float-grip span'),close=rq('#float-close').getBoundingClientRect();
+          return label.clientWidth>=label.scrollWidth && label.textContent===m.noteTitle(n) &&
+            reader.innerWidth-close.right<20 && close.right<=reader.innerWidth""")
+        print("PASS narrow note title and right-aligned controls")
+        js("""
           rq('#float-edit').click();
           const field=rq('#float-detail textarea');
           field.value="- [ ] Iron ore";field.dispatchEvent(new reader.Event('input'));
