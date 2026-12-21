@@ -461,7 +461,7 @@
 #fly .site-icon {width:16px;height:16px;flex:none;}
 #fly .flow:not([data-layout=Compact]) .site-icon {display:none;}
 .sleep-card.map-tile {background:linear-gradient(145deg,color-mix(in srgb,var(--card-accent) 16%,#152038),#10192b) padding-box;
-  border-width:3px;align-content:center;gap:6px;grid-template-columns:minmax(0,1fr);color:#edf3ff;font:14px system-ui;}
+  border-width:0;align-content:center;gap:6px;grid-template-columns:minmax(0,1fr);color:#edf3ff;font:14px system-ui;}
 .map-tile img {width:28px;height:28px;}
 .map-tile :is(strong,small) {max-width:90%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .map-tile small {color:var(--card-text);}
@@ -680,10 +680,10 @@
   pointer-events:none;box-shadow:0 3px 14px #0005;
 }
 
-.sleep-card.map-tile[data-compact] {border-width:2px;border-radius:8px;gap:2px;font-size:11px;}
+.sleep-card.map-tile[data-compact] {border-radius:8px;gap:2px;font-size:11px;}
 .map-tile[data-compact] :is(small,.wire-port),.map-tile[data-tiny] strong {display:none;}
 .map-tile[data-compact] img {width:15px;height:15px;}
-.sleep-card.map-tile[data-tiny] {border-width:1px;border-radius:5px;}
+.sleep-card.map-tile[data-tiny] {border-radius:5px;}
 .map-tile[data-tiny] img {width:min(15px,70%);height:auto;max-height:100%;object-fit:contain;}
 /* Edge targets leave the header buttons and connection port accessible. */
 :is(.live-card,.sleep-card) {--grip-size:16px;--edge-size:8px;}

@@ -1484,8 +1484,11 @@
       node.querySelector("canvas")?.remove();
       node.photo=null;
     }
-    Object.assign(node.style,{width:p.w*zoom+"px",height:h*zoom+"px",
-      transform:"translate("+(p.x-camera)*zoom+"px,"+(p.y??0)*zoom+"px)"});
+    // Map tiles are rendered at screen scale. Scale the layout inset too,
+    // so the visible edge stays aligned with notes across the thumbnail cutoff.
+    const inset=Math.floor(model.gap/2);
+    Object.assign(node.style,{width:(p.w-2*inset)*zoom+"px",height:(h-2*inset)*zoom+"px",
+      transform:"translate("+(p.x-camera+inset)*zoom+"px,"+((p.y??0)+inset)*zoom+"px)"});
   }
   function addPreviewGrips(node,tab) {
     for (const side of resizeSides) {

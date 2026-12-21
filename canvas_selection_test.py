@@ -73,6 +73,9 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT) as t,browser(Path(t)/"profile") 
     assert js("return pos()")==locked[:3]+[[a+80,b+60] for a,b in locked[3:]]
     js("act('Undo');act('Unlock');act('Align top')")
     assert js("return m.noteBoxes().every(n=>n.y===400)")
+    time.sleep(.25)
+    assert js("""const top=q('.map-tile').getBoundingClientRect().top;
+        return [...document.querySelectorAll('.canvas-note')].every(n=>Math.abs(n.getBoundingClientRect().top-top)<.5)""")
     js("act('Undo');act('Fit')")
     time.sleep(.3)
     assert js("return m.camera().zoom>.25")

@@ -152,6 +152,7 @@
     if(flow.unassigned){
       el(box,"p","Unassigned stays at the bottom of this workspace. Move cards, notes and files here whenever they don’t need a specific flow.");
     }else renameForm(box,flow);
+    action(box,"Open flow in Float",()=>{box.hidePopover();m.floatFlow(flow);},"reset-size");
     el(box,"h3","Accent color");
     const swatches=el(box,"div",null,"fly-swatches");
     const field=color(box,"accent","Custom color",m.flowAccent(flow),set);

@@ -32,10 +32,10 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
                   let r=qf(s).getBoundingClientRect();return [r.x,r.y,r.width,r.height]})]"""))
             js("""window.centered=()=>{
                 const nav=qf('#nav-bar').getBoundingClientRect();
-                return ['#urlbar .urlbar-background','#float-keep','#float-close'].every(s=>{
+                return ['#urlbar .urlbar-background','#float-launcher','#float-keep','#float-close'].every(s=>{
                     const box=qf(s).getBoundingClientRect();
                     return box.height===32 && Math.abs((box.top-nav.top)-(nav.bottom-box.bottom))<1;
-                }) && qf('#float-keep').getBoundingClientRect().left-qf('#urlbar').getBoundingClientRect().right<24;
+                }) && qf('#float-launcher').getBoundingClientRect().left-qf('#urlbar').getBoundingClientRect().right<24;
             }""")
             assert js("return centered()")
             assert js("return qf('#float-welcome').clientWidth>0 && f.gURLBar.focused")

@@ -873,7 +873,11 @@
       styleItem(node,n);
       node.toggleAttribute("data-picked",m.itemPicked(n));
       node.toggleAttribute("data-current",selected===n);
-      Object.assign(node.style,{left:n.x+"px",top:n.y+"px",width:n.w+"px",height:n.h+"px"});
+      // Match the transparent border inside each web card's layout box.
+      // Keep stored geometry, snap coordinates and the full-page view intact.
+      const inset=Math.floor(m.gap/2);
+      Object.assign(node.style,{left:(n.x+inset)+"px",top:(n.y+inset)+"px",
+        width:(n.w-2*inset)+"px",height:(n.h-2*inset)+"px"});
     }
   };
 })();

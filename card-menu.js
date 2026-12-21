@@ -4,7 +4,8 @@
   const {el,action}=m;
   window.addEventListener("contextmenu",event=>{
     const sidebar=event.target.closest?.("#pins-sidebar");
-    const heading=event.target.closest?.(".side-flow-heading")?.querySelector(".side-flow");
+    const overview=event.target.closest?.("#fly .flow > .label")?.parentElement;
+    const heading=overview||event.target.closest?.(".side-flow-heading")?.querySelector(".side-flow");
     const entry=event.target.closest?.(".kl-entry")?.libraryEntry;
     if (sidebar && !heading && !entry && !event.target.closest(".nav-card")) {
       event.preventDefault();
@@ -157,7 +158,7 @@
       },settings),String(visits.length),true);
     }
     const glyphs={
-      send:"send",fit:"expand",sleep:"clock",wake:"play",pin:"pin",library:"bookmark",note:"note",attach:"folder",
+      float:"out",send:"send",fit:"expand",sleep:"clock",wake:"play",pin:"pin",library:"bookmark",note:"note",attach:"folder",
       connections:"route",move:"out",group:"grid",duplicate:"page",layout:"rows",settings:"settings",
       close:"x",delete:"trash",new:"plus",overview:"flow",canvas:"grid",save:"bookmark",default:"check",
       fold:"down",rename:"edit",pause:"pause",resume:"play",history:"reset",clear:"trash",import:"download",export:"out"
@@ -187,13 +188,14 @@
       });
     }
     function flowMenu(){
+      item("float","Open flow in Float",()=>m.floatFlow(flow));
+      el(box,"hr");
       const folded=heading.getAttribute("aria-expanded")==="false";
       item("new","New card",()=>{m.expandSideFlow(flow.id);m.newCard(flow);});
-      item("float","Float flow",()=>m.floatFlow(flow));
       item("note","New note",()=>m.newNote(null,null,flow));
       if(m.files)item("attach","Add files…",()=>m.files.pick(false,null,null,flow));
       el(box,"hr");
-      item("overview","Open in Flows",()=>{
+      if(!overview)item("overview","Open in Flows",()=>{
         m.openOverview();
         [...document.querySelectorAll("#fly .flow")].find(r=>r.flow===flow)?.scrollIntoView({block:"nearest"});
       });
@@ -215,7 +217,7 @@
       if(flow.tabs.some(t=>t.hasAttribute("pending")))item("wake","Wake all cards",()=>{
         for(const t of [...flow.tabs])if(t.hasAttribute("pending"))m.togglePageSleep(t);
       });
-      item("fold",folded?"Expand flow":"Collapse flow",()=>m.foldSideFlows([flow],folded));
+      if(!overview)item("fold",folded?"Expand flow":"Collapse flow",()=>m.foldSideFlows([flow],folded));
       el(box,"hr");
       item("settings","Flow settings…",()=>m.flowSettings(heading,flow));
       if(!flow.unassigned)item("delete","Delete flow…",()=>m.confirmDelete(flow));

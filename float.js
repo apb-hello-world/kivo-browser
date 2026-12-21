@@ -29,7 +29,7 @@
     if(!live())return m.openFloat();
     const w=m.floatWindow;
     if(w.document.hasFocus())w.BrowserCommands.tryToCloseWindow();
-    else {w.focus();w.gURLBar?.select();}
+    else {w.focus();if(!w.document.documentElement.hasAttribute("float-board"))w.gURLBar?.select();}
   };
   window.addEventListener("unload",()=>{if(live())m.floatWindow.close();},{once:true});
 
@@ -43,8 +43,9 @@
     if(live()){
       const w=m.floatWindow;
       w.focus();
-      if(url==="about:blank")w.gURLBar?.select();
+      if(url==="about:blank"){if(!w.document.documentElement.hasAttribute("float-board"))w.gURLBar?.select();}
       else if(w.gBrowser?.selectedBrowser&&m.context(w.gBrowser.selectedTab)===(params.userContextId||0)){
+        w.document.getElementById('float-return')?.click();
         URILoadingHelper.openLinkIn(w,url,"current",{...params,targetBrowser:w.gBrowser.selectedBrowser});
       }else{
         if(!w.BrowserCommands.tryToCloseWindow())return;
@@ -59,24 +60,25 @@
   m.floatViews=extras;
   window.addEventListener("unload",()=>{for(const w of extras)if(!w.closed)w.close();},{once:true});
   m.canFloatPage=t=>/^https?:\/\//i.test(t?.linkedBrowser?.currentURI?.spec);
-  m.floatPage=t=>{
+  m.floatPage=(t,host=window)=>{
     if(!m.canFloatPage(t)||!m.find(t))return;
     const userContextId=m.context(t);
     launch(t.linkedBrowser.currentURI.spec,{userContextId,
       triggeringPrincipal:Services.scriptSecurityManager.createNullPrincipal({userContextId,privateBrowsingId:privateWindow?1:0})},
-      {source:t});
+      {source:t},host);
   };
   const board=spec=>launch("about:blank",{triggeringPrincipal:Services.scriptSecurityManager.getSystemPrincipal()},spec);
   m.floatItem=n=>board({item:n});
   m.floatSelection=list=>{if(list.length)board({list});};
   m.floatFlow=flow=>board({flow});
-  function launch(url,params,spec){
-    const scale=devicePixelRatio/window.desktopToDeviceScale;
+  function launch(url,params,spec,host=window){
+    const {screen,devicePixelRatio}=host;
+    const scale=devicePixelRatio/host.desktopToDeviceScale;
     const height=Math.min(Math.round(screen.availHeight*.75),Math.floor((screen.availWidth-32)*9/16));
     const width=Math.round(height*16/9);
     const left=Math.round((screen.availLeft+(screen.availWidth-width)/2)*scale);
     const top=Math.round((screen.availTop+(screen.availHeight-height)/2)*scale);
-    URILoadingHelper.openLinkIn(window,url,"window",{
+    URILoadingHelper.openLinkIn(host,url,"window",{
       ...params,private:privateWindow,miniWindow:true,
       features:"alwaysontop=1,suppressinitialfullscreen,outerWidth="+width+",outerHeight="+height+",screenX="+left+",screenY="+top,
       resolveOnNewWindowCreated(w){
@@ -89,7 +91,7 @@
       }
     });
   };
-  function setupBoard(w,spec,grip){
+  function setupBoard(w,spec,grip,openPage=t=>m.floatPage(t,w)){
     const doc=w.document,items=m.canvasItems;
     function el(parent,tag,text=""){
       const node=doc.createElement(tag);node.textContent=text;parent.append(node);return node;
@@ -115,11 +117,14 @@
       if(spec.list)return spec.list.filter(b=>b.item?valid(b.t):b.t.isConnected&&!b.t.closing);
       if(!m.owner(spec.flow))return [];
       const web=m.activeSpace()===m.owner(spec.flow)?m.board().filter(b=>spec.flow.tabs.includes(b.t)):[];
-      if(m.activeSpace()!==m.owner(spec.flow)){
-        for(const t of spec.flow.tabs){
-          const p=m.coordinates.get(t);
-          if(p)web.push({t,x:p.x,y:p.y,w:m.widths.get(t)||900,h:m.heights.get(t)||650});
-        }
+      // Inactive workspaces and hidden cards may never have had a layout.
+      let right=web.reduce((edge,b)=>Math.max(edge,b.x+b.w+32),0);
+      const present=new Set(web.map(b=>b.t));
+      for(const t of spec.flow.tabs){
+        if(present.has(m.representative(t))||t.closing||!t.isConnected||m.representative(t)!==t)continue;
+        const p=m.coordinates.get(t);
+        const b={t,x:p?.x??right,y:p?.y??0,w:m.widths.get(t)||900,h:m.heights.get(t)||650};
+        web.push(b);right=Math.max(right,b.x+b.w+32);
       }
       return web.concat(items.all().filter(n=>!n.archived&&items.itemFlow(n)===spec.flow)
         .map(t=>({t,item:true,x:t.x,y:t.y,w:t.w,h:t.h})));
@@ -167,7 +172,7 @@
         }else{
           tile.disabled=!m.canFloatPage(t);
           el(tile,"span",tile.disabled?"Open in Kivo":t.linkedBrowser.currentURI.prePath);
-          tile.onclick=()=>m.floatPage(t);
+          tile.onclick=()=>openPage(t);
         }
       }
       paint();
@@ -235,12 +240,13 @@
     panel.onpointerup=panel.onpointercancel=()=>drag=null;
     if(spec.item)open(spec.item);
     else {overview();w.requestAnimationFrame(reset);}
-    w.setInterval(()=>{
+    const refreshTimer=w.setInterval(()=>{
       if(opened){
         if(opened.asset&&!valid(opened))detail.textContent="File unavailable";
         refresh?.();
       }else if(!drag)render();
     },750);
+    return ()=>{w.clearInterval(refreshTimer);panel.remove();tools.remove();};
   }
   function setup(w,blank,spec){
     if(spec)w.addEventListener("unload",()=>extras.delete(w),{once:true});
@@ -320,6 +326,25 @@
       #float-detail textarea {flex:1;resize:none;border:none;outline:none;color:inherit;background:none;font:16px/1.6 system-ui;padding:16px 20px;caret-color:#7af2db;}
       #float-tools button {border:0;border-radius:7px;padding:6px 12px;background:#25344a;color:#92eddf;margin-right:6px;-moz-window-dragging:no-drag;}
       #float-tools button:hover {background:#374962;}
+      #float-launcher,#float-return {display:flex;align-items:center;gap:6px;background:#233048;color:#e5efff;border:1px solid #394961;border-radius:8px;align-self:center;height:32px;margin-right:5px;font:600 12px system-ui;padding:0 10px;-moz-window-dragging:no-drag;}
+      :root:not([float-board]) #float-return,#float-welcome[hidden],:root[float-compact] #float-launcher {display:none!important;}
+      #float-launcher:is(:hover,[aria-expanded=true]),#float-return:hover {color:#7af2db;background:#29404d;}
+      :is(#float-launcher,#float-browse) svg {width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round;}
+      #float-browse {position:fixed;inset:43px 12px auto auto;margin:0;background:#151f32;color:#edf4ff;width:min(365px,94vw);box-sizing:border-box;max-height:calc(100vh - 52px);padding:10px;border:1px solid #425574;border-radius:13px;box-shadow:0 14px 42px #0007;font:13px system-ui;color-scheme:dark;-moz-window-dragging:no-drag;}
+      #float-browse input {box-sizing:border-box;width:100%;padding:9px 11px;background:#0d1626;border:1px solid #435575;border-radius:7px;color:inherit;font:inherit;}
+      #float-browse input:focus {outline:1px solid #7af2db;}
+      #float-browse small {display:block;padding:14px 9px 5px;color:#a2b5cf;text-transform:uppercase;letter-spacing:.08em;font-weight:600;}
+      #float-browse :is(div,button){display:flex;align-items:center;gap:7px;min-width:0;}
+      #float-browse button {padding:9px;border:0;border-radius:7px;color:inherit;background:none;font:inherit;}
+      #float-browse div button:first-child {flex:1;color:var(--dot);font-weight:600;}
+      #float-browse div button:last-child {font-size:12px;background:#ffffff09;padding:6px 10px;}
+      #float-browse section>button {width:100%;padding-left:32px;}
+      #float-browse span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+      #float-browse i {margin-left:auto;color:#a7bad6;font:12px system-ui;}
+      #float-browse [aria-expanded=true] svg {transform:rotate(90deg);}
+      #float-browse button:is(:hover,:focus-visible) {background:#ffffff14;color:#7af2db;}
+      @media(max-width:660px){#float-launcher {font-size:0;gap:0;}}
+
       #float-welcome {
         position:absolute;inset:0;z-index:1;display:grid;place-content:center;justify-items:center;gap:9px;
         background:radial-gradient(ellipse at top,#192942,transparent 80%),#0a1120;color:#eef4ff;
@@ -340,7 +365,7 @@
       b.onclick=fn;nav.append(b);return b;
     }
     const root=doc.documentElement;
-    const onBoard=spec&&!spec.source;
+    let onBoard=!!spec&&!spec.source;
     const destination=()=>spec?m.find(spec.source)||m.current():keepFlow&&m.owner(keepFlow)?keepFlow:m.current();
     const keep=control("float-keep",spec?"Keep copy":"Keep","Keep in current flow",()=>adopt(destination()));
     function adopt(flow){
@@ -449,6 +474,124 @@
       };
       w.requestAnimationFrame(()=>{if(menu.matches(":popover-open"))(search.hidden?list.querySelector("[aria-current]"):search)?.focus();});
     }
+    // Keep the shortcut window on the desktop where it was summoned.
+    const browse=doc.createElement("div");
+    browse.id="float-browse";browse.popover="auto";root.append(browse);
+    browse.setAttribute("aria-label","Open in Float");
+    const launcher=control("float-launcher","","Browse flows and cards",showBrowser);
+    launcher.popoverTargetElement=browse;
+    launcher.setAttribute("aria-expanded","false");
+    const page=control("float-return","Page","Return to page",()=>leaveBoard());
+    nav.insertBefore(launcher,keep);nav.insertBefore(page,launcher);
+    icon(launcher,"M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z");
+    launcher.append(doc.createTextNode("Flows"));
+    if(spec){launcher.remove();page.remove();}
+    let cleanup=null;
+    function leaveBoard(){
+      if(!cleanup)return;
+      cleanup();cleanup=null;onBoard=false;
+      gb.tabpanels.inert=false;
+      root.removeAttribute("float-board");
+      grip.textContent="Float";
+      welcome.hidden=false;
+      setCompact(false);update();
+      if(keep.disabled)w.gURLBar.select();else gb.selectedBrowser.focus();
+    }
+    function display(view){
+      browse.hidePopover();
+      cleanup?.();
+      w.gURLBar.view.close();w.gURLBar.inputField.blur();
+      welcome.hidden=true;
+      gb.tabpanels.inert=true;
+      onBoard=true;root.setAttribute("float-board","");
+      compact.disabled=false;
+      cleanup=setupBoard(w,view,grip,openCard);
+    }
+    function openCard(t){
+      if(!m.canFloatPage(t)||!m.find(t))return;
+      browse.hidePopover();
+      // Never navigate over a lookup or change the source card's container.
+      const userContextId=m.context(t);
+      if(gb.selectedBrowser.currentURI.spec!=="about:blank"||m.context(gb.selectedTab)!==userContextId){
+        m.floatPage(t,w);return;
+      }
+      leaveBoard();
+      keepFlow=m.find(t);
+      w.gURLBar.view.close();w.gURLBar.inputField.blur();
+      URILoadingHelper.openLinkIn(w,t.linkedBrowser.currentURI.spec,"current",{
+        targetBrowser:gb.selectedBrowser,userContextId,
+        triggeringPrincipal:Services.scriptSecurityManager.createNullPrincipal({userContextId,privateBrowsingId:privateWindow?1:0})
+      });
+    }
+    browse.ontoggle=()=>{
+      const open=browse.matches(":popover-open");
+      launcher.setAttribute("aria-expanded",String(open));
+      if(open)browse.querySelector("input").focus();
+    };
+    function showBrowser(){
+      if(browse.matches(":popover-open"))return;
+      w.gURLBar.view.close();
+      browse.replaceChildren();
+      const add=(parent,tag,text="")=>{
+        const node=doc.createElement(tag);node.textContent=text;parent.append(node);return node;
+      };
+      const search=add(browse,"input");
+      search.placeholder="Search flows, cards, notes and files";
+      search.setAttribute("aria-label",search.placeholder);
+      const list=add(browse,"section");
+      const items=m.canvasItems;
+      const rows=m.spaces.flatMap(space=>space.flows.map(flow=>({space,flow,entries:[]})));
+      const byFlow=new Map(rows.map(r=>[r.flow,r.entries]));
+      for(const {flow,entries} of rows){
+        for(const t of flow.tabs)if(!t.closing&&m.canFloatPage(t))
+          entries.push({name:t.label,kind:"Page",url:t.linkedBrowser.currentURI.spec,run:()=>openCard(t)});
+      }
+      for(const n of items.all())if(!n.archived)
+        byFlow.get(items.itemFlow(n))?.push({name:m.noteTitle(n),kind:n.asset?"File":"Note",run:()=>display({item:n})});
+      let expanded=m.current();
+      function render(){
+        const query=search.value.trim().toLowerCase();
+        list.replaceChildren();
+        let last;
+        for(const {space,flow,entries} of rows){
+          const match=(space.name+" "+flow.name).toLowerCase().includes(query);
+          const visible=match?entries:entries.filter(e=>(e.name+" "+(e.url||"")).toLowerCase().includes(query));
+          if(!match&&!visible.length)continue;
+          if(last!==space){add(list,"small",space.name);last=space;}
+          const head=add(list,"div");
+          head.style.setProperty("--dot",m.flowAccent(flow));
+          const toggle=add(head,"button");
+          const shown=!!query||flow===expanded;
+          toggle.setAttribute("aria-expanded",String(shown));
+          icon(toggle,"M9 5l7 7-7 7");
+          add(toggle,"span",flow.name);add(toggle,"i",String(visible.length));
+          toggle.onclick=()=>{
+            expanded=shown&&!query?null:flow;search.value="";render();
+            list.querySelector('[aria-expanded=true]')?.focus({preventScroll:true});
+          };
+          const open=add(head,"button","Canvas");
+          open.title="Open "+flow.name+" in Float";
+          open.onclick=()=>{if(m.owner(flow))display({flow});};
+          if(shown)for(const entry of visible){
+            const row=add(list,"button");
+            add(row,"span",entry.name);add(row,"i",entry.kind);
+            row.onclick=entry.run;
+          }
+        }
+        if(!list.childElementCount)add(list,"small","No results");
+      }
+      search.oninput=render;
+      browse.onkeydown=e=>{
+        if(e.key==="Enter"&&e.target===search){
+          (list.querySelector("section > button")||list.querySelector("div button:last-child"))?.click();
+        }
+        if(!["ArrowUp","ArrowDown"].includes(e.key))return;
+        e.preventDefault();
+        const buttons=[search,...list.querySelectorAll("button")];
+        buttons[(buttons.indexOf(e.target)+(e.key==="ArrowDown"?1:-1)+buttons.length)%buttons.length].focus();
+      };
+      render();
+    }
     control("float-close","","Close Float",()=>w.BrowserCommands.tryToCloseWindow());
     // Keep native text selection once editing starts. Only the input itself
     // is a drag surface, never identity controls, results or page content.
@@ -504,12 +647,12 @@
       const uri=gb.selectedBrowser.currentURI;
       origin.textContent=uri.schemeIs("https")||uri.schemeIs("http")?uri.prePath:"";
       if(!origin.textContent&&!onBoard)setCompact(false);
-      if(onBoard&&!keep.disabled)w.close();
+      if(spec&&!spec.source&&!keep.disabled)w.close();
     };
     gb.addProgressListener({onLocationChange:update});
     update();
     w.addEventListener("keydown",e=>{
-      if(menu.matches(":popover-open"))return;
+      if(menu.matches(":popover-open")||browse.matches(":popover-open"))return;
       if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="l"){
         if(onBoard){e.preventDefault();e.stopImmediatePropagation();}
         else setCompact(false);

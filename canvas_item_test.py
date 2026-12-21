@@ -35,7 +35,8 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT) as t, browser(Path(t)/"profile")
         state=js("""const r=item().getBoundingClientRect(),d=gBrowser.tabpanels.getBoundingClientRect();
           return [!!q('#note-editor[open]'),r.x-d.x,r.y-d.y,r.width,r.height,d.width,d.height,item().hasAttribute('data-full')]""")
         print("focus",state)
-        assert not state[0] and abs(state[1])<1 and abs(state[2])<1 and state[-1]==full
+        inset=0 if full else js("return Math.floor(m.gap/2)")
+        assert not state[0] and abs(state[1]-inset)<1 and abs(state[2]-inset)<1 and state[-1]==full
         if full:assert state[3:5]==state[5:7]
     x,y=js("""const edit=item().querySelector('header > button'),r=edit.getBoundingClientRect();
       const toggle=item().querySelector('.view-switch');

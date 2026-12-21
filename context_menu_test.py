@@ -22,6 +22,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         wait(js,"q('.side-flow') && q('.nav-card')")
         js("menu(q('.side-flow'))")
         shot(js,"flow")
+        assert js("return cmd('float').getBoundingClientRect().height>0")
         assert js("return !!cmd('settings') && !!cmd('default') && !!cmd('fold')")
         js("cmd('default').click();menu(q('.side-flow'));cmd('settings').click()")
         wait(js,"m.defaultFlow()===q('.side-flow').flow && q('#fly-settings:popover-open')")

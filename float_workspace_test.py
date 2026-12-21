@@ -67,4 +67,34 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as t,
           a.dispatchEvent(new f.Event('input'));q('#float-menu>button').click()""")
         wait(js,"f.closed&&m.current().name==='Crafting'")
         print("PASS create flow and keep")
+        js("""window.previous=gBrowser.selectedTab;window.snapshot=JSON.stringify(m.camera());
+          window.menuFlow=node=>node.dispatchEvent(new MouseEvent("contextmenu",
+          {button:2,clientX:120,clientY:180,cancelable:true,bubbles:true}));
+          window.flowAction=()=>document.querySelector('#card-menu:popover-open [data-action=float]');
+          m.openOverview()""")
+        wait(js,"document.querySelector('#fly .flow-name')")
+        js("menuFlow(document.querySelector('#fly .flow-name'))")
+        assert js("return flowAction()?.clientWidth>0")
+        js("flowAction().click()")
+        wait(js,"latest()?.document.getElementById('float-view')")
+        js("latest().close();m.closeOverview();m.toggleFloat();window.f=m.floatWindow")
+        wait(js,"q('#float-launcher') && f.gURLBar.focused")
+        js("""window.searchFloats=word=>{
+          q('#float-launcher').click();
+          const field=q('#float-browse input');
+          field.value=word;field.dispatchEvent(new f.Event('input'));
+        };searchFloats('Raid prep')""")
+        wait(js,"q('#float-browse:popover-open section div button:last-child')")
+        js("q('#float-browse section div button:last-child').click()")
+        wait(js,"q('#float-view') && q('.float-tile') && q('#float-return').clientWidth")
+        assert js("return !q('#float-welcome').clientWidth&&m.floatWindow===f")
+        js("searchFloats('Materials');q('#float-browse section>button').click()")
+        wait(js,"q('#float-detail input')?.value==='Materials'")
+        js("q('#float-return').click()")
+        wait(js,"!q('#float-view') && q('#float-welcome').clientWidth")
+        js("searchFloats('Raid prep');q('#float-browse section>button').click()")
+        wait(js,"f.gBrowser.selectedBrowser.currentURI.schemeIs('http')")
+        assert js("return f===m.floatWindow&&gBrowser.selectedTab===previous&&JSON.stringify(m.camera())===snapshot")
+        js("q('#float-close').click()")
+        print("PASS overview menu and shortcut window flow, note, page with unchanged main view")
     server.shutdown()
