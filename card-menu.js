@@ -189,6 +189,7 @@
     function flowMenu(){
       const folded=heading.getAttribute("aria-expanded")==="false";
       item("new","New card",()=>{m.expandSideFlow(flow.id);m.newCard(flow);});
+      item("float","Float flow",()=>m.floatFlow(flow));
       item("note","New note",()=>m.newNote(null,null,flow));
       if(m.files)item("attach","Add files…",()=>m.files.pick(false,null,null,flow));
       el(box,"hr");
@@ -240,6 +241,7 @@
         m.closeOverview();
         if (!fit) m.focusCard(tab,true);else m.toggleFit();
       });
+      if(m.canFloatPage(tab))item("float","Open in Float",()=>m.floatPage(tab));
       const whole=group && (tile || m.members(tab).every(t=>t.hasAttribute("pending")));
       const asleep=whole?group.pages.every(t=>t.hasAttribute("pending")):tab.hasAttribute("pending");
       item(asleep?"wake":"sleep",(asleep?"Wake ":"Sleep ")+(whole?"split card":group?"page":"card"),

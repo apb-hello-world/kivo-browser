@@ -1,0 +1,70 @@
+"""Float destinations, companion windows and camera isolation."""
+import sys,tempfile,time,json,threading
+from http.server import ThreadingHTTPServer,SimpleHTTPRequestHandler
+from pathlib import Path
+from storage_test import demo,browser,wait
+
+if sys.platform=="darwin":
+    demo.EXE=demo.ROOT/"Kivo.app/Contents/MacOS/Kivo"
+class Page(SimpleHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"<title>Float test</title>")
+
+demo.PREFS+='user_pref("cardbrowser.firstFlight.v1",true);\n'
+with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as t,ThreadingHTTPServer(("127.0.0.1",0),Page) as server:
+    threading.Thread(target=server.serve_forever,daemon=True).start()
+    url="http://127.0.0.1:%d/"%server.server_port
+    demo.SITES=[url]
+    with browser(Path(t)/"profile") as js:
+        time.sleep(.6)
+        js("""m.closeOverview();window.dest=m.make("Raid prep");m.flows.push(dest);
+          window.q=s=>f.document.querySelector(s);
+          window.latest=()=>[...m.floatViews].at(-1);
+          window.total=gBrowser.tabs.length;
+          m.openFloat("""+json.dumps(url)+""");window.f=m.floatWindow""")
+        wait(js,"q('#float-more')&&!q('#float-more').disabled")
+        js("q('#float-compact').click()")
+        assert js("return !q('#float-keep').clientWidth&&q('#float-origin').clientWidth>0")
+        js("q('#float-compact').click();q('#float-more').click()")
+        wait(js,"q('#float-menu:popover-open button')")
+        js("""[...f.document.querySelectorAll('#float-menu section button')].find(b=>b.textContent==='Raid prep').click()""")
+        wait(js,"f.closed&&m.current()===dest")
+        js("window.source=gBrowser.selectedTab;m.floatPage(source)")
+        time.sleep(.8)
+        wait(js,"latest()?.document.getElementById('float-keep')&&latest().gBrowser.selectedBrowser.currentURI.schemeIs('http')")
+        assert js("return gBrowser.tabs.length===total+1&&gBrowser.selectedTab===source")
+        js("latest().close();m.newNote(null,null,dest);document.querySelector('#note-editor').close()")
+        time.sleep(.35)
+        print("PASS Keep picker, compact toolbar and independent page")
+        js("""window.n=m.noteBoxes().at(-1);window.cam=JSON.stringify(m.camera());m.floatFlow(dest)""")
+        wait(js,"latest()?.document.querySelectorAll('.float-tile').length>=2")
+        js("window.f=latest()")
+        time.sleep(.25)
+        assert js("""const s=q('#float-scene'),old=s.style.transform;
+          q('#float-view').dispatchEvent(new f.WheelEvent('wheel',{deltaY:120,bubbles:true}));
+          return old!==s.style.transform&&JSON.stringify(m.camera())===cam""")
+        js("""[...f.document.querySelectorAll('.float-tile')].find(b=>b.textContent.includes('Untitled')).click();
+           window.area=q('#float-detail textarea');area.value="Iron ore";area.dispatchEvent(new f.Event('input'))""")
+        assert js("return n.body==='Iron ore'&&m.noteBoxes().length===1")
+        js("""q('#float-tools button').click();q('#float-tools button:last-child').click();
+             const a=q('#float-detail input');a.value='Materials';a.dispatchEvent(new f.Event('input'))""")
+        assert js("return m.noteBoxes().at(-1).title==='Materials'&&JSON.stringify(m.camera())===cam")
+        js("q('#float-close').click()")
+        wait(js,"f.closed")
+        js("m.floatSelection([{t:n,item:true,x:50,y:50,w:360,h:300},...m.board().slice(0,1)])")
+        wait(js,"latest()?.document.querySelectorAll('.float-tile').length===2")
+        js("latest().close();m.floatItem(n)")
+        wait(js,"latest()?.document.querySelector('#float-detail textarea')?.value==='Iron ore'")
+        js("latest().close()")
+        print("PASS flow, selection, independent camera and shared note")
+        js("m.openFloat("+json.dumps(url)+");window.f=m.floatWindow")
+        wait(js,"q('#float-more')&&!q('#float-more').disabled")
+        js("q('#float-more').click()")
+        wait(js,"q('#float-menu:popover-open>button')")
+        js("""q('#float-menu>button').click();const a=q('#float-menu input');a.value='Crafting';
+          a.dispatchEvent(new f.Event('input'));q('#float-menu>button').click()""")
+        wait(js,"f.closed&&m.current().name==='Crafting'")
+        print("PASS create flow and keep")
+    server.shutdown()

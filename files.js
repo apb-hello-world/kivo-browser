@@ -318,7 +318,7 @@
     }
   });
   function commands(n){
-    const actions=[["Open preview",()=>open(n)],["Focus on canvas",()=>m.jumpNote(n)],
+    const actions=[["Open preview",()=>open(n)],["Open in Float",()=>m.floatItem(n)],["Focus on canvas",()=>m.jumpNote(n)],
       ["Save a copy…",()=>saveCopy(n)],["Connections…",()=>attach(n)],["Move to flow…",()=>items.chooseFlow(n)]];
     if(["image","video"].includes(kind(n.asset))) actions.push([n.frameless?"Show frame":"Hide frame",()=>{
       n.frameless=!n.frameless;

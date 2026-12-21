@@ -160,6 +160,7 @@
   toolbar.setAttribute("aria-label","Canvas selection");
   const count=m.el(toolbar,"strong");
   const fitButton=m.action(toolbar,"Fit",m.fitSelection);
+  m.action(toolbar,"Float",()=>m.floatSelection(selection()));
   fitButton.title="Zoom to fit selection";
   const moveButton=m.action(toolbar,"Move to flow",()=>{
     const box=m.popup("selection-flow",moveButton);

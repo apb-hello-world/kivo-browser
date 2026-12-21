@@ -236,8 +236,8 @@
     m.restoreCamera({zoom,x:n.x+(n.w-deck.clientWidth/zoom)/2,y:n.y+(n.h-deck.clientHeight/zoom)/2});
     m.refreshSidebar();
   };
-  m.newNote=(point=null,tab=null,flow=null)=>{
-    m.closeOverview();
+  m.newNote=(point=null,tab=null,flow=null,{floating=false}={})=>{
+    if(!floating)m.closeOverview();
     const view=m.camera(),boxes=m.board().concat(m.noteBoxes());
     const anchor=boxes.find(b=>b.t===m.representative(tab||gBrowser.selectedTab));
     const n={id:crypto.randomUUID(),space:m.activeSpace().id,flow:flow?.unassigned?null:flow?.id??null,title:"",
@@ -250,6 +250,7 @@
     }
     all().push(n);
     change();
+    if(floating)return n;
     m.jumpNote(n);
     m.editNote(n);
   };
@@ -782,6 +783,7 @@
   }
   m.noteCommands=n=>n.asset?m.files.commands(n):[
     ["Edit note",()=>m.editNote(n)],
+    ["Open in Float",()=>m.floatItem(n)],
     ["Focus on canvas",()=>m.jumpNote(n)],
     ["Move to flow…",()=>chooseFlow(n)],
     ["Duplicate note",()=>{
@@ -807,6 +809,7 @@
     glyph(bar,iconFor(n));
     el(bar,"strong",title(n));
     action(bar,"Edit",()=>m.editNote(n));
+    action(bar,"Float",()=>m.floatItem(n));
     gesture(bar,n);
     const content=el(node,"div",null,"note-markdown");
     markdown(n,content);
