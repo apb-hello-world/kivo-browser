@@ -169,7 +169,7 @@ def main():
     opts.folder=ROOT/"dist"/("release-"+commit[:10]+"-"+uuid.uuid4().hex[:10])
     opts.folder.mkdir(parents=True)
     print("Output:",opts.folder)
-    run("node","release_test.mjs")
+    run("node","tests/release_test.mjs")
     ps("build.ps1","-Fast")
     assets=[]
     for name in opts.targets:

@@ -32,6 +32,6 @@ already exited, reload the client once with Kivo open.
 
 ## Development
 
-From the browser repo root, run `$env:KIVO_TEST_CODEX='1'; python mcp_reconnect_test.py`
+From the browser repo root, run `$env:KIVO_TEST_CODEX='1'; python tests/mcp_reconnect_test.py`
 after a fast build with the matching bridge installed. This uses a disposable
 profile and Codex home. The plugin is local and has no public listing.

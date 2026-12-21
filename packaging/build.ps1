@@ -72,7 +72,7 @@ try {
             # Test cold initialization before anything launches the new runtime.
             $checks += @('--xpi', $env:KIVO_1PASSWORD_XPI, '--initialization-only')
         }
-        python first_launch_test.py $PreviousStage $stage @checks
+        python tests/first_launch_test.py $PreviousStage $stage @checks
         if ($LASTEXITCODE) { throw "Kivo first-launch regression failed" }
     } else {
         Write-Warning 'No earlier package available for upgrade testing. Supply -PreviousStage to test upgrades.'
@@ -101,7 +101,7 @@ try {
         if ($env:KIVO_1PASSWORD_XPI) {
             $installedChecks += @('--xpi', $env:KIVO_1PASSWORD_XPI)
         }
-        python first_launch_test.py $PreviousStage $installed @installedChecks
+        python tests/first_launch_test.py $PreviousStage $installed @installedChecks
         if ($LASTEXITCODE) { throw "Kivo installed but post-install tests failed" }
     }
 } finally {
