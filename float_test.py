@@ -74,6 +74,13 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
             wait(js,"!f.gURLBar.focused")
             delta=js("return dragFloat('#urlbar-input',-12,-16)")
             assert delta==[-12,-16],delta
+            assert js("return !f.gURLBar.focused && !f.gURLBar.view.isOpen")
+            js("window.size0=[f.outerWidth,f.outerHeight];qf('#float-roll').click()")
+            wait(js,"f.outerHeight<100 && f.outerWidth<=345")
+            assert js("return qf('#float-roll').clientWidth>0 && !qf('#float-compact').clientWidth")
+            js("qf('#float-roll').click()")
+            wait(js,"Math.abs(f.outerHeight-size0[1])<=1 && Math.abs(f.outerWidth-size0[0])<=1")
+            print("PASS roll up and restore")
             assert js("return dragFloat('#urlbar-input',0,0).every(d=>d===0) && f.gURLBar.focused")
             print("PASS unfocused address drags and a stationary click focuses")
             js("window.bc=f.gBrowser.selectedBrowser.browsingContext.id;qf('#float-keep').click()")

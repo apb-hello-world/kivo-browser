@@ -28,6 +28,7 @@
   m.toggleFloat=()=>{
     if(!live())return m.openFloat();
     const w=m.floatWindow;
+    if(w.kivoUnroll?.()){w.focus();return;}
     if(w.document.hasFocus())w.BrowserCommands.tryToCloseWindow();
     else {w.focus();if(!w.document.documentElement.hasAttribute("float-board"))w.gURLBar?.select();}
   };
@@ -42,6 +43,7 @@
       ...params};
     if(live()){
       const w=m.floatWindow;
+      w.kivoUnroll?.();
       w.focus();
       if(url==="about:blank"){if(!w.document.documentElement.hasAttribute("float-board"))w.gURLBar?.select();}
       else if(w.gBrowser?.selectedBrowser&&m.context(w.gBrowser.selectedTab)===(params.userContextId||0)){
@@ -608,12 +610,12 @@
       #float-keep:hover {background:#b1ffef;}
       #float-keep:disabled {opacity:.5;}
       #float-keep {margin-right:0;border-radius:8px 0 0 8px;}
-      #float-more,#float-compact {display:grid;place-items:center;align-self:center;border:0;background:none;color:#d1dcee;border-radius:8px;width:32px;height:32px;padding:0;-moz-window-dragging:no-drag;}
+      #float-more,#float-roll,#float-compact {display:grid;place-items:center;align-self:center;border:0;background:none;color:#d1dcee;border-radius:8px;width:32px;height:32px;padding:0;-moz-window-dragging:no-drag;}
       #float-more {background:#7af2db;color:#0a2425;border-left:1px solid #15253742;border-radius:0 8px 8px 0;margin-right:5px;}
       #float-more:disabled {opacity:.5;}
       #float-more:is(:hover,[aria-expanded=true]) {background:#b1ffef;}
-      #float-compact:hover {background:#ffffff17;}
-      :is(#float-more,#float-compact,#float-menu) svg {width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round;}
+      #float-roll:hover,#float-compact:hover {background:#ffffff17;}
+      :is(#float-more,#float-roll,#float-compact,#float-menu) svg {width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round;}
       #float-menu {position:fixed;inset:43px 12px auto auto;margin:0;background:#151f32;color:#f0f5ff;width:min(278px,90vw);box-sizing:border-box;max-height:calc(100vh - 52px);padding:9px;border:1px solid #425574;border-radius:13px;box-shadow:0 14px 42px #0007;font:13px system-ui;color-scheme:dark;-moz-window-dragging:no-drag;}
       #float-menu :is(strong,small){display:block;padding:7px 10px;overflow-wrap:anywhere;}
       #float-menu small {color:#a2b5cf;text-transform:uppercase;letter-spacing:.08em;font-weight:600;}
@@ -628,6 +630,13 @@
       #float-origin {display:none;}
       :root:is([float-board],[float-compact]) :is(#nav-bar-customization-target,#float-keep,#float-more,#PanelUI-button){display:none!important;}
       :root:is([float-board],[float-compact]) #float-grip {flex:1;}
+      :root[float-rolled] {min-height:0!important;min-width:0!important;}
+      :root[float-rolled] #browser {opacity:0!important;pointer-events:none!important;min-height:0!important;}
+      :root[float-rolled]:not([float-board]) #float-grip[data-site] {font-size:0;gap:0;}
+      :root[float-rolled]:not([float-board]) #float-grip[data-site]::after {content:attr(data-site);font-size:13px;margin-inline-start:8px;overflow:hidden;text-overflow:ellipsis;}
+      :root[float-rolled] #nav-bar {height:36px!important;min-height:36px!important;}
+      :root[float-rolled] #nav-bar > :not(#float-grip,#float-roll,#float-close) {display:none!important;}
+      :root[float-rolled] #float-grip {flex:1;min-width:0;max-width:none;font-size:13px;gap:6px;}
       :root[float-compact] #nav-bar {min-height:34px!important;}
       :root[float-compact]:not([float-board]) #float-origin {display:block;flex:8;color:#bcd0e8;-moz-window-dragging:drag;}
       :root[float-board] #float-grip {font-size:13px;gap:6px;}
@@ -1033,10 +1042,49 @@
       };
       render();
     }
+    // Roll up the native window without detaching its page, editor or camera.
+    let expanded=null;
+    const roll=control("float-roll","","Roll up",()=>{
+      if(w.kivoUnroll()||w.fullScreen||w.windowState!==w.STATE_NORMAL)return;
+      w.gURLBar.view.close();
+      for(const pop of doc.querySelectorAll(":popover-open"))pop.hidePopover();
+      expanded={width:w.outerWidth,height:w.outerHeight};
+      const frame=w.outerHeight-w.innerHeight;
+      doc.getElementById("browser").inert=true;
+      root.setAttribute("float-rolled","true");
+      setRollIcon(true);
+      roll.focus();
+      w.resizeTo(Math.min(340,expanded.width),nav.getBoundingClientRect().height+frame);
+    });
+    function setRollIcon(on){
+      roll.title=on?"Restore Float":"Roll up";
+      roll.setAttribute("aria-label",roll.title);
+      roll.setAttribute("aria-expanded",String(!on));
+      icon(roll,on?"M5 5h14M6 11l6 6 6-6":"M5 5h14M6 17l6-6 6 6");
+    }
+    setRollIcon(false);
+    w.kivoUnroll=()=>{
+      if(!expanded)return false;
+      root.removeAttribute("float-rolled");
+      doc.getElementById("browser").inert=false;
+      w.resizeTo(expanded.width,expanded.height);
+      expanded=null;
+      setRollIcon(false);
+      return true;
+    };
     control("float-close","","Close Float",()=>w.BrowserCommands.tryToCloseWindow());
     // Keep native text selection once editing starts. Only the input itself
     // is a drag surface, never identity controls, results or page content.
     const input=w.gURLBar.inputField;
+    // Gecko still dispatches a click after a captured pointer drag.
+    // Consume only that gesture's click, including a release over the URL field.
+    let dragged=false;
+    w.addEventListener("pointerdown",()=>{dragged=false;},true);
+    w.addEventListener("click",e=>{
+      if(!dragged||!e.detail||e.button!==0)return;
+      dragged=false;
+      e.preventDefault();e.stopImmediatePropagation();
+    },true);
     function dragSurface(surface){
       surface.addEventListener("pointerdown",e=>{
         if(!e.isPrimary||e.button!==0||e.shiftKey||e.ctrlKey||e.altKey||e.metaKey||
@@ -1052,8 +1100,9 @@
           const dx=ev.screenX-e.screenX,dy=ev.screenY-e.screenY;
           if(!moving){
             if(Math.hypot(dx,dy)<5)return;
-            moving=true;
+            moving=dragged=true;
             w.gURLBar.view.close();
+            if(surface===input)input.blur();
           }
           w.moveTo(Math.round(x+dx),Math.round(y+dy));
         }
@@ -1096,6 +1145,8 @@
       if(!keep.disabled)welcome.remove();
       const uri=gb.selectedBrowser.currentURI;
       origin.textContent=uri.schemeIs("https")||uri.schemeIs("http")?uri.prePath:"";
+      if(origin.textContent)grip.setAttribute("data-site",uri.displayHost);
+      else grip.removeAttribute("data-site");
       if(!origin.textContent&&!onBoard)setCompact(false);
       syncSwitch();
     };
@@ -1117,6 +1168,7 @@
         return;
       }
       if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="l"){
+        w.kivoUnroll();
         if(onBoard){e.preventDefault();e.stopImmediatePropagation();}
         else setCompact(false);
       }
