@@ -48,9 +48,12 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as t,
         js("""[...f.document.querySelectorAll('.float-tile')].find(b=>b.textContent.includes('Untitled')).click();
            window.area=q('#float-detail textarea');area.value="Iron ore";area.dispatchEvent(new f.Event('input'))""")
         assert js("return n.body==='Iron ore'&&m.noteBoxes().length===1")
-        js("""q('#float-tools button').click();q('#float-tools button:last-child').click();
+        js("""q('#float-canvas').click();q('#float-tools button:last-child').click();
              const a=q('#float-detail input');a.value='Materials';a.dispatchEvent(new f.Event('input'))""")
         assert js("return m.noteBoxes().at(-1).title==='Materials'&&JSON.stringify(m.camera())===cam")
+        js("q('#float-return').click()")
+        wait(js,"!q('#float-view')&&f.gBrowser.selectedBrowser.currentURI.schemeIs('http')")
+        assert js("return f===latest()")
         js("q('#float-close').click()")
         wait(js,"f.closed")
         js("m.floatSelection([{t:n,item:true,x:50,y:50,w:360,h:300},...m.board().slice(0,1)])")
@@ -95,6 +98,30 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as t,
         js("searchFloats('Raid prep');q('#float-browse section>button').click()")
         wait(js,"f.gBrowser.selectedBrowser.currentURI.schemeIs('http')")
         assert js("return f===m.floatWindow&&gBrowser.selectedTab===previous&&JSON.stringify(m.camera())===snapshot")
+        js("q('#float-canvas').click()")
+        wait(js,"q('#float-view')&&f.document.querySelectorAll('.float-tile').length===3")
+        time.sleep(.15)
+        for delta in (100,250,150,-500):
+            assert js('''q('#float-view').dispatchEvent(new f.WheelEvent("wheel",{deltaY:%d,bubbles:true,clientX:450,clientY:300}));
+                return [...f.document.querySelectorAll(".float-tile")].every(b=>{
+                 const css=f.getComputedStyle(b), r=b.getBoundingClientRect();
+                 return ["Top","Bottom","Left","Right"].every(key=>css["border"+key+"Width"]==="1px")
+                   && [r.top,r.bottom,r.left,r.right].every(Number.isInteger);
+                })'''%delta)
+        print("PASS four zoom steps, all tile borders 1px on pixel boundaries")
+        js("""window.floatCamera=q('#float-scene').style.transform;
+          window.viewId=f.gBrowser.selectedBrowser.browsingContext.id;
+          q('.float-tile').click()""")
+        wait(js,"!q('#float-view')")
+        assert js("return m.floatViews.size===0 && f.gBrowser.selectedBrowser.browsingContext.id===viewId")
+        js("q('#float-canvas').click()")
+        assert js("return q('#float-scene').style.transform===floatCamera")
+        assert js("""return ['#float-return','#float-canvas','#float-launcher','#float-tools button:last-child','#float-tools button:first-child']
+          .every(s=>q(s).getBoundingClientRect().height===32)""")
+        js("m.newNote();document.querySelector('#note-editor').close()")
+        wait(js,"q('#float-add-note').clientWidth")
+        js("q('#float-add-note').click();q('#float-note-picker button').click()")
+        assert js("return m.canvasItems.itemFlow(m.noteBoxes().at(-1))===dest && f.document.querySelectorAll('.float-tile').length===4")
         js("q('#float-close').click()")
         print("PASS overview menu and shortcut window flow, note, page with unchanged main view")
     server.shutdown()

@@ -1,6 +1,6 @@
 # Float follow-ups
 
-The global shortcut opens Quick Float. Use Flows to find a flow, web card, note or file across workspaces. Canvas opens inside Quick Float. Page returns to the previous lookup. A blank Float can load the chosen web address in place when its container matches. Other cases open a companion window to preserve the lookup and container.
+The global shortcut opens Quick Float. Use Flows to find a flow, web card, note or file across workspaces. Canvas opens inside Quick Float. Page returns to the previous lookup. Page and Canvas remember the current flow and its camera in the Float window. A web tile opens in place when its container matches, with Back available for earlier lookups. Other containers use a companion window. Add note moves an existing unassigned note into the displayed flow. New notes created from the main canvas inherit the current flow.
 
 ## Routing backlog
 

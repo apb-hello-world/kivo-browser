@@ -238,6 +238,7 @@
   };
   m.newNote=(point=null,tab=null,flow=null,{floating=false}={})=>{
     if(!floating)m.closeOverview();
+    if(!flow&&tab)flow=m.find(tab);
     const view=m.camera(),boxes=m.board().concat(m.noteBoxes());
     const anchor=boxes.find(b=>b.t===m.representative(tab||gBrowser.selectedTab));
     const n={id:crypto.randomUUID(),space:m.activeSpace().id,flow:flow?.unassigned?null:flow?.id??null,title:"",

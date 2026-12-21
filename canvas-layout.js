@@ -295,7 +295,7 @@
     if(!note && !bend){
       const view=m.camera(),rect=deck.getBoundingClientRect();
       const point={x:view.x+(e.clientX-rect.x)/view.zoom,y:view.y+(e.clientY-rect.y)/view.zoom};
-      m.action(box,"New note",()=>{close();m.newNote(point);},"new-note");
+      m.action(box,"New note",()=>{close();m.newNote(point,null,m.current());},"new-note");
       if(m.files) for(const images of [true,false])
         m.action(box,images?"Add image…":"Add file…",()=>{close();m.files.pick(images,point);});
     }
