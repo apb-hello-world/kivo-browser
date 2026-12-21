@@ -40,7 +40,6 @@ hits=[]
 advance=False
 if sys.platform=="darwin":
     demo.EXE=demo.ROOT/"Kivo.app/Contents/MacOS/Kivo"
-demo.PREFS+='user_pref("cardbrowser.float.liveCards",true);\n'
 demo.PREFS+='user_pref("cardbrowser.firstFlight.v1",true);\n'
 with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tmp, ThreadingHTTPServer(("127.0.0.1",0),Site) as server, ExitStack() as cleanup:
     threading.Thread(target=server.serve_forever,daemon=True).start()
@@ -92,6 +91,24 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         wait(js,"f.closed")
         assert hits.count('/read')==1
         print("PASS explicit return without reload")
+        js("m.floatLive(a);window.f=[...m.floatViews].at(-1)")
+        wait(js,"f.gBrowser?.selectedBrowser?.browsingContext.id===id0 && q('#float-keep').textContent==='Return'")
+        js("q('#float-keep').click()")
+        wait(js,"f.closed && a.linkedBrowser.browsingContext.id===id0")
+        assert hits.count('/read')==1
+        print("PASS direct live window and return")
+        js("""window.lazy=gBrowser.addTab(base+'sleeping',{createLazyBrowser:true,skipAnimation:true,
+          inBackground:true,lazyTabTitle:'Sleeping',triggeringPrincipal:Services.scriptSecurityManager.createNullPrincipal({})});
+          m.floatSelection([{t:lazy,x:0,y:0,w:720,h:500}]);window.f=[...m.floatViews].at(-1)""")
+        wait(js,"q('.float-activate')?.textContent==='Wake on canvas'")
+        js("q('#float-view').dispatchEvent(new f.WheelEvent('wheel',{deltaY:120,bubbles:true}))")
+        assert js("return lazy.hasAttribute('pending')&&!lazy.linkedPanel") and '/sleeping' not in hits
+        js("q('.float-activate').click()")
+        wait(js,"m.floatBrowser(lazy)?.hasLayers")
+        assert hits.count('/sleeping')==1
+        js("f.close()")
+        wait(js,"f.closed&&!m.floatBrowser(lazy)")
+        print("PASS sleeping card stays lazy until explicitly activated")
         js("""window.c=gBrowser.addTab(base+'other',{triggeringPrincipal:Services.scriptSecurityManager.getSystemPrincipal()});""")
         wait(js,"c.linkedBrowser.contentTitle==='shell|'&&!c.hasAttribute('busy')")
         js("""window.cid=c.linkedBrowser.browsingContext.id;

@@ -158,7 +158,7 @@
       },settings),String(visits.length),true);
     }
     const glyphs={
-      float:"out",send:"send",fit:"expand",sleep:"clock",wake:"play",pin:"pin",library:"bookmark",note:"note",attach:"folder",
+      float:"out","float-copy":"page",send:"send",fit:"expand",sleep:"clock",wake:"play",pin:"pin",library:"bookmark",note:"note",attach:"folder",
       connections:"route",move:"out",group:"grid",duplicate:"page",layout:"rows",settings:"settings",
       close:"x",delete:"trash",new:"plus",overview:"flow",canvas:"grid",save:"bookmark",default:"check",
       fold:"down",rename:"edit",pause:"pause",resume:"play",history:"reset",clear:"trash",import:"download",export:"out"
@@ -243,7 +243,8 @@
         m.closeOverview();
         if (!fit) m.focusCard(tab,true);else m.toggleFit();
       });
-      if(m.canFloatPage(tab))item("float","Open in new Float window",()=>m.floatPage(tab));
+      if(m.canFloatLive(tab))item("float","Open live in Float",()=>m.floatLive(tab));
+      if(m.canFloatPage(tab))item("float-copy","Open independent copy in Float",()=>m.floatPage(tab));
       const whole=group && (tile || m.members(tab).every(t=>t.hasAttribute("pending")));
       const asleep=whole?group.pages.every(t=>t.hasAttribute("pending")):tab.hasAttribute("pending");
       item(asleep?"wake":"sleep",(asleep?"Wake ":"Sleep ")+(whole?"split card":group?"page":"card"),

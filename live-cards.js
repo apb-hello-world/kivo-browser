@@ -92,12 +92,41 @@
     camera=0;
     schedule();
   };
-  // Main and Float panels use the same unscaled card coordinates.
-  model.placeWebPanel=(panel,x,y,width,height)=>{
-    panel.style.setProperty("--card-width",width+"px");
-    panel.style.setProperty("--card-height",height+"px");
-    panel.style.setProperty("--card-x",x+"px");
-    panel.style.setProperty("--card-y",y+"px");
+  // Each window owns its camera and controls. Both render the same Gecko
+  // panels, in canvas units, and use the same cutoff for live content.
+  const web=model.webPanels={
+    liveAt:zoom=>zoom>=.35,
+    intersects(x,y,w,h,left,top,width,height,buffer=0){
+      return x+w>left-buffer && x<left+width+buffer && y+h>top-buffer && y<top+height+buffer;
+    },
+    mount(panel,kind){
+      panel.classList.add("split-view-panel-active",kind);
+    },
+    unmount(panel,kind,split=false){
+      panel.classList.remove(kind);
+      if(!split)panel.classList.remove("split-view-panel-active");
+      for(const prop of ["--card-x","--card-y","--card-width","--card-height","--canvas-scale"])
+        panel.style.removeProperty(prop);
+    },
+    place(panel,x,y,width,height,scale){
+      panel.style.setProperty("--card-width",width+"px");
+      panel.style.setProperty("--card-height",height+"px");
+      panel.style.setProperty("--card-x",x+"px");
+      panel.style.setProperty("--card-y",y+"px");
+      if(scale!=null)panel.style.setProperty("--canvas-scale",scale);
+    },
+    activate(browser,visible){
+      if(!browser?.isConnected)return;
+      const active=visible&&!browser.ownerDocument.hidden;
+      if(browser.docShellIsActive!==active)browser.docShellIsActive=active;
+    },
+    frame(doc,bitmap){
+      const frame=doc.createElement("canvas");
+      frame.width=bitmap.width;
+      frame.height=bitmap.height;
+      frame.getContext("bitmaprenderer").transferFromImageBitmap(bitmap);
+      return frame;
+    }
   };
   model.focusCard=align;
   model.captureView=()=>{
@@ -514,7 +543,7 @@
       tools.setAttribute("aria-label",tools.title);
     }
     panel.append(bar,grip,divider,...edges);
-    panel.classList.add("split-view-panel-active","live-card");
+    web.mount(panel,"live-card");
     panel.addEventListener("mousedown",focus,true);
     panel.addEventListener("click",focus,true);
     const item={panel,...controls};
@@ -761,11 +790,8 @@
         if (item.request!==request || !dense() || eligible(tab)!==key) return;
         if (!panning() && (document.hidden || !available() ||
             framePixels+bitmap.width*bitmap.height>maxWarmPixels)) return;
-        const frame=document.createElement("canvas");
+        const frame=web.frame(document,bitmap);
         frame.className="pan-frame";
-        frame.width=bitmap.width;
-        frame.height=bitmap.height;
-        frame.getContext("bitmaprenderer").transferFromImageBitmap(bitmap);
         item.frame=frame;
         item.frameKey=key;
         framePixels+=frame.width*frame.height;
@@ -871,17 +897,13 @@
     grip.remove();
     item.divider.remove();
     for (const edge of item.edges) edge.remove();
-    panel.style.removeProperty("--card-height");
-    panel.classList.remove("live-card","card-out");
-    if (!t.splitview) panel.classList.remove("split-view-panel-active");
+    web.unmount(panel,"live-card",t.splitview);
+    panel.classList.remove("card-out");
     panel.removeAttribute("data-current");
     panel.removeAttribute("data-pane");
     panel.removeAttribute("data-secondary");
     panel.style.removeProperty("--pane-left");
     panel.style.removeProperty("--pane-right");
-    panel.style.removeProperty("--card-x");
-    panel.style.removeProperty("--card-y");
-    panel.style.removeProperty("--card-width");
     panels.delete(t);
     model.leftView?.(t);
     const b = t.linkedBrowser;
@@ -1013,8 +1035,7 @@
       // separating axis is sufficient to bound the next layout-free movement.
       for (const {t,x,y,w,h,i} of rects) {
         const buffer=panels.has(t)?retain:pad;
-        if (x+w>camera-buffer && x<camera+viewWidth+buffer &&
-            y+h>canvas.y-buffer && y<canvas.y+viewHeight+buffer) {
+        if (web.intersects(x,y,w,h,camera,canvas.y,viewWidth,viewHeight,buffer)) {
           positions.set(t,{x,y:y-canvas.y,i,w,other:!list.includes(t)});
           target.add(t);
         } else if (batch) {
@@ -1070,7 +1091,7 @@
     const logical=[...target];
     const sleeping=new Set();
     for (const t of logical) {
-      if (zoom<.35) {
+      if (!web.liveAt(zoom)) {
         sleeping.add(t);
         showMapTile(t,positions.get(t),zoom,cardHeight(t,height));
         target.delete(t);
@@ -1212,13 +1233,13 @@
       item.out=false;
       panel.classList.remove("card-out");
       item.x=p.x-camera;
-      model.placeWebPanel(panel,item.x,p.y??0,p.w,h);
+      web.place(panel,item.x,p.y??0,p.w,h);
       if (old?.w!==p.w) grip.setAttribute("aria-valuenow",p.w);
       if (!old || width!==lastWidth) grip.setAttribute("aria-valuemin",Math.min(width,minWidth));
       bar.style.left=(batch?0:Math.max(0,-item.x))+6+"px";
       bar.style.right=(batch?0:Math.max(0,item.x+p.w-viewWidth))+6+"px";
       paintTitle(t,item);
-      if (!document.hidden && !t.linkedBrowser.docShellIsActive) t.linkedBrowser.docShellIsActive=true;
+      if(!document.hidden)web.activate(t.linkedBrowser,true);
       if (moving) slide(item,dx,dy,0,0);
       else if (item.anim?.playState==="finished" || drag || hand || remote || overview) item.anim?.cancel();
     }
