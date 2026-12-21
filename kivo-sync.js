@@ -27,7 +27,112 @@
   const marker="kivo-sync-31.vault";
   const signature=encode.encode("KIVOS31");
   const metaLimit=64*1024*1024;
-  const file=(folder,name)=>PathUtils.join(folder,name);
+// Only a URL entered into the local storage picker can select a remote vault.
+  const remote=p=>p.startsWith("https://");
+  const endpoint=/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.ts\.net(?::8443)?\/v1\/[a-z0-9-]{1,48}$/;
+  const file=(folder,name)=>remote(folder)?folder+"/"+name:PathUtils.join(folder,name);
+  const tagsByPath=new Map();
+  async function request(path,method="GET",body,optional=false,create=false){
+    if(!endpoint.test(path.split("/").slice(0,5).join("/"))||path.includes(".."))fail("Invalid cloud path.");
+    const headers={"X-Kivo-Storage":"1"};
+    if(method==="PUT"){
+      if(create)headers["If-None-Match"]="*";
+      else{
+        if(!tagsByPath.has(path))fail("Refresh the vault before writing.");
+        headers["If-Match"]=tagsByPath.get(path);
+      }
+    }
+    let r;
+    try{
+      r=await fetch(path,{method,headers,body,credentials:"omit",cache:"no-store",
+        redirect:"error",referrerPolicy:"no-referrer",signal:AbortSignal.timeout(60000)});
+    }catch{fail("Kivo Cloud is unreachable. Check Tailscale and the vault address.");}
+    if(optional&&r.status===404)return null;
+    if(r.status===412)fail("The cloud copy changed. Sync again before continuing.");
+    if(!r.ok)fail("Kivo Cloud returned "+r.status+". Check access and available space.");
+    return r;
+  }
+  async function cloudBytes(path,limit){
+    const r=await request(path);
+    const n=Number(r.headers.get("Content-Length"));
+    if(!r.headers.has("Content-Length")||!Number.isSafeInteger(n)||n<0||n>limit||r.headers.has("Content-Encoding"))
+      fail("Unexpected cloud object size.");
+    const data=new Uint8Array(await r.arrayBuffer());
+    if(data.length!==n)fail("Incomplete cloud object.");
+    if(r.headers.has("ETag"))tagsByPath.set(path,r.headers.get("ETag"));
+    return data;
+  }
+  async function listing(folder){
+    const rows=JSON.parse(decode.decode(await cloudBytes(folder+"/",8<<20)));
+    if(!Array.isArray(rows)||rows.some(([name,n,tag])=>!(/^[a-z0-9.-]+$/).test(name)||
+        !Number.isSafeInteger(n)||!/^"[a-f0-9]{64}"$/.test(tag)))fail("Invalid cloud inventory.");
+    return rows;
+  }
+  async function namesIn(folder){
+    return remote(folder)?(await listing(folder)).map(r=>r[0]):
+      (await IOUtils.getChildren(folder)).map(p=>PathUtils.filename(p));
+  }
+  async function statOf(path){
+    if(!remote(path))return IOUtils.stat(path);
+    const r=await request(path,"HEAD",undefined,true);
+    return r?{size:Number(r.headers.get("Content-Length")),tag:r.headers.get("ETag")}:{size:0};
+  }
+  const exists=async path=>remote(path)?!!await request(path,"HEAD",undefined,true):IOUtils.exists(path);
+  const discard=path=>remote(path)?request(path,"DELETE"):IOUtils.remove(path,{ignoreAbsent:true});
+  async function cloudAddress(){
+    let input;
+    if(!await confirmation("Self-hosted Kivo Cloud","Continue",d=>{
+      el(d,"p","Enter a trusted Tailscale vault URL. Use the same address on every device.");
+      input=el(d,"input");
+      input.type="url";input.placeholder="https://server.tailnet.ts.net:8443/v1/home";
+      input.setAttribute("aria-label","Vault URL");
+      input.style.width="100%";
+    }))return;
+    const url=input.value.trim().replace(/\/$/,"");
+    if(!endpoint.test(url))fail("Use a Tailscale HTTPS address ending in /v1/ followed by a lowercase vault name.");
+    return url;
+  }
+  async function migrateStorage(){
+    const s=session;
+    if(!s?.started||review)fail("Finish syncing before copying your vault.");
+    const dest=remote(s.folder)?await chooseFolder(true):await cloudAddress();
+    if(!dest)return;
+    if((await namesIn(dest)).length)fail("Choose an empty destination. Existing data will not be overwritten.");
+    if(!await confirmation("Copy and switch storage?","Copy and switch",d=>{
+      el(d,"p","Pause sync on your other devices first. Kivo will copy and verify the current encrypted vault, then switch only this profile.");
+      el(d,"strong",dest);
+      el(d,"p","Your original stays in place. Reconnect other devices to the new destination before editing.");
+    }))return;
+    await pass(s);
+    await db.snapshot();
+    if(review||session!==s)fail("Resolve changes before switching storage.");
+    const before=await inventory(s.store);
+    const store=s.store===s.folder?dest:file(dest,"generation-"+hex(s.header.slice(7,23)));
+    if(store!==dest&&!remote(store))await IOUtils.makeDirectory(store,{ignoreExisting:false});
+    const items=[...before.entries].filter(n=>/^[a-f0-9-]{36}\.(asset|replica)$/.test(n));
+    async function copy(path,bytes){
+      await put(path,bytes,true);
+      const check=await read(path,bytes.length);
+      if(bytes.length!==check.length||!check.every((v,i)=>bytes[i]===v))fail("Copy verification failed. Original storage is still selected.");
+    }
+    for(const [i,name] of items.entries()){
+      progress="Verifying copy · "+(i+1)+" of "+items.length;render();
+      const limit=name.endsWith(".asset")?m.files.limit+28:metaLimit;
+      const bytes=await read(file(s.store,name),limit);
+      await crypt(s.key,s.vault+"/"+name,bytes,false);
+      await copy(file(store,name),bytes);
+    }
+    await verifyFolder(s);
+    const after=await inventory(s.store);
+    if(!same(before.names,after.names)||!same(before.tags,after.tags))fail("Source changed. Pause all devices and retry in an empty destination.");
+    await copy(file(dest,marker),s.header);
+    const original=db.data;
+    await db.applySync(original,original,json({...checkpoint(),folder:dest}));
+    stopWatching();
+    Object.assign(s,{folder:dest,store,cache:new Map(),verified:new Set(),stable:null});
+    record("Storage switched · original retained");
+    await pass(s);
+  }
   let lastCheckpoint,parsed;
   function checkpoint(){
     if(lastCheckpoint!==db.syncState){
@@ -84,11 +189,13 @@
     return prefs.getStringPref(pref+"name","").trim().slice(0,40)||"Profile "+device.slice(0,6);
   }
   async function read(path,limit){
+    if(remote(path))return cloudBytes(path,limit);
     const bytes=await IOUtils.read(path,{maxBytes:limit+1});
     if(bytes.length>limit) fail("Sync file exceeds the preview limit.");
     return bytes;
   }
   async function put(path,bytes,create=false){
+    if(remote(path))return request(path,"PUT",bytes,false,create);
     const tmpPath=path+"."+id()+".tmp";
     try{
       await IOUtils.write(tmpPath,bytes,{flush:true});
@@ -119,7 +226,7 @@
   async function unlock(folder,password,create,saveKey=false,storedKey=null){
     const path=file(folder,marker);
     if(!storedKey && (!password || (create && password.length<12))) fail("Use at least 12 characters for a new sync passphrase.");
-    if(create && (await IOUtils.getChildren(folder)).length) fail("Choose an empty folder when creating sync.");
+    if(create && (await namesIn(folder)).length) fail("Choose an empty folder when creating sync.");
     const bytes=create?crypto.getRandomValues(new Uint8Array(23)):await read(path,headerLimit);
     if(create) bytes.set(signature);
     const modern=rotated.every((v,i)=>bytes[i]===v);
@@ -467,7 +574,7 @@
       index++;
       referenced.add(name);
       if(!s.verified.has(name)){
-        const present=await IOUtils.exists(path);
+        const present=await exists(path);
         progress=(present?"Checking file ":"Uploading file ")+index+" of "+total;
         render();
         if(present){
@@ -509,22 +616,25 @@
   // Each Kivo write starts with a fresh 12-byte IV. Use it only for cache
   // invalidation. Changed replicas still require full authenticated decoding.
   async function replicaTag(path,stat){
+    if(remote(path))return stat.tag;
     const header=await IOUtils.read(path,{maxBytes:12});
     return stat.lastModified+"/"+stat.size+"/"+header.join(".");
   }
   async function inventory(folder){
-    const entries=(await IOUtils.getChildren(folder)).map(p=>PathUtils.filename(p));
+    const rows=remote(folder)?await listing(folder):null;
+    const entries=rows?rows.map(r=>r[0]):await namesIn(folder);
     const names=entries.filter(n=>/^[a-f0-9-]{36}\.replica$/.test(n)).sort();
     const valid=new Set(names);
     if(entries.some(n=>/\.replica\b/i.test(n) && !/\.tmp$/i.test(n) && !valid.has(n)))
       fail("Unexpected replica copy found. Keep both files and review the folder before syncing.");
-    const stats=await Promise.all(names.map(name=>IOUtils.stat(file(folder,name))));
+    const listed=new Map(rows?.map(([name,size,tag])=>[name,{size,tag}])||[]);
+    const stats=rows?names.map(n=>listed.get(n)):await Promise.all(names.map(name=>statOf(file(folder,name))));
     const tags=await Promise.all(names.map((name,i)=>replicaTag(file(folder,name),stats[i])));
     return {names,stats,tags,entries:new Set(entries)};
   }
   async function verifyFolder(s){
     const path=file(s.folder,marker);
-    if(!await IOUtils.exists(path)) fail("Sync folder unavailable. Reconnect the drive or restore the folder. Local changes are safe.");
+    if(!await exists(path)) fail("Sync folder unavailable. Reconnect the drive or restore the folder. Local changes are safe.");
     if(!same([...await read(path,headerLimit)],[...s.header])) fail("Vault changed. Pause and lock, then pair again or enter the new passphrase.");
   }
   async function reviewLibrary(local,remote,joining){
@@ -725,7 +835,7 @@
         s.cache.set(name,cached);
       }
       if(name===device+".replica") own=cached;
-      else if(!cached.retired)peers.push({device:name.slice(0,-8),mail:cached.mail,last:cached.last,platform:cached.platform,visits:cached.visits,name:cached.label||"Profile "+name.slice(0,6),time:stats[i].lastModified});
+      else if(!cached.retired)peers.push({device:name.slice(0,-8),mail:cached.mail,last:cached.last,platform:cached.platform,visits:cached.visits,name:cached.label||"Profile "+name.slice(0,6),time:stats[i].lastModified??cached.last});
       replicas.push(cached);
     }
     scope.peers=peers.filter(p=>!s.mail.hidden.includes(p.device));
@@ -817,7 +927,7 @@
       const encrypted=await crypt(key,vault+"/"+target,bytes,true);
       await verifyFolder(s);
       const path=file(folder,target);
-      if(own && await replicaTag(path,await IOUtils.stat(path))!==own.tag)
+      if(own && await replicaTag(path,await statOf(path))!==own.tag)
         fail("This profile changed elsewhere. Retry sync.");
       await put(path,encrypted,!own);
       s.cache.delete(target);
@@ -852,7 +962,7 @@
       pairs.length?"Review conflicts":running?"In sync":saved?paused() && auto?"Paused":"Locked":"Not connected";
     ui.status.textContent=state;
     ui.section.dataset.state=other()?"other":review||notice||pairs.length?"warning":running?"active":"idle";
-    ui.path.textContent=saved?.folder||"Choose one way to get started. Each device needs access to the same shared folder.";
+    ui.path.textContent=saved?.folder||"Choose one way to get started. Use a shared folder or your private Kivo Cloud server.";
     ui.detail.textContent=other()?"":review?.message||notice||progress||
       (pairs.length?"Both versions are saved. Sync continues while you decide.":"");
     ui.conflicts.hidden=!pairs.length || !!review;
@@ -877,7 +987,9 @@
     ui.badge.title="Kivo Sync · "+state;
     ui.badge.setAttribute("aria-label",ui.badge.title);
     ui.wizard.hidden=!!saved||!!other();
-    ui.heading.textContent=saved?"Encrypted folder":"Set up Kivo Sync";
+    ui.switchStorage.hidden=!session?.started||!!other()||!!review;
+    ui.switchStorage.textContent=saved&&remote(saved.folder)?"Copy to folder…":"Copy to Kivo Cloud…";
+    ui.heading.textContent=saved?(remote(saved.folder)?"Kivo Cloud":"Encrypted folder"):ui.wizard.dataset.storage==="cloud"?"Set up Kivo Cloud":"Set up Kivo Sync";
     ui.pair.hidden=ui.recover.hidden=!saved||running||!!other();
     ui.trust.hidden=!session?.started||!!other();
     ui.unlock.hidden=!saved || running || !!other();
@@ -967,7 +1079,7 @@
       db.syncOwner=window;
       let secret;
       try{
-        if(!create && !await IOUtils.exists(file(folder,marker))) fail("Sync folder unavailable. Reconnect the drive or restore the folder.");
+        if(!create && !await exists(file(folder,marker))) fail("Sync folder unavailable. Reconnect the drive or restore the folder.");
         const stored=provided?await aes(provided):resuming?await resumeKey():null;
         const unlocked=await unlock(folder,password,create,windows && saveKey,stored);
         secret=provided&&saveKey&&windows?provided.slice():unlocked.secret;delete unlocked.secret;
@@ -1320,9 +1432,9 @@
     fp.appendFilter("Text file","*.txt");
     if(await new Promise(done=>fp.open(done))===Ci.nsIFilePicker.returnCancel)return "";
     const dir=Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
-    dir.initWithPath(s.folder);dir.normalize();
+    if(!remote(s.folder)){dir.initWithPath(s.folder);dir.normalize();}
     const parent=fp.file.parent;parent.normalize();
-    if(parent.equals(dir)||dir.contains(parent)||!fp.file.leafName.toLowerCase().endsWith(".txt"))
+    if((!remote(s.folder)&&(parent.equals(dir)||dir.contains(parent)))||!fp.file.leafName.toLowerCase().endsWith(".txt"))
       return "Choose a .txt file outside your sync folder.";
     await verifyFolder(s);
     const sheet=["Kivo Sync recovery key",new Date().toISOString().slice(0,10),"",
@@ -1396,7 +1508,7 @@
       find.disabled=input.disabled=true;
       try{
         // The short prefix is only a locator. Verify the whole fingerprint below.
-        const names=(await IOUtils.getChildren(folder)).map(p=>PathUtils.filename(p))
+        const names=(await namesIn(folder))
           .filter(n=>/^[a-f0-9]{32}\.request$/.test(n)&&n.startsWith(prefix));
         if(!d.open)return;
         if(names.length!==1){
@@ -1417,7 +1529,7 @@
     const code=await pairingLookup(s.folder);
     if(!code)return;
     const path=file(s.folder,code+".request");
-    if(!await IOUtils.exists(path))fail("Pairing request missing. Wait for the shared folder to update and retry.");
+    if(!await exists(path))fail("Pairing request missing. Wait for the shared folder to update and retry.");
     const data=await read(path,2048);
     if(await fingerprint(data)!==code)fail("Pairing code mismatch.");
     const request=JSON.parse(decode.decode(data));
@@ -1435,7 +1547,7 @@
     try{
       const wrapped=await crypto.subtle.encrypt({name:rsa.name,label:s.header},pub,bytes);
       await verifyFolder(s);
-      if(!valid()||!await IOUtils.exists(path)||await fingerprint(await read(path,2048))!==code)
+      if(!valid()||!await exists(path)||await fingerprint(await read(path,2048))!==code)
         fail("Pairing expired or was cancelled. Start again on the new device.");
       await put(file(s.folder,code+".answer"),new Uint8Array(wrapped),true);
       record("Pairing approved");
@@ -1476,7 +1588,7 @@
         if(checking||!finish.disabled)return;
         checking=true;
         try{
-          if((await IOUtils.stat(answer)).size===384){
+          if((await statOf(answer)).size===384){
             finish.disabled=false;finish.textContent="Finish pairing";
             status.textContent="Approved · ready to finish";
           }
@@ -1486,11 +1598,11 @@
       clearInterval(poll);
       if(Date.now()>=expires)fail("Pairing expired. Choose Pair with device to start again.");
       if(!yes)return;
-      if(Date.now()>=expires||!await IOUtils.exists(answer))fail("Approval unavailable. Start pairing again after the folder syncs.");
+      if(Date.now()>=expires||!await exists(answer))fail("Approval unavailable. Start pairing again after the folder syncs.");
       const raw=new Uint8Array(await crypto.subtle.decrypt({name:rsa.name,label:header},keys.privateKey,await read(answer,384)));
       return {raw,save:save.checked};
     }finally{
-      for(const path of [request,answer])await IOUtils.remove(path,{ignoreAbsent:true}).catch(()=>{});
+      for(const path of [request,answer])await discard(path).catch(()=>{});
     }
   }
   // Publish the new header last. Readers see the old vault until every
@@ -1524,7 +1636,7 @@
       const check=await crypt(key,marker,encode.encode(json(info)),true);
       const header=new Uint8Array(23+check.length);header.set(prefix);header.set(check,23);
       if(header.length>headerLimit)fail("Too many profiles to rotate.");
-      await IOUtils.makeDirectory(store,{ignoreExisting:false});
+      if(!remote(store))await IOUtils.makeDirectory(store,{ignoreExisting:false});
       const files=before.names.concat([...before.entries].filter(n=>/^[a-f0-9-]{36}\.asset$/.test(n)));
       for(const [i,name] of files.entries()){
         progress="Rotating key · "+(i+1)+" of "+files.length;render();
@@ -1553,18 +1665,18 @@
       await recovery(s,raw);
     }finally{raw.fill(0);}
   }
-  async function setup(rememberOnly=false,mode="password"){
+  async function chooseFolder(create){
+    const picker=Cc["@mozilla.org/filepicker;1"].createInstance(Ci.nsIFilePicker);
+    picker.init(window.browsingContext,create?"Choose an empty folder":"Choose your existing Kivo Sync folder",Ci.nsIFilePicker.modeGetFolder);
+    if(await new Promise(done=>picker.open(done))!==Ci.nsIFilePicker.returnCancel)return picker.file.path;
+  }
+  async function setup(rememberOnly=false,mode="password",cloud=false){
     const saved=checkpoint();
-    let folder=saved?.folder;
-    if(!folder){
-      const picker=Cc["@mozilla.org/filepicker;1"].createInstance(Ci.nsIFilePicker);
-      picker.init(window.browsingContext,mode==="create"?"Choose an empty folder for your new vault":"Choose your existing Kivo Sync folder",Ci.nsIFilePicker.modeGetFolder);
-      if(await new Promise(done=>picker.open(done))===Ci.nsIFilePicker.returnCancel) return;
-      folder=picker.file.path;
-    }
+    const folder=saved?.folder||(cloud?await cloudAddress():await chooseFolder(mode==="create"));
+    if(!folder)return;
     const create=mode==="create";
-    if(create && (saved||(await IOUtils.getChildren(folder)).length))fail("Choose an empty folder for a new vault. To join an existing vault, use Connect another device.");
-    if(!create&&!await IOUtils.exists(file(folder,marker)))fail("Choose the folder containing your existing Kivo vault. Wait for the folder to finish syncing first.");
+    if(create && (saved||(await namesIn(folder)).length))fail("Choose an empty folder for a new vault. To join an existing vault, use Connect another device.");
+    if(!create&&!await exists(file(folder,marker)))fail("Choose the folder containing your existing Kivo vault. Wait for the folder to finish syncing first.");
     if(create)mode="password";
     if(mode!=="password"){
       if(create)fail("Choose an existing encrypted folder.");
@@ -1647,17 +1759,20 @@
       el(copy,"small",hint);
       return b;
     }
-    function startSetup(){
+    function startSetup(cloud=false){
+      wizard.dataset.storage=cloud?"cloud":"folder";
+      const select=mode=>()=>setup(false,mode,cloud).catch(e=>{notice=e.notice||"Storage unavailable.";render();});
       wizard.replaceChildren();
-      setupChoice("folder","Create a new vault","Start in an empty shared folder and save a recovery key once.","create");
+      setupChoice("folder","Create a new vault",cloud?"Start at an empty cloud address.":"Start in an empty shared folder and save a recovery key once.",select("create"));
       setupChoice("laptop","Connect another device","Join an existing vault by pairing or entering your passphrase.",()=>{
         wizard.replaceChildren();
-        setupChoice("device","Pair with device","Choose the shared folder. Approve the code on a device where sync is unlocked.","pair");
-        setupChoice("edit","Use passphrase","Choose the shared folder and unlock it directly. No other device required.","password");
-        action(wizard,"Back",startSetup,"sync-back");
+        setupChoice("device","Pair with device","Approve the code on a device where sync is unlocked.",select("pair"));
+        setupChoice("edit","Use passphrase","Unlock directly. No other device required.",select("password"));
+        action(wizard,"Back",()=>startSetup(cloud),"sync-back");
         wizard.firstChild.focus();
       });
-      setupChoice("note","Recover access","Use the long recovery key you saved when setting up the vault.","recover");
+      setupChoice("note","Recover access","Use the long recovery key you saved when setting up the vault.",select("recover"));
+      action(wizard,cloud?"Use shared folder":"Use self-hosted Kivo Cloud",()=>{startSetup(!cloud);render();},"sync-back");
     }
     startSetup();
     const controls=el(box,"div",null,"sync-controls");
@@ -1699,7 +1814,8 @@
       forget:action(access,"Forget saved key",()=>job(async()=>{
         await forget();record("Automatic unlock disabled");
       })),
-      disconnect:action(access,"Disconnect folder…",()=>job(async()=>{
+      switchStorage:action(access,"Copy to Kivo Cloud…",()=>job(migrateStorage)),
+      disconnect:action(access,"Disconnect storage…",()=>job(async()=>{
         if(!await confirmation("Disconnect sync?","Disconnect",dialog=>
           el(dialog,"p","Local workspaces and encrypted files stay in place. Kivo will forget the saved key."))) return;
         await forget();

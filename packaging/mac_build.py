@@ -1,0 +1,89 @@
+"""Build a local Apple Silicon preview from a verified ARM.app in the parent folder."""
+from pathlib import Path
+import json, plistlib, subprocess, zipfile, re, shutil, os
+run=subprocess.check_call
+app=Path('Kivo.app')
+if app.exists(): raise FileExistsError(app)
+run(['ditto','../ARM.app',app])
+c=app/'Contents'
+r=c/'Resources'
+info=c/'Info.plist'
+p=plistlib.loads(info.read_bytes())
+p.update(CFBundleName='Kivo',CFBundleDisplayName='Kivo',CFBundleIdentifier='day.aterrible.kivo.preview',
+         CFBundleExecutable='Kivo',CFBundleIconFile='kivo.icns')
+p.pop('CFBundleIconName',None)
+info.write_bytes(plistlib.dumps(p))
+icons=Path('kivo.iconset')
+icons.mkdir()
+for size in (16,32,128,256,512):
+    for factor in (1,2):
+        n=str(size*factor)
+        out=icons/('icon_%dx%d%s.png'%(size,size,'@2x' if factor==2 else ''))
+        run(['sips','-z',n,n,'kivo-1024.png','--out',out],stdout=subprocess.DEVNULL)
+run(['iconutil','-c','icns',icons,'-o',r/'kivo.icns'])
+ini=(r/'application.ini').read_text().split('[Crash Reporter]')[0]
+ini=ini[ini.index('[App]'):].replace('Vendor=Mozilla','Vendor=Kivo').replace('Name=Firefox\n','Name=Kivo\nProfile=Kivo\nUAName=Firefox\n')
+ini=re.sub('(?m)^RemotingName=.*','RemotingName=kivo',ini)
+ini=re.sub('(?m)^CodeName=.*','CodeName=Kivo',ini).replace('EnableProfileMigrator=1','EnableProfileMigrator=0')
+for d in (r,r/'browser'): (d/'application.ini').write_text(ini)
+(r/'distribution').mkdir(exist_ok=True)
+(r/'distribution/policies.json').write_text('{"policies":{"DisableAppUpdate":true}}')
+hooks=json.loads(Path('hooks.json').read_text())
+def inject(data,key):
+    s=data.decode().replace('\r\n','\n')
+    for before,after,addition in hooks.pop(key):
+        a,b=before.splitlines(True),after.splitlines(True)
+        for n in range(4,0,-1):
+            right=''.join(b[:n])
+            left=''.join(a[-n:])
+            if right.strip() and s.count(right)==1:
+                pos=s.index(right)
+                break
+            if left.strip() and s.count(left)==1:
+                pos=s.index(left)+len(left)
+                break
+        else: raise ValueError((key,before,after))
+        s=s[:pos]+addition+s[pos:]
+    return s.encode()
+for base in (r,r/'browser'):
+    jar=base/'omni.ja'
+    with zipfile.ZipFile(jar) as src,zipfile.ZipFile(base/'new.ja','x',zipfile.ZIP_DEFLATED) as dst:
+        for name in src.namelist():
+            if name.startswith('jsloader/') or name.startswith('jssubloader/'): continue
+            data=src.read(name)
+            key=Path(name).name
+            if key in hooks: data=inject(data,key)
+            if name.endswith('/firefox-branding.js'): data+=Path('prefs.js').read_bytes()
+            if name.endswith(('/branding/brand.ftl','/branding/brand.properties')):
+                data=re.sub(rb'Firefox Nightly|Nightly|Firefox',b'Kivo',data)
+            if name.endswith('/branding/about-logo.svg'): data=Path('assets/kivo.svg').read_bytes()
+            if name.endswith(('/branding/about-logo.png','/branding/about-logo@2x.png')): data=Path('kivo-256.png').read_bytes()
+            dst.writestr(name,data)
+        if base!=r:
+            for f in Path('assets').iterdir():dst.write(f,'chrome/browser/content/browser/'+f.name)
+    os.replace(base/'new.ja',jar)
+if hooks: raise ValueError(list(hooks))
+Path('launcher.c').write_text(r"""
+#include <mach-o/dyld.h>
+#include <unistd.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <limits.h>
+#include <libgen.h>
+int main(int argc,char **argv) {
+  char path[PATH_MAX],exe[PATH_MAX],ini[PATH_MAX];
+  uint32_t n=sizeof path;
+  if (_NSGetExecutablePath(path,&n)) return 1;
+  char *dir=dirname(path);
+  if(snprintf(exe,sizeof exe,"%s/firefox",dir)>=sizeof exe ||
+     snprintf(ini,sizeof ini,"%s/../Resources/browser/application.ini",dir)>=sizeof ini) return 1;
+  if(setenv("XUL_APP_FILE",ini,1)) return 1;
+  argv[0]=exe;
+  execv(exe,argv);
+  return 1;
+}
+""")
+run(['clang','-arch','arm64','launcher.c','-o',c/'MacOS/Kivo'])
+run(['codesign','--force','--deep','--sign','-',app])
+run(['codesign','--verify','--deep','--strict',app])
+run(['file',c/'MacOS/Kivo',c/'MacOS/firefox'])

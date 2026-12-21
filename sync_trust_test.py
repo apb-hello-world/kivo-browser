@@ -40,8 +40,8 @@ def button(js,label):
 def exercise(a,b):
     for js in (a,b):
         js("window.q=s=>document.querySelector(s);q('#card-settings').click();q('[aria-controls=settings-sync]').click()")
-        assert js("return q('.sync-wizard').offsetHeight>0 && document.querySelectorAll('.sync-wizard button').length===3")
-        assert js("return new Set([...document.querySelectorAll('.sync-wizard button')].map(b=>getComputedStyle(b).backgroundColor)).size===1")
+        assert js("return q('.sync-wizard').offsetHeight>0 && document.querySelectorAll('.sync-wizard button:not(.sync-back)').length===3")
+        assert js("return new Set([...document.querySelectorAll('.sync-wizard button:not(.sync-back)')].map(b=>getComputedStyle(b).backgroundColor)).size===1")
         capture(js,"setup")
         click(js,".sync-wizard button:nth-child(2)")
         assert js("return q('.sync-wizard').textContent.includes('Use passphrase')")
@@ -118,7 +118,7 @@ def exercise(a,b):
     print("PASS recovery, encrypted attachments, older header refused")
     return key
 
-with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tmp:
+with tempfile.TemporaryDirectory(dir=demo.ROOT) as tmp:
     root=Path(tmp)
     folder=root/"vault"
     folder.mkdir()

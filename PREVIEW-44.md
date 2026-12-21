@@ -1,0 +1,24 @@
+# Preview 44 · Apple Silicon and self-hosted storage
+
+## Test storage
+
+Back up the source folder and keep the current recovery key separately. Start with a disposable profile and vault. Use a separate test vault for a NAS trial. Never share the live browser profile.
+
+1. Finish syncing on all devices, then pause the other profiles. On the unlocked source choose Settings → Sync → Copy to Kivo Cloud. Enter a fresh address such as `https://server.tailnet.ts.net:8443/v1/home-test`. Use a name of 1–48 lowercase ASCII letters, digits or hyphens.
+2. Review the destination and choose Copy and switch. Kivo copies the current encrypted generation, checks the ciphertext and publishes the header last. The original remains an independent snapshot. Historical generations, pairing requests and answers stay behind. Keep other clients paused on the old storage. If interrupted, inspect the destination and use a fresh name for another attempt.
+3. On a fresh profile choose Use self-hosted Kivo Cloud → Connect another device → Pair with device and enter the same address. Approve on the source and compare both screens. Review the merge. A passphrase is also supported. Mac automatic unlock is pending.
+4. Check a note, attachment and bookmark in both directions. To test migration back, pause peers and use Copy to folder on the unlocked Cloud profile. Select a new empty folder, such as a mounted NAS share. Never resume both copies as the same live vault. Switching one profile does not redirect others.
+
+## Mac development build
+
+Run the Windows fast build first to apply hooks in the separate Firefox checkout. Verify the diff there and review the overlay before transfer. With Gecko revision `d1465cfe71183d702a80ed5c2897b87b83e9f5ba`, Mozilla CI's macosx64-aarch64-opt task was `Evw98WNhRKyFH8ilfHgJ3Q`. Verify target.dmg against target.checksums and check for an arm64 executable. Extract the original bundle as ARM.app in the dedicated build directory on Mac. The generic macosx64-opt task was Intel-only.
+
+Run `python packaging/mac_input.py` on Windows. Transfer dist/kivo-mac.zip alone, compare SHA-256, and unzip into a fresh sibling directory of ARM.app on the Mac. Run `python3 mac_build.py` inside it. Verify both executables and the ad hoc signature. Run with Python 3.9 or newer:
+
+```sh
+python3 -c 'import demo; demo.EXE=demo.ROOT/"Kivo.app/Contents/MacOS/Kivo";exec(open("sync_trust_test.py").read())'
+```
+
+For a cross-device check run `python sync_cloud_test.py publish URL` on Windows with KIVO_TEST_STAGE set to the packaged directory and a new /v1/smoke-… URL. Run `python3 sync_cloud_test.py join URL` in the Mac build directory. These tests leave disposable ciphertext on the server.
+
+Keep the previous app for rollback. Replace the bundle only while closed and check `codesign --verify --deep --strict Kivo.app`. This local development build has no Developer ID notarization or automatic Mac updater. Windows-specific global hotkeys and the Windows MCP bridge are outside this build.
