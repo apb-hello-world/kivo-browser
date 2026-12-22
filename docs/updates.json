@@ -1,0 +1,58 @@
+[
+  {
+    "tag": "preview-49.3",
+    "title": "A clearer view of your Cloud server",
+    "changes": [
+      "Check your server version, storage and backup readiness in Server maintenance.",
+      "Save a diagnostics report to help troubleshoot a self-hosted server.",
+      "Review signed server updates from GitHub before approving an installation."
+    ]
+  },
+  {
+    "tag": "preview-49.2",
+    "title": "Guided server updates",
+    "changes": [
+      "Review an available update and confirm the server you want to upgrade.",
+      "Kivo Cloud checks for a recent backup and attempts to restore the previous version if the new server fails its health checks."
+    ]
+  },
+  {
+    "tag": "preview-49.1",
+    "title": "Scheduled backups and recovery",
+    "changes": [
+      "Schedule backups for a self-hosted Kivo Cloud server and choose how many copies to keep.",
+      "Check the latest backup and open the recovery guide from Server administration."
+    ]
+  },
+  {
+    "tag": "preview-49.0",
+    "title": "Set up your own Kivo Cloud",
+    "changes": [
+      "Connect to a new server, create its owner account and set up your encrypted vault from Sync settings.",
+      "Review the data you want to merge and verify your recovery key."
+    ]
+  },
+  {
+    "tag": "preview-48.9",
+    "title": "See who’s signed in",
+    "changes": [
+      "See new sign-ins and sign out another device from your Cloud account.",
+      "A signed-out device lets you know when it needs you to sign in again."
+    ]
+  },
+  {
+    "tag": "preview-48.8",
+    "title": "Two-factor authentication",
+    "changes": [
+      "Protect your Cloud account with an authenticator app and save recovery codes for when your phone is unavailable."
+    ]
+  },
+  {
+    "tag": "preview-47",
+    "title": "Live pages in Kivo Float",
+    "changes": [
+      "Move a live web page into Float and return it to your browser without losing your reading position.",
+      "Open a flow above another app, switch between Page and Canvas, or roll up the window to its title bar."
+    ]
+  }
+]

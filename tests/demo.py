@@ -14,6 +14,7 @@ SITES = [
     "https://www.nasa.gov/", "https://www.openstreetmap.org/",
     "https://www.gnu.org/", "https://www.kernel.org/",
 ]
+TEST_BETA_GATE=False
 PREFS = """
 user_pref("cardbrowser.flyMode", true);
 user_pref("ui.key.menuAccessKeyFocuses", false);
@@ -38,6 +39,8 @@ def launch(profile, testing=False, desktop=False, *, purge=True, urls=None):
     if purge:
         args.append("-purgecaches")
     if testing:
+        if not TEST_BETA_GATE:
+            prefs += 'user_pref("cardbrowser.beta.activated", true);\n'
         prefs += 'user_pref("marionette.port", 0);\n'
         if not desktop:
             args.append("-headless")

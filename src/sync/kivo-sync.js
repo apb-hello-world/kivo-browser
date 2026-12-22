@@ -2295,8 +2295,10 @@
       if(!link)return false;
       if(!busy){
         m.handlingCloudInvitation=true;
-        badge.click();
-        signIn({server:link[1],invitation:link[2]}).finally(()=>{
+        Promise.resolve(m.betaReady).then(()=>{
+          badge.click();
+          return signIn({server:link[1],invitation:link[2]});
+        }).finally(()=>{
           m.handlingCloudInvitation=false;
           if(m.pendingCloudTour){
             m.pendingCloudTour=false;

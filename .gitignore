@@ -24,6 +24,7 @@
 !/docs/
 /docs/*
 !/docs/*.md
+!/docs/updates.json
 !/docs/history/
 /docs/history/*
 !/docs/history/*.md

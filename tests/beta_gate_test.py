@@ -1,0 +1,39 @@
+"""Real browser chrome, isolated profiles and a simulated redemption response."""
+import tempfile,base64,os
+from pathlib import Path
+from storage_test import browser, demo, wait
+
+demo.TEST_BETA_GATE=True
+demo.PREFS += 'user_pref("cardbrowser.firstFlight.preview",true);\n'
+with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as directory:
+    profile=Path(directory)/"fresh"
+    gate="document.querySelector('#kivo-beta[open]')"
+    with browser(profile,urls=[]) as a:
+        wait(a,gate)
+        assert a("return !document.querySelector('#kivo-tour')")
+        if os.getenv("KIVO_GATE_SCREENSHOT"):
+            Path(os.environ["KIVO_GATE_SCREENSHOT"]).write_bytes(base64.b64decode(a.call("WebDriver:TakeScreenshot",full=False)["value"]))
+        a.call("WebDriver:PerformActions",actions=[dict(type="key",id="kbd",actions=[
+            dict(type=kind,value=char) for char in "abcd" for kind in ("keyDown","keyUp")])])
+        assert a("return document.querySelector('#kivo-beta input').value==='abcd'")
+        a("document.querySelector('#kivo-beta').dispatchEvent(new Event('cancel',{cancelable:true}))")
+        assert a("return !!"+gate)
+    with browser(profile,urls=[]) as a:
+        wait(a,gate)
+        a("""window.fetch=async (url,opts)=>{
+            if(url!=='https://kivo-browser.app/api/redeem'||opts.credentials!=='omit')throw Error()
+            return JSON.parse(opts.body).code.startsWith('A')?{status:403}:{ok:true,json:async()=>({ok:true})}
+        };
+        window.sendTestCode=c=>{
+          document.querySelector('#kivo-beta input').value=c.repeat(20);
+          document.querySelector('#kivo-beta form').requestSubmit()
+        }; window.sendTestCode('A')""")
+        wait(a,"document.querySelector('#kivo-beta [role=status]').textContent.includes('invalid')")
+        a("window.sendTestCode('B')")
+        wait(a,"!document.querySelector('#kivo-beta') && document.querySelector('#kivo-tour[open]')")
+    with browser(profile,urls=[]) as a:
+        assert a("return Services.prefs.getBoolPref('cardbrowser.beta.activated') && !document.querySelector('#kivo-beta')")
+    demo.PREFS+='user_pref("cardbrowser.firstFlight.v1",true);\n'
+    with browser(Path(directory)/"existing",urls=[]) as a:
+        assert a("return !document.querySelector('#kivo-beta')")
+    print("PASS fresh, restart, rejection, activation before tour, offline return and existing profile")

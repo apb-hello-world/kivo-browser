@@ -118,6 +118,17 @@ python3 mac_update_test.py ~/Applications/Kivo.app
 TARGETS={"windows":windows,"mac":mac}
 GROUPS={"both":["mac","windows"],"macos":["mac"]}
 
+def release_notes(tag):
+    entries=json.loads((ROOT/"docs/updates.json").read_text(encoding="utf8"))
+    source=(ROOT/"src/platform/KivoUpdate.sys.mjs").read_text(encoding="utf8")
+    if entries[0]["tag"]!=tag or f'export const installedRelease="{tag}";' not in source:
+        raise ValueError("Match the release tag to installedRelease and the first entry in docs/updates.json")
+    entry=entries[0]
+    if not entry["title"] or not entry["changes"]:
+        raise ValueError("Missing release notes")
+    return "## "+entry["title"]+"\n\n"+"\n".join("- "+item for item in entry["changes"])
+
+
 def publish(opts,assets,commit):
     tag=opts.channel+"-"+opts.version
     if output("git","rev-parse","HEAD")!=commit or output("git","status","--porcelain"):
@@ -130,7 +141,7 @@ def publish(opts,assets,commit):
     flags=["--repo",REPO]
     title="Kivo "+opts.channel.title()+" "+opts.version
     run(*gh,"create",tag,*flags,"--target",commit,"--draft","--title",title,
-        "--notes",title+" · "+", ".join(opts.targets),*(["--prerelease"] if opts.channel=="preview" else []))
+        "--notes",release_notes(tag)+"\n\nPlatforms: "+", ".join(opts.targets),*(["--prerelease"] if opts.channel=="preview" else []))
     run(*gh,"upload",tag,*flags,*assets)
     rid=output(*gh,"view",tag,*flags,"--json","databaseId","--jq",".databaseId")
     release=json.loads(output("gh","api","repos/"+REPO+"/releases/"+rid))
@@ -160,6 +171,7 @@ def main():
     opts.flags=["-Preview"] if opts.channel=="preview" else []
     print(opts.channel,opts.targets,"scope",opts.windows_scope,"publish" if opts.publish else "draft" if upload else "build only")
     if opts.plan:return
+    if upload:release_notes(opts.channel+"-"+opts.version)
     commit=output("git","rev-parse","HEAD")
     if opts.channel!="local" and output("git","status","--porcelain"):
         p.error("Commit the reviewed source before release packaging")

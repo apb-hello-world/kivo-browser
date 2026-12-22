@@ -170,6 +170,42 @@ function restart(){
   try{Services.startup.quit(Ci.nsIAppStartup.eAttemptQuit);}
   finally{Services.obs.removeObserver(launch,"quit-application-granted");}
 }
+// The installed release, independent of the next queued package.
+export const installedRelease="preview-49.3";
+
+export function recordRelease(prefs,build,tag=installedRelease){
+  if(!/^\d{14}$/.test(build))return false;
+  const key="cardbrowser.updates.lastInstalled";
+  const [last,previous]=prefs.getStringPref(key,"").split("|");
+  if(last && build<=last)return false;
+  prefs.setStringPref(key,build+"|"+tag);
+  // Older profiles predate this marker. A completed tour distinguishes them
+  // from new profiles. Never show notes for repackaging the same release.
+  return previous!==tag && prefs.getBoolPref("cardbrowser.firstFlight.v1",false);
+}
+
+export async function installedNotice(){
+  const prefs=Services.prefs,mac=Services.appinfo.OS==="Darwin";
+  if(prefs.getBoolPref("cardbrowser.prepareRuntime",false))return null;
+  const exe=Services.dirsvc.get("XREExeF",Ci.nsIFile);
+  const test=prefs.getBoolPref("cardbrowser.update.test",false);
+  let build=Services.appinfo.appBuildID;
+  if(!test){
+    if(mac){
+      if(exe.parent.parent.parent.leafName!=="Kivo.app")return null;
+    }else{
+      if(exe.leafName!=="Kivo.exe"||exe.parent.leafName!=="runtime")return null;
+      const config=await read(PathUtils.join(exe.parent.parent.path,"update.conf"));
+      build=config.split("|")[3];
+    }
+  }
+  if(!recordRelease(prefs,build))return null;
+  const origin=test||prefs.getBoolPref("cardbrowser.updates.localWebsite",false)
+    ?"http://127.0.0.1:4173":"https://kivo-browser.app";
+  return {label:installedRelease.replace("preview-","Preview ").replace("stable-",""),
+    url:origin+"/updates#"+installedRelease};
+}
+
 export function observeUpdates(w,show){
   // Warm the full browser UI in the launcher's disposable profile. Screenshot
   // mode skips this startup path. Do not check the pending queue recursively.

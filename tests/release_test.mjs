@@ -18,3 +18,20 @@ assert.equal(await releaseFeed("github",mac,async()=>new Response(null,{status:4
 assert.ok((await releaseFeed("preview",win,async url=>Response.json(url.endsWith("page=1")?
   Array(100).fill(rows[2]):rows))).endsWith("/preview-2/"));
 console.log("PASS channels, scopes, drafts, platform independence, missing feeds and pagination");
+
+import {readFileSync} from 'node:fs';
+import {recordRelease,installedRelease} from '../src/platform/KivoUpdate.sys.mjs';
+const notes=JSON.parse(readFileSync(new URL('../docs/updates.json',import.meta.url)));
+assert.equal(notes[0].tag,installedRelease);
+assert.equal(new Set(notes.map(n=>n.tag)).size,notes.length);
+let marker='',established=false;
+const prefs={getStringPref:()=>marker,setStringPref:(_,value)=>marker=value,getBoolPref:()=>established};
+assert.equal(recordRelease(prefs,'20260101000000'),false);
+established=true;
+assert.equal(recordRelease(prefs,'20260101000000'),false);
+assert.equal(recordRelease(prefs,'20260101000001'),false);
+assert.equal(recordRelease(prefs,'20260101000002','preview-99'),true);
+assert.equal(recordRelease(prefs,'20260101000002','preview-99'),false);
+assert.equal(recordRelease(prefs,'20260101000001'),false);
+assert.equal(recordRelease(prefs,'invalid'),false);
+console.log('PASS installed release, fresh profile, repeat, rebuild, upgrade and rollback');

@@ -56,3 +56,29 @@ scope. A package-managed target such as linux-arch-x86_64, linux-debian-amd64
 or linux-rpm-x86_64 should build signed packages and repository metadata,
 then use a separate publisher for its repository. Keep updates under the
 system package manager for those builds. No Linux packages are built yet.
+
+## What's new and Help
+
+1. Prepend a reviewed entry to `docs/updates.json` for a new release. Use the exact
+   tag (for example `preview-49.3`), a short title and user-facing changes. Keep
+   earlier entries and use plain text. Set `installedRelease` in
+   `src/platform/KivoUpdate.sys.mjs` to match. Review Help for changed features,
+   menu paths, supported platforms and account setup.
+2. Run `node tests/release_test.mjs`. Draft and publish commands check the tag
+   before building and pass the reviewed notes to GitHub. Build timestamps are
+   still used by the installer. Never edit a published tag to point to a new build.
+3. In the private website checkout run
+   `npm run notes -- ../CardBrowser/docs/updates.json`. Review the staged
+   `/updates#preview-49.3` (substitute the current tag), search, and Help.
+   Commit the reviewed website snapshot. Coordinate website publication with
+   the browser release so that the deep link works when users receive the build.
+   No website deployment is triggered by the browser release command.
+4. For a local smoke test start the website on 127.0.0.1:4173, build the
+   development runtime, then run `python tests/installed_notice_test.py`.
+   The test uses isolated profiles. Installed builds default to kivo-browser.app.
+   Only local testers running the site should enable the boolean preference
+   `cardbrowser.updates.localWebsite`. Clear it after testing.
+
+The notice appears once per profile on first launch of a newer build with
+a different release tag. A completed onboarding profile predating this marker
+gets the notice on migration. New profiles record their starting build silently.

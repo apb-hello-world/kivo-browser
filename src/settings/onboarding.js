@@ -3,6 +3,97 @@
   const altName=Services.appinfo.OS==="Darwin"?"⌥ Option":"Alt";
   const m=window.CardFlows, prefs=Services.prefs;
   const {PrivateBrowsingUtils}=ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
+  // Keep activation local to a profile. A pending profile stays gated across
+  // restarts even if startup created settings or opened additional pages.
+  const activated="cardbrowser.beta.activated";
+  const pending="cardbrowser.beta.pending";
+  const profile="cardbrowser.beta.profile";
+  const needsCode=!prefs.getBoolPref(activated,false) &&
+    (prefs.getBoolPref(pending,false) ||
+      (!prefs.getBoolPref("cardbrowser.firstFlight.v1",false) &&
+       !prefs.prefHasUserValue("cardbrowser.settings.v1")));
+  if(needsCode){
+    prefs.setBoolPref(pending,true);
+    if(!prefs.prefHasUserValue(profile))
+      prefs.setStringPref(profile,Services.uuid.generateUUID().toString().slice(1,-1));
+    prefs.savePrefFile(null);
+    m.betaReady=new Promise(resolve=>{
+      function el(parent,name,text){
+        const node=document.createElementNS("http://www.w3.org/1999/xhtml",name);
+        if(text)node.textContent=text;
+        parent.append(node);
+        return node;
+      }
+      const d=el(document.documentElement,"dialog");
+      d.id="kivo-beta";
+      d.setAttribute("aria-label","Activate Kivo beta");
+      d.style.cssText="position:fixed;inset:0;margin:0;padding:0;border:0;width:100vw;height:100vh;max-width:none;max-height:none;background:#091220;color:#f6f8ff;font:16px system-ui;overflow:auto";
+      const form=el(d,"form");
+      form.style.cssText="width:min(410px,88vw);margin:clamp(20px,20vh,220px) auto;display:grid;gap:18px";
+      const logo=el(form,"img");
+      logo.src="chrome://browser/content/kivo.svg";logo.width=50;logo.height=50;logo.alt="Kivo";
+      el(form,"h1","Welcome to Kivo").style.cssText="margin:4px 0 0;font-size:34px;letter-spacing:-1px";
+      el(form,"p","Enter the beta code from your invitation email to activate this profile.").style.cssText="color:#bdcbe0;margin:0;line-height:1.5";
+      const label=el(form,"label","Beta code");
+      const input=el(label,"input");
+      input.style.cssText="display:block;box-sizing:border-box;width:100%;margin-top:9px;padding:14px;color:white;font:16px monospace;letter-spacing:1px;border:1px solid #738ba8;background:#152138;border-radius:10px;outline-color:#76f4cf";
+      input.placeholder="XXXX-XXXX-XXXX-XXXX-XXXX";input.maxLength=40;
+      input.autocomplete="off";input.spellcheck=false;input.required=true;
+      const submit=el(form,"button","Activate Kivo");
+      submit.style.cssText="border:0;background:#76f4cf;color:#092023;cursor:pointer;padding:14px;font:600 16px system-ui;border-radius:10px";
+      const status=el(form,"div");
+      status.setAttribute("role","status");
+      el(form,"small","Need an invitation? Join the waitlist at kivo-browser.app in another browser.").style.color="#bdcbe0";
+      const quit=el(form,"button","Close window");
+      quit.type="button";quit.style.cssText="border:0;background:none;color:#76f4cf;cursor:pointer;padding:10px";
+      quit.onclick=()=>window.close();
+      const block=e=>{
+        if(e.type==="command" || !d.contains(e.target) || e.key==="Escape" ||
+           ((e.ctrlKey||e.metaKey)&&!["a","c","x","v","z","y"].includes(e.key.toLowerCase())))
+          e.preventDefault();
+        e.stopImmediatePropagation();
+      };
+      const observe=()=>{
+        if(!prefs.getBoolPref(activated,false))return;
+        cleanup();d.close();d.remove();resolve();
+      };
+      function cleanup(){
+        prefs.removeObserver(activated,observe);
+        window.removeEventListener("keydown",block,true);
+        window.removeEventListener("command",block,true);
+        window.removeEventListener("unload",cleanup);
+      }
+      prefs.addObserver(activated,observe);
+      window.addEventListener("unload",cleanup,{once:true});
+      window.addEventListener("keydown",block,true);
+      window.addEventListener("command",block,true);
+      d.oncancel=e=>e.preventDefault();
+      form.onsubmit=async e=>{
+        e.preventDefault();
+        if(submit.disabled)return;
+        const code=input.value.toUpperCase().replace(/[-\s]/g,"");
+        if(!/^[A-HJ-NP-Z2-9]{20}$/.test(code)){
+          status.textContent="Check all 20 characters of your code.";return;
+        }
+        submit.disabled=true;status.textContent="Checking your code…";
+        try{
+          const res=await window.fetch("https://kivo-browser.app/api/redeem",{
+            method:"POST",credentials:"omit",redirect:"error",cache:"no-store",
+            signal:AbortSignal.timeout(15000),headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({code,profile:prefs.getStringPref(profile)})});
+          if(res.status===429){status.textContent="Please wait a minute before trying again.";return;}
+          if(res.status===400||res.status===403){status.textContent="That code is invalid, expired or already used.";return;}
+          if(!res.ok||(await res.json()).ok!==true)throw Error();
+          input.value="";
+          prefs.setBoolPref(activated,true);
+          prefs.clearUserPref(pending);
+          prefs.savePrefFile(null);
+        }catch{status.textContent="Couldn’t reach Kivo. Check your connection and try again.";}
+        finally{submit.disabled=false;}
+      };
+      d.showModal();input.focus();
+    });
+  }
   if (PrivateBrowsingUtils.isWindowPrivate(window) || !window.toolbar.visible) return;
   const seen="cardbrowser.firstFlight.v1";
   const preview=prefs.getBoolPref("cardbrowser.firstFlight.preview",false);
@@ -793,9 +884,10 @@
     css.href=base+"onboarding.css";
   }
   m.showTour=start;
-  window.addEventListener("CardFlowsChanged",function ready(){
+  window.addEventListener("CardFlowsChanged",async function ready(){
     if (!m.ready) return;
     window.removeEventListener("CardFlowsChanged",ready);
+    if(m.betaReady)await m.betaReady;
     if (!preview && (Services.appinfo.name!=="Kivo" || prefs.getBoolPref(seen,false))) return;
     if (!preview && (prefs.prefHasUserValue("cardbrowser.settings.v1") || gBrowser.tabs.length>1)){
       prefs.setBoolPref(seen,true);

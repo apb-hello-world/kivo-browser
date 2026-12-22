@@ -657,6 +657,20 @@ function notice(label,description,go){
 if(!PrivateBrowsingUtils.isWindowPrivate(window)){
   let updateRow;
   const updates=ChromeUtils.importESModule("chrome://browser/content/KivoUpdate.sys.mjs");
+  updates.installedNotice().then(info=>{
+    if(!info||window.closed)return;
+    const show=()=>{
+      const tab=gBrowser.tabs.find(t=>!t.closing&&spec(t)===info.url);
+      if(tab){close();m.jumpCard(tab);}
+      else openPage(info.url);
+      row.remove();
+    };
+    const {row}=notice("Kivo updated","You’re running Kivo "+info.label+".",show);
+    row.classList.add("kl-delivery","kl-installed");
+    const actions=el(row,"div",null,"kl-row");
+    button(actions,"out","What’s new",show);
+    button(actions,"x","Dismiss",()=>row.remove());
+  }).catch(err=>console.warn("Kivo release notice unavailable",err.name));
   updates.observeUpdates(window,(info,restart,dismiss)=>{
     updateRow?.remove();
     if(!info)return;
