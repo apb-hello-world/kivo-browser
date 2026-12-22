@@ -87,6 +87,9 @@ python3 canvas_navigation_test.py
 python3 float_workspace_test.py
 python3 float_handoff_test.py
 python3 sidebar_activity_test.py
+python3 vault_backup_test.py
+python3 sync_access_test.py
+python3 sync_rejoin_test.py
 python3 -c 'import demo; demo.EXE=demo.ROOT/"Kivo.app/Contents/MacOS/Kivo";exec(open("sync_trust_test.py").read().replace(",ignore_cleanup_errors=True",""))'
 python3 mac_update_test.py ~/Applications/Kivo.app
 """ + ("python3 mac_notary.py --submit\n" if opts.channel!="local" else "")+

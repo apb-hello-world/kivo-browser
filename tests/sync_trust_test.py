@@ -27,10 +27,11 @@ def click(js, selector):
 
 def verify(js):
     wait(js,"q('#sync-review .sync-code')")
-    code=js("return q('.sync-code').textContent")
+    code=js("window.recoveryPanel=q('#sync-review:modal');return q('.sync-code').textContent")
     click(js,"#sync-review .primary")
     submit(js,code)
     wait(js,"q('#sync-review h2')?.textContent==='Recovery key verified'")
+    assert js("return window.recoveryPanel===q('#sync-review:modal')")
     click(js,"#sync-review .primary")
     wait(js,ready)
     return code
@@ -41,7 +42,9 @@ def button(js,label):
 def exercise(a,b):
     for js in (a,b):
         js("window.q=s=>document.querySelector(s);q('#card-settings').click();q('[aria-controls=settings-sync]').click()")
-        assert js("return q('.sync-wizard').offsetHeight>0 && document.querySelectorAll('.sync-wizard button:not(.sync-back)').length===3")
+        assert js("return q('.sync-wizard').dataset.storage==='choose'")
+        button(js,"Shared folder")
+        assert js("return q('.sync-wizard').offsetHeight>0 && document.querySelectorAll('.sync-wizard button:not(.sync-back)').length===2")
         assert js("return new Set([...document.querySelectorAll('.sync-wizard button:not(.sync-back)')].map(b=>getComputedStyle(b).backgroundColor)).size===1")
         capture(js,"setup")
         click(js,".sync-wizard button:nth-child(2)")
@@ -130,13 +133,21 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT) as tmp:
     with browser(root/"owner") as a,browser(root/"peer") as b:
         try:
             key=exercise(a,b)
+            backups=root/"backups"
+            backups.mkdir()
+            a("Services.prefs.setStringPref('kivo.localSync.backups.'+JSON.parse(m.database.syncState).vault,JSON.stringify({keep:2,copies:[],enabled:true,folder:"+json.dumps(str(backups))+"}))")
+            a("[...document.querySelectorAll('#settings-backups button')].find(b=>b.textContent.startsWith('Back up sync')).click()")
+            wait(a,"!document.querySelector('#settings-backups button').disabled")
+            backup=next(backups.glob("*.kivovault"))
         except Exception:
             for js in (a,b):
                 print(js("return [m.folderSync.status,document.querySelector('#sync-review h2,#sync-password h2')?.textContent]"))
             raise
     with browser(root/"fresh") as js:
         js("window.q=s=>document.querySelector(s)")
-        js("window.done=null;m.folderSync.recover("+json.dumps(str(folder))+","+json.dumps(key)+").then(ok=>window.done=ok)")
+        restored=run(js,"return await m.vaultBackups.restore("+json.dumps(str(backup))+","+json.dumps(key)+","+json.dumps(str(root))+")")
+        assert next(Path(restored).glob("generation-*")).is_dir()
+        js("window.done=null;m.folderSync.recover("+json.dumps(restored)+","+json.dumps(key)+").then(ok=>window.done=ok)")
         click(js,"#sync-review .primary")
         wait(js,"window.done!==null")
         assert js("return window.done"),js("return m.folderSync.status")

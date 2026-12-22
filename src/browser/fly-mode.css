@@ -32,6 +32,10 @@
 #flow-dock :is(#new-card,#card-settings) {font-size:17px;width:31px;padding:0;}
 #card-shortcuts {display:flex;gap:4px;overflow:clip;}
 #flow-dock :is(#pins-button,#sync-indicator,#card-shortcuts button) {width:31px;padding:0;}
+#card-settings::before {
+  content:"";display:block;width:16px;height:16px;background:currentColor;
+  mask:url("chrome://global/skin/icons/settings.svg") center/contain no-repeat;
+}
 #pins-button::before,.card-pin::before {
   content:"";display:block;mask:url("chrome://browser/skin/pin.svg") center/contain no-repeat;
   background:currentColor;width:16px;height:16px;

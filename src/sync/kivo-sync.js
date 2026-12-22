@@ -1,4 +1,4 @@
-// Preview 39, compatible with Preview 31 vaults. Each independent profile owns one encrypted replica. The folder
+// Preview 48.1, compatible with Preview 31 vaults. Each independent profile owns one encrypted replica. The folder
 // never contains a live SQLite database, Firefox session or plaintext manifest.
 (()=>{
   const m=window.CardFlows,db=m.database,{el,action}=m;
@@ -39,8 +39,11 @@
   const file=(folder,name)=>remote(folder)?folder+"/"+name:PathUtils.join(folder,name);
   const tagsByPath=new Map();
   async function request(path,method="GET",body,optional=false,create=false){
-    if(!validEndpoint(path.split("/").slice(0,5).join("/"))||path.includes(".."))fail("Invalid cloud path.");
+    const endpoint=path.split("/").slice(0,5).join("/");
+    if(!validEndpoint(endpoint)||path.includes(".."))fail("Invalid cloud path.");
     const headers={"X-Kivo-Storage":"1"};
+    const token=await cloudToken(endpoint);
+    if(token)headers.Authorization="Bearer "+token;
     if(method==="PUT"){
       if(create)headers["If-None-Match"]="*";
       else{
@@ -54,6 +57,8 @@
         redirect:"error",referrerPolicy:"no-referrer",signal:AbortSignal.timeout(60000)});
     }catch{fail("Kivo Cloud is unreachable. Check your connection and the vault address.");}
     if(optional&&r.status===404)return null;
+    if(r.status===401)accessDenied(endpoint);
+    if(r.status===507)fail("Cloud storage limit reached. Check your account quota before retrying.");
     if(r.status===412)fail("The cloud copy changed. Sync again before continuing.");
     if(!r.ok)fail("Kivo Cloud returned "+r.status+". Check access and available space.");
     return r;
@@ -85,23 +90,146 @@
   }
   const exists=async path=>remote(path)?!!await request(path,"HEAD",undefined,true):IOUtils.exists(path);
   const discard=path=>remote(path)?request(path,"DELETE"):IOUtils.remove(path,{ignoreAbsent:true});
-  async function cloudAddress(){
-    let input;
-    if(!await confirmation("Self-hosted Kivo Cloud","Continue",d=>{
-      el(d,"p","Enter the HTTPS address of your trusted Kivo Cloud vault. Use the same address on each device.");
-      input=el(d,"input");
-      input.type="url";input.placeholder="https://sync.example.com/v1/home";
-      input.setAttribute("aria-label","Vault URL");
-      input.style.width="100%";
+  // Device access and vault decryption are independent. Never sync either key.
+  const credentialPref=url=>pref+"cloud."+encodeURIComponent(url);
+  const signedOutMessage="This device was signed out. Sign in to resume sync. Your local data is still here.";
+  function credential(url){
+    try{return JSON.parse(prefs.getStringPref(credentialPref(url),"null"));}catch{return null;}
+  }
+  // Older clients could sign in with a device invitation without replacing its token.
+  function markAccount(url){
+    const saved=credential(url);
+    if(saved&&!saved.account)prefs.setStringPref(credentialPref(url),json({...saved,account:true}));
+  }
+  function accessDenied(url){
+    const notice="Device access required. Renew access with an invitation or sign in to your account.";
+    throw Object.assign(Error(notice),{notice,deniedFolder:url});
+  }
+  function handleSignOut(error){
+    const url=error.deniedFolder;
+    if(!url||other()||url!==checkpoint()?.folder||!credential(url)?.label)return false;
+    prefs.clearUserPref(pref+"dismissedSignOut");
+    prefs.setStringPref(pref+"signedOut",credential(url).label);
+    lockSession();
+    notice=credential(url).account?signedOutMessage:"Device access required. Sign in to resume sync. For invitation-only access, choose Storage and access → Renew device access.";
+    record("Signed out of Kivo Cloud");
+    return true;
+  }
+  const validToken=value=>typeof value==="string" && /^[\w-]{43}$/.test(value);
+  async function cloudToken(url){
+    const saved=prefs.getStringPref(credentialPref(url),"");
+    if(!saved)return "";
+    try{
+      const {label,wrapped}=JSON.parse(saved);
+      const bytes=await keyStore().asyncDecryptBytes(label,wrapped);
+      const value=JSON.parse(decode.decode(Uint8Array.from(bytes)));
+      if(value.url===url && validToken(value.token))return value.token;
+    }catch{}
+    fail("Cannot read the device credential. Unlock your system key store or use a new invitation.");
+  }
+  async function removeCredential(url){
+    const name=credentialPref(url),saved=prefs.getStringPref(name,"");
+    if(!saved)return;
+    prefs.clearUserPref(name);
+    try{await keyStore().asyncDeleteSecret(JSON.parse(saved).label);}catch{}
+  }
+  async function saveToken(url,token){
+    if(!validToken(token)||!validEndpoint(url)||!canRemember)fail("Secure account storage is unavailable.");
+    const store=keyStore(),label="Kivo Cloud "+id(),name=credentialPref(url);
+    const previous=prefs.getStringPref(name,"");
+    await store.asyncGenerateSecret(label);
+    try{
+      const wrapped=await store.asyncEncryptBytes(label,Array.from(encode.encode(json({url,token}))));
+      if(prefs.getStringPref(name,"")!==previous)fail("Device access changed in another window.");
+      prefs.setStringPref(name,json({label,wrapped,account:true}));
+    }catch(error){
+      await store.asyncDeleteSecret(label);throw error;
+    }
+    if(previous)try{await store.asyncDeleteSecret(JSON.parse(previous).label);}catch{}
+  }
+  async function enroll(url,invite){
+    if(!validToken(invite))fail("Enter the 43-character invitation from your server administrator.");
+    if(!validEndpoint(url)||!canRemember)fail("Secure device storage is unavailable.");
+    const store=keyStore(),label="Kivo Cloud "+id(),name=credentialPref(url);
+    const previous=prefs.getStringPref(name,"");
+    try{await store.asyncGenerateSecret(label);}
+    catch{fail("Unlock your system key store and try again. Your invitation has not been sent.");}
+    let saved=false;
+    try{
+      let response;
+      try{
+        response=await fetch(new URL(url).origin+"/v1/session",{method:"POST",credentials:"omit",
+          redirect:"error",cache:"no-store",referrerPolicy:"no-referrer",signal:AbortSignal.timeout(20000),
+          headers:{"X-Kivo-Storage":"1",Authorization:"Bearer "+invite}});
+      }catch{fail("Cannot reach the server. Check the HTTPS address before retrying.");}
+      if(response.status===401)fail("Invitation expired or already used. Request a fresh device invitation.");
+      if(response.status!==201)fail("This server did not accept device enrollment.");
+      const {token}=await response.json();
+      if(!validToken(token))fail("Invalid enrollment response.");
+      const wrapped=await store.asyncEncryptBytes(label,Array.from(encode.encode(json({url,token}))));
+      if(prefs.getStringPref(name,"")!==previous)fail("Device access changed in another window.");
+      prefs.setStringPref(name,json({label,wrapped}));
+      saved=true;
+      if(previous)try{await store.asyncDeleteSecret(JSON.parse(previous).label);}catch{}
+    }catch(error){
+      if(error.notice)throw error;
+      fail("Could not save access. Revoke this device on the server and issue a new invitation.");
+    }finally{
+      if(!saved)try{await store.asyncDeleteSecret(label);}catch{}
+    }
+  }
+  async function cloudAddress(existing=""){
+    let input,invite;
+    if(!await confirmation(existing?"Renew device access":"Self-hosted Kivo Cloud",existing?"Renew access":"Continue",d=>{
+      el(d,"p",existing?"Use a new invitation for the same account and vault.":"Enter your trusted server address. Add /v1/name to use a vault other than home.");
+      input=el(el(d,"label","Server or vault URL"),"input");
+      input.type="url";input.placeholder="https://sync.example.com";
+      input.value=existing;input.readOnly=!!existing;
+      invite=el(el(d,"label","Device invitation"),"input");
+      invite.type="password";invite.autocomplete="off";invite.placeholder="One-time invitation";
+      el(d,"p","Use a separate invitation for each device. Leave blank for saved access or a legacy server. Vault pairing happens separately.");
     }))return;
-    const url=input.value.trim().replace(/\/$/,"");
-    if(!validEndpoint(url))fail("Use an HTTPS address ending in /v1/ followed by a lowercase vault name.");
+    let url=input.value.trim().replace(/\/$/,"");
+    if(/^https:\/\/[^/]+$/.test(url))url+="/v1/home";
+    if(!validEndpoint(url))fail("Use an HTTPS server address or an HTTPS address ending in /v1/vault-name.");
+    const secret=invite.value.trim();invite.value="";
+    if(!existing&&checkpoint()?.folder===url)fail("Choose a different destination. Use Renew device access for this vault.");
+    if(existing&&!secret)fail("A new device invitation is required.");
+    if(secret){
+      if(!existing&&prefs.getStringPref(credentialPref(url),"")&&
+         !await confirmation("Replace saved access?","Replace",d=>el(d,"p","This profile already has access saved for "+url+". Leave the invitation blank to reuse it.")))return;
+      await enroll(url,secret);
+    }
     return url;
   }
-  async function migrateStorage(){
+  async function enterInvitation(){
+    let field;
+    if(!await confirmation("Enter invitation","Continue",d=>{
+      el(d,"p","On a connected device, go to Settings → Sync → Cloud devices → Add device. Paste a device code or a family invitation link below.");
+      field=el(el(d,"label","One-time invitation"),"input");
+      field.type="password";field.autocomplete="off";field.placeholder="KIVO48 …";
+    }))return;
+    const account=m.accountLink(field.value.trim());
+    if(account){
+      field.value="";
+      return {server:account[1],invitation:account[2]};
+    }
+    const parts=/^KIVO48 (https:\/\/[^#\s]+)#([\w-]{43})$/.exec(field.value.trim());
+    field.value="";
+    if(!parts||!validEndpoint(parts[1]))fail("Paste the complete Kivo invitation, including the server address.");
+    const [,url,invite]=parts;
+    if(!await confirmation("Connect to this server?","Connect and pair",d=>{
+      el(d,"strong",url);
+      el(d,"p","Continue only if you generated this invitation on your other device. You’ll compare codes before unlocking the vault.");
+      if(prefs.getStringPref(credentialPref(url),""))el(d,"p","This will replace saved server access for this vault.");
+    }))return;
+    await enroll(url,invite);
+    return url;
+  }
+  async function migrateStorage(cloud){
     const s=session;
     if(!s?.started||review)fail("Finish syncing before copying your vault.");
-    const dest=remote(s.folder)?await chooseFolder(true):await cloudAddress();
+    const dest=cloud?await cloudAddress():await chooseFolder(true);
     if(!dest)return;
     if((await namesIn(dest)).length)fail("Choose an empty destination. Existing data will not be overwritten.");
     if(!await confirmation("Copy and switch storage?","Copy and switch",d=>{
@@ -132,10 +260,11 @@
     const after=await inventory(s.store);
     if(!same(before.names,after.names)||!same(before.tags,after.tags))fail("Source changed. Pause all devices and retry in an empty destination.");
     await copy(file(dest,marker),s.header);
-    const original=db.data;
+    const original=db.data,source=s.folder;
     await db.applySync(original,original,json({...checkpoint(),folder:dest}));
-    clearPairNotice();stopWatching();
+    clearSecurityNotice();clearPairNotice();stopWatching();
     Object.assign(s,{folder:dest,store,cache:new Map(),verified:new Set(),stable:null});
+    if(remote(source))await removeCredential(source);
     record("Storage switched · original retained");
     await pass(s);
   }
@@ -151,16 +280,17 @@
   const retry="Workspace changed. Retrying on the next pass.";
   let session,busy=false,notice="",review,ui;
   const windows=Services.appinfo.OS==="WINNT";
+  const canRemember=windows||Services.appinfo.OS==="Darwin";
   const pref="kivo.localSync.";
   const prefs=Services.prefs;
   const keyStore=()=>Cc["@mozilla.org/security/oskeystore;1"].getService(Ci.nsIOSKeyStore);
   const keyLabel=c=>"Kivo Sync "+c.vault+" "+c.device;
   const aes=bytes=>crypto.subtle.importKey("raw",bytes,"AES-GCM",false,["encrypt","decrypt"]);
   // The wrapped vault key is local to this profile. Neither the passphrase
-  // nor the Windows wrapping secret goes into preferences or synced records.
+  // nor the OS wrapping secret goes into preferences or synced records.
   function remembered(){
     const c=checkpoint();
-    if(!windows || !c) return "";
+    if(!canRemember || !c) return "";
     return prefs.getStringPref(pref+keyLabel(c),"");
   }
   async function remember(bytes){
@@ -222,7 +352,7 @@
   const group=str=>str.toUpperCase().match(/.{1,4}/g).join("-");
   function recoveryBytes(value){
     const str=value.toLowerCase().replace(/[\s-]/g,"");
-    if(!/^k43[a-f0-9]{64}$/.test(str))fail("Enter the full K43 recovery key.");
+    if(!/^k43[a-f0-9]{64}$/.test(str))fail("Paste the entire recovery key, including the K43- at the start.");
     return Uint8Array.from(str.slice(3).match(/../g),v=>parseInt(v,16));
   }
   async function derive(password,bytes){
@@ -643,8 +773,17 @@
     if(!await exists(path)) fail("Sync folder unavailable. Reconnect the drive or restore the folder. Local changes are safe.");
     if(!same([...await read(path,headerLimit)],[...s.header])) fail("Vault changed. Pause and lock, then pair again or enter the new passphrase.");
   }
-  async function reviewLibrary(local,remote,joining){
+  async function reviewLibrary(local,remote,joining,guided){
     const {aliases,duplicates}=joining?library.matches(local,remote):{aliases:[],duplicates:[]};
+    // The user already opted into Library sync on the setup screen.
+    // Keep explicit provider reviews and any ambiguous matches interactive.
+    if(guided && joining){
+      const mapping=[...aliases,...duplicates.map(d=>[d.key,d.other])];
+      const incoming=new Map(remote);
+      const exact=library.translate(local,mapping).every(([key,item])=>
+        !incoming.has(key)||same(item,incoming.get(key)));
+      if(exact)return mapping;
+    }
     const describe=list=>{
       const count=(kind,label)=>{
         const n=list.filter(([k,v])=>k.startsWith(kind+"/")&&!v.folder).length;
@@ -687,7 +826,7 @@
     for(const d of duplicates)if(d.input.checked)aliases.push([d.key,d.other]);
     return aliases;
   }
-  async function planLibrary(local,previous,replicas,device,enable){
+  async function planLibrary(local,previous,replicas,device,enable,approval){
     // Start with local changes so conflict review always labels the two
     // versions correctly, including when an old replica is still in the folder.
     const remote=previous?localChanges(previous.rows,new Map(library.translate(local,previous.aliases)),device):new Map();
@@ -696,7 +835,18 @@
       library.validateLibrary(peer.library);
       merge(remote,peer.library,device,new Set());
     }
-    const aliases=enable?await reviewLibrary(local,library.liveEntries(remote),!previous):[];
+    let aliases=[];
+    if(enable){
+      const entries=library.liveEntries(remote);
+      // An unrelated write (for example, another device's last-seen time)
+      // must not require a second approval of identical Library data.
+      if(approval?.aliases && same(local,approval.local) && same(entries,approval.entries)){
+        aliases=approval.aliases;
+      }else{
+        aliases=await reviewLibrary(local,entries,!previous,approval?.guided);
+        if(approval)Object.assign(approval,{local,entries,aliases});
+      }
+    }
     const mapping=previous?.aliases||aliases;
     const rows=remote;
     if(!previous){
@@ -793,7 +943,7 @@
       fail("Unsupported link delivery data.");
     return {outgoing,receipts};
   }
-  async function pass(s,approve,automatic=false,resolution=null,enableLibrary=false){
+  async function pass(s,approve,automatic=false,resolution=null,enableLibrary=false,approval=null){
     const {store:folder,key,vault}=s;
     await verifyFolder(s);
     await db.flush();
@@ -884,7 +1034,7 @@
     if(resolved) await db.snapshot();
     let plan;
     if(share){
-      try{plan=await planLibrary(local,prior.library,replicas,device,enableLibrary);}
+      try{plan=await planLibrary(local,prior.library,replicas,device,enableLibrary,approval);}
       catch(error){
         if(review&&enableLibrary)review.enableLibrary=true;
         throw error;
@@ -895,7 +1045,13 @@
     progress="Finishing sync…";
     await verifyFolder(s);
     const latest=await inventory(folder);
-    if(!same(names,latest.names) || !same(tags,latest.tags)) fail("Another profile updated the folder. Retrying shortly.");
+    if(!same(names,latest.names) || !same(tags,latest.tags)){
+      if(approval && approval.retries>0 && session===s && !window.closed && original===db.data){
+        approval.retries--;
+        return pass(s,null,false,null,true,approval);
+      }
+      fail("Another profile updated the folder. Retrying shortly.");
+    }
     if(original!==db.data || window.closed) fail(retry);
     guard(state,rows,device);
     const list=[...rows].sort(([a],[b])=>a.localeCompare(b));
@@ -959,18 +1115,105 @@
   const paused=()=>prefs.getBoolPref(pref+"paused",false);
   const other=()=>db.syncOwner && db.syncOwner!==window;
   const time=t=>new Date(t).toLocaleString(undefined,{dateStyle:"short",timeStyle:"short"});
-  const size=n=>n<1024?n+" B":n<1048576?Math.ceil(n/1024)+" KB":(n/1048576).toFixed(1)+" MB";
+  const size=n=>n<1024?n+" B":n<1048576?Math.ceil(n/1024)+" KB":n<1073741824?(n/1048576).toFixed(1)+" MB":(n/1073741824).toFixed(1)+" GB";
+  // Revoked credentials cannot fetch security history. Keep this local notice
+  // separate from the authenticated activity feed, even across restarts.
+  let signOutNotice;
+  function showSignOutNotice(cloud){
+    const label=cloud?.label;
+    if(!label||prefs.getStringPref(pref+"dismissedSignOut","")===label){
+      signOutNotice?.remove();
+      signOutNotice=null;
+      return;
+    }
+    if(!m.library?.addNotice||signOutNotice?.credentialLabel===label)return;
+    signOutNotice?.remove();
+    const row=signOutNotice=document.createElement("div");
+    row.id="cloud-signout-notice";
+    row.className="kl-notice mc-pending";
+    row.credentialLabel=label;
+    row.setAttribute("role","status");
+    const link=action(row,"",()=>{
+      if(row!==signOutNotice||busy||session||other())return;
+      ui.badge.click();
+      if(cloud.account)ui.accountLogin.click();
+    },"kl-link");
+    el(link,"strong","Signed out of Kivo Cloud");
+    el(link,"small",cloud.account?"Sign in to resume sync":"Open Sync to renew access");
+    action(row,"Dismiss",()=>{
+      prefs.setStringPref(pref+"dismissedSignOut",label);
+      showSignOutNotice(null);
+    });
+    m.library.addNotice(row);
+  }
+  let securityNotice;
+  function clearSecurityNotice(){
+    securityNotice?.remove();
+    securityNotice=null;
+  }
+  function checkSecurity(s,info){
+    if(!info.signedIn||!Array.isArray(info.events)||!m.library?.addNotice)return;
+    const entries=m.securityEvents(info);
+    const cursor=pref+"security."+credential(s.folder).label;
+    const latest=entries[0]?.id||0;
+    const previous=Number(prefs.getStringPref(cursor,"-1"));
+    const acknowledge=()=>{
+      prefs.setStringPref(cursor,String(latest));
+      clearSecurityNotice();
+    };
+    // Establish a baseline on upgrade. Never replay the account's previous history.
+    if(previous<0||latest<previous){acknowledge();return;}
+    if(latest===previous||securityNotice?.eventId===latest)return;
+    const changes=entries.filter(e=>e.id>previous&&e.device!==info.current);
+    if(!changes.length){acknowledge();return;}
+    clearSecurityNotice();
+    const entry=changes[0];
+    const row=securityNotice=document.createElement("div");
+    row.className="kl-notice mc-pending";
+    row.id="cloud-security-notice";row.eventId=latest;row.setAttribute("role","status");
+    row.acknowledge=acknowledge;
+    const link=action(row,"",async()=>{
+      if(backgroundPass)await backgroundPass;
+      if(session!==s||busy||securityNotice!==row)return;
+      ui.badge.click();
+      ui.history.click();
+    },"kl-link");
+    el(link,"strong",entry.kind==="login"?"New Kivo Cloud sign-in":entry.title);
+    el(link,"small",[entry.device,changes.length>1?"+"+(changes.length-1)+" more":"","View activity"].filter(Boolean).join(" · "));
+    action(row,"Dismiss",acknowledge);
+    m.library.addNotice(row);
+  }
+  async function refreshRole(s){
+    if(s.rolePending||Date.now()-(s.roleChecked||0)<30000)return;
+    s.rolePending=true;
+    try{
+      const info=await m.cloudDevices({url:s.folder,cloudToken,fail,accessDenied,infoOnly:true});
+      if(s!==session||window.closed)return;
+      s.admin=!!info.admin;
+      s.compat=m.cloudWarning(info);
+      checkSecurity(s,info);
+      s.username=info.signedIn?info.username:"";
+      if(s===session&&info.signedIn)markAccount(s.folder);
+    }catch(error){
+      s.admin=false;
+      if(s===session&&!busy&&handleSignOut(error)){render();return;}
+    }
+    finally{s.roleChecked=Date.now();s.rolePending=false;}
+    if(s===session&&ui)render();
+  }
   function render(){
     if(!ui || window.closed) return;
     const saved=checkpoint(),running=!!session,auto=!!remembered();
+    const cloud=saved&&remote(saved.folder)?credential(saved.folder):null;
+    const expired=!other()&&!running&&!!cloud?.label&&prefs.getStringPref(pref+"signedOut","")===cloud.label;
     const last=session?.last||Number(prefs.getStringPref(pref+"last","0"));
     const pairs=running && saved && !other()?conflictsIn(new Map(saved.rows)):[];
-    const state=other()?"Managed in another window":review?"Review changes":busy?"Syncing…":notice?"Needs attention":
+    const state=other()?"Managed in another window":review?"Review changes":expired?"Sign in required":busy?"Syncing…":notice?"Needs attention":
       pairs.length?"Review conflicts":running?"In sync":saved?paused() && auto?"Paused":"Locked":"Not connected";
     ui.status.textContent=state;
-    ui.section.dataset.state=other()?"other":review||notice||pairs.length?"warning":running?"active":"idle";
+    ui.section.dataset.state=other()?"other":expired||review||notice||pairs.length?"warning":running?"active":"idle";
     ui.path.textContent=saved?.folder||"Choose one way to get started. Use a shared folder or your private Kivo Cloud server.";
-    ui.detail.textContent=other()?"":review?.message||notice||progress||
+    ui.detail.textContent=other()?"":review?.message||notice||progress||(expired?signedOutMessage:"")||
       (pairs.length?"Both versions are saved. Sync continues while you decide.":"");
     ui.conflicts.hidden=!pairs.length || !!review;
     ui.conflicts.replaceChildren();
@@ -995,21 +1238,42 @@
     ui.badge.setAttribute("aria-label",ui.badge.title);
     ui.wizard.hidden=!!saved||!!other();
     ui.switchStorage.hidden=!session?.started||!!other()||!!review;
-    ui.switchStorage.textContent=saved&&remote(saved.folder)?"Copy to folder…":"Copy to Kivo Cloud…";
+    ui.copyFolder.hidden=ui.switchStorage.hidden||!saved||!remote(saved.folder);
+    ui.cloudDevices.hidden=!session?.started||!!other()||!!review||!remote(saved.folder)||
+      !prefs.getStringPref(credentialPref(saved.folder),"");
+    ui.account.hidden=ui.cloudDevices.hidden;
+    ui.security.hidden=ui.account.hidden||!(session?.username||cloud?.account);
+    ui.history.hidden=ui.security.hidden;
+    ui.compat.textContent=session?.compat||"";
+    ui.compat.hidden=!session?.compat;
+    ui.vaultHealth.textContent=saved?"Vault backup on this device · "+backups.status(saved.vault):"";
+    ui.identity.textContent=session?.username?"Signed in as "+session.username:"Kivo Cloud";
+    ui.admin.hidden=ui.cloudDevices.hidden||!session?.admin;
+    if(!ui.cloudDevices.hidden&&!busy)refreshRole(session);
+    ui.renew.hidden=!!cloud?.account||!saved||!remote(saved.folder)||!!other()||!!review;
+    ui.switchStorage.textContent=saved&&remote(saved.folder)?"Copy to another server…":"Copy to Kivo Cloud…";
     ui.heading.textContent=saved?(remote(saved.folder)?"Kivo Cloud":"Encrypted folder"):ui.wizard.dataset.storage==="cloud"?"Set up Kivo Cloud":"Set up Kivo Sync";
-    ui.pair.hidden=ui.recover.hidden=!saved||running||!!other();
+    ui.pair.hidden=ui.recover.hidden=expired||!saved||running||!!other();
     ui.trust.hidden=!session?.started||!!other();
-    ui.unlock.hidden=!saved || running || !!other();
+    ui.unlock.hidden=expired||!saved || running || !!other();
+    ui.accountLogin.hidden=running||!!other()||!cloud;
+    ui.resetPassword.hidden=ui.accountLogin.hidden;
+    showSignOutNotice(expired?cloud:null);
     ui.resume.hidden=ui.unlock.hidden || !auto;
     ui.pause.hidden=ui.now.hidden=!running;
     ui.manage.hidden=!saved;
+    if(ui.backupVault!==saved?.vault){
+      ui.backupVault=saved?.vault;backups.refresh();
+    }
+    ui.backupWarning.hidden=!backups.failed(saved?.vault);
     ui.disconnect.hidden=!!other();
     ui.forget.hidden=!auto || !!other();
-    ui.remember.hidden=!windows || !running || auto;
-    ui.memory.textContent=auto?"Remembered on this Windows account":"Unlock or pair again after restart";
+    ui.remember.hidden=!canRemember || !running || auto;
+    ui.memory.textContent=auto?(windows?"Remembered on this Windows account":"Saved in macOS Keychain"):"Unlock or pair again after restart";
     ui.compare.hidden=!review;
     for(const b of ui.section.querySelectorAll("button")) b.disabled=busy || (b===ui.now && !!review);
     m.syncOptions.render(running,busy || !!other());
+    ui.providerHint.hidden=document.getElementById("sync-review-extensions").hidden;
     ui.name.disabled=!!other();
     if(saved && document.activeElement!==ui.name) ui.name.value=deviceName(saved.device);
     const peerKey=json([visiblePeers(session).map(p=>[p.device,p.name,p.platform,p.time,p.last]),
@@ -1072,6 +1336,7 @@
         prefs.setStringPref(pref+"last",String(session.last));
       return true;
     }catch(error){
+      if(handleSignOut(error))return false;
       if(error.canceled){record("Library review canceled");return false;}
       notice=error.notice||"Sync unavailable. Check folder access and encrypted files, then retry.";
       if(!review){
@@ -1091,7 +1356,7 @@
       try{return raw?new Uint8Array(bytes):await aes(new Uint8Array(bytes));}finally{bytes.fill(0);}
     }catch{
       prefs.setBoolPref(pref+"paused",true);
-      fail("Windows could not unlock sync. Enter the passphrase or forget this device.");
+      fail("Unlock your system key store or enter your passphrase.");
     }
   }
   async function connect(folder,password,create,approve=reviewMerge,saveKey=false,resuming=false,provided=null){
@@ -1104,22 +1369,34 @@
       try{
         if(!create && !await exists(file(folder,marker))) fail("Sync folder unavailable. Reconnect the drive or restore the folder.");
         const stored=provided?await aes(provided):resuming?await resumeKey():null;
-        const unlocked=await unlock(folder,password,create,windows && saveKey,stored);
-        secret=provided&&saveKey&&windows?provided.slice():unlocked.secret;delete unlocked.secret;
+        const unlocked=await unlock(folder,password,create,canRemember && saveKey,stored);
+        secret=provided&&saveKey&&canRemember?provided.slice():unlocked.secret;delete unlocked.secret;
         if(checkpoint() && unlocked.vault!==checkpoint().vault) fail("Different vault found. Restore the original sync folder.");
         if(window.closed) fail(retry);
         if(!resuming && !secret && remembered()) await forget();
         session={...unlocked,device:checkpoint()?.device||id(),cache:new Map(),verified:new Set()};
         session.mail=await mailbox(session.vault,session.device);
-        await pass(session,merge);
+        // A reconnect has no checkpoint yet. Keep this unlock and device ID
+        // alive while reviewing differences, then rebuild against fresh inputs.
+        for(;;){
+          try{await pass(session,merge);break;}
+          catch(error){
+            if(checkpoint() || !review || !merge)throw error;
+            const pending=review;
+            review=null;
+            const answer=await new Promise(done=>reviewChange(pending,done));
+            if(answer===undefined)fail("Review canceled. Reconnect to review changes. Your workspace has not changed.");
+            choices.set(pending.token,answer);
+          }
+        }
         if(secret){
           try{await remember(secret);}
-          catch{fail("Sync connected, but Windows could not save the key. Try Remember this device again.");}
+          catch{fail("Sync connected, but the system key store could not save the key. Try Remember this device again.");}
         }
         prefs.setBoolPref(pref+"paused",false);
-        record(resuming?"Unlocked on this device":"Connected to folder");
+        record(resuming?"Unlocked on this device":"Connected to vault");
       }catch(error){
-        if(!checkpoint() || !session){session=null;db.syncOwner=null;review=null;}
+        if(!checkpoint() || !session){session=null;db.syncOwner=null;review=null;choices.clear();}
         throw error;
       }finally{secret?.fill(0);}
     });
@@ -1130,14 +1407,18 @@
   async function sync(){
     const current=session;
     if(backgroundPass)await backgroundPass;
+    if(current)current.roleChecked=0;
     return !!current && current===session && !review && job(()=>pass(current));
   }
   function pause(){
     if(busy || other()) return;
-    prefs.setBoolPref(pref+"paused",true);
-    clearPairNotice();stopWatching();session=null;review=null;notice="";choices.clear();
-    if(db.syncOwner===window) db.syncOwner=null;
+    lockSession();
     record("Paused and locked");render();
+  }
+  function lockSession(){
+    prefs.setBoolPref(pref+"paused",true);
+    clearSecurityNotice();clearPairNotice();stopWatching();session=null;review=null;notice="";choices.clear();
+    if(db.syncOwner===window) db.syncOwner=null;
   }
   function resolve(keep){
     if(!review || busy) return false;
@@ -1146,10 +1427,18 @@
     return enableLibrary?m.folderSync.enableLibrary():sync();
   }
   function resume(){return connect(checkpoint().folder,null,false,null,false,true);}
+  const backups=m.vaultBackups=m.installVaultBackups({
+    inventory,verifyFolder,read,file,crypt,headerLimit,metaLimit,job,pass,chooseFolder,checkpoint,
+    getSession:()=>session?.started&&!other()&&!review?session:null,
+    async unlockKey(header,password){
+      const bytes=/^K43-[a-f0-9-]{79}$/i.test(password)?recoveryBytes(password):await derive(password,header);
+      try{return await aes(bytes);}finally{bytes.fill(0);}
+    }
+  });
   function tick(){
     if(!m.storageReady || busy || review || document.querySelector(".sync-compare[open]") || Date.now()<nextRetry) return;
     if(other()){render();return;}
-    if(session) backgroundPass=job(()=>pass(session,null,true),true).finally(()=>{backgroundPass=null;});
+    if(session) backgroundPass=job(async()=>{await pass(session,null,true);await backups.daily(session);},true).finally(()=>{backgroundPass=null;});
     else if(remembered() && !paused()) resume();
     else render();
   }
@@ -1163,7 +1452,7 @@
       box.received=box.received.filter(v=>v.id!==x.id||v.from!==x.from);
       await saveMailbox(box);
     },
-    enableLibrary:()=>job(()=>pass(session,null,false,null,true)),
+    enableLibrary:(guided=false)=>job(()=>pass(session,null,false,null,true,{guided,retries:2})),
     destinations(key){
       if(other()) return db.syncOwner.CardFlows?.folderSync?.destinations(key)||[];
       return destinations(visiblePeers(session),key);
@@ -1242,22 +1531,24 @@
     if(db.syncOwner===window) db.syncOwner=null;
     session=null;
   },{once:true});
-  function confirmation(title,label,content){
+  function confirmation(title,label,content,steps){
+    const dialog=steps?steps.page("sync-review"):el(document.documentElement,"dialog");
     return new Promise(resolve=>{
-      const dialog=el(document.documentElement,"dialog");
+      dialog.replaceChildren();
       dialog.id="sync-review";
       dialog.setAttribute("aria-labelledby","sync-review-title");
       el(dialog,"h2",title).id="sync-review-title";
       content(dialog);
       const footer=el(dialog,"footer");
-      const cancel=action(footer,"Cancel",()=>dialog.close());
-      action(footer,label,()=>dialog.close("yes")).classList.add("primary");
+      const cancel=action(footer,"Cancel",()=>steps?steps.next(false):dialog.close());
+      action(footer,label,()=>steps?steps.next(true):dialog.close("yes")).classList.add("primary");
+      if(steps){resolve(steps.wait(cancel));return;}
       dialog.onclose=()=>{dialog.remove();resolve(dialog.returnValue==="yes");};
-      dialog.showModal();
+      if(!dialog.open)dialog.showModal();
       cancel.focus();
     });
   }
-  function compareDialog(title,versions){
+  function compareDialog(title,versions,joining=false){
     const dialog=el(document.documentElement,"dialog",null,"sync-compare");
     dialog.id="sync-review";
     dialog.setAttribute("aria-labelledby","sync-review-title");
@@ -1280,8 +1571,8 @@
     const footer=el(dialog,"footer");
     const cancel=action(footer,"Cancel",()=>dialog.close());
     let choice;
-    const apply=action(footer,"Apply to all profiles",async()=>{
-      if(!choice || busy) return;
+    const apply=action(footer,joining?"Continue":"Apply to all profiles",async()=>{
+      if(!choice || (busy && !joining)) return;
       apply.disabled=cancel.disabled=true;
       dialog.oncancel=e=>e.preventDefault();
       for(const control of dialog.querySelectorAll(".decisions button, input, textarea")) control.disabled=true;
@@ -1315,6 +1606,84 @@
       cancel.focus({preventScroll:true});
     }};
   }
+  // Limit the comparison matrix and DOM fragments for large pasted notes.
+  // Equal prefixes and suffixes remain plain even in the bounded fallback.
+  function noteChanges(left,right){
+    if(left===right)return null;
+    const tokenize=text=>text.match(/[\p{L}\p{M}\p{N}_]+|[^\S\n]+|./gsu)||[];
+    const [a,b]=[left,right].map(t=>t.length>60000?t.split(/(?<=\n)/):tokenize(t));
+    let start=0,x=a.length,y=b.length;
+    while(start<x && start<y && a[start]===b[start])start++;
+    while(start<x && start<y && a[x-1]===b[y-1]){x--;y--;}
+    const parts=[[],[]];
+    function add(side,text,changed){
+      if(!text)return;
+      const last=parts[side].at(-1);
+      if(last?.changed===changed)last.text+=text;
+      else parts[side].push({text,changed});
+    }
+    for(const side of [0,1])add(side,a.slice(0,start).join(""),false);
+    const stride=y-start+1;
+    if((x-start+1)*stride<=400000){
+      const table=new Uint16Array((x-start+1)*stride);
+      const at=(i,j)=>(i-start)*stride+j-start;
+      for(let i=x-1;i>=start;i--)for(let j=y-1;j>=start;j--){
+        const k=at(i,j);
+        table[k]=a[i]===b[j]?1+table[k+stride+1]:Math.max(table[k+stride],table[k+1]);
+      }
+      let i=start,j=start;
+      while(i<x || j<y){
+        if(i<x && j<y && a[i]===b[j]){
+          add(0,a[i++],false);add(1,b[j++],false);
+        }else if(j===y || (i<x && table[at(i+1,j)]>=table[at(i,j+1)]))add(0,a[i++],true);
+        else add(1,b[j++],true);
+      }
+    }else{
+      add(0,a.slice(start,x).join(""),true);
+      add(1,b.slice(start,y).join(""),true);
+    }
+    for(const side of [0,1])add(side,a.slice(x).join(""),false);
+    return parts;
+  }
+  function showNoteChanges(view,a,b){
+    const columns=view.dialog.querySelectorAll(".versions section");
+    const summary=[];
+    for(const [field,selector] of [["title","strong"],["body","pre"]]){
+      const parts=noteChanges(a[field]||"",b[field]||"");
+      if(!parts)continue;
+      summary.push(field==="title"?"title":"text");
+      columns.forEach((col,side)=>{
+        const node=col.querySelector(selector);
+        if(!parts[side].length)return;
+        node.replaceChildren();
+        for(const {text,changed} of parts[side]){
+          if(changed){
+            const mark=el(node,"mark",text);
+            if(!text.trim())mark.title="Whitespace differs";
+          }else node.append(text);
+        }
+      });
+    }
+    const details=[];
+    for(const [label,keys] of [["position",["x","y"]],["size",["w","h"]],["flow",["flow"]],
+      ["workspace",["space"]],["icon",["icon"]],["Trash status",["archived"]]]){
+      if(keys.some(k=>a[k]!==b[k]))details.push(label);
+    }
+    view.explanation.textContent=(summary.length?
+      "Highlights show differences in the "+summary.join(" and ")+".":"The title and text are identical.")+
+      (details.length?" Different card details include "+details.join(", ")+".":"")+" Both copies are saved.";
+    const marks=[...view.dialog.querySelectorAll("pre mark")];
+    if(!marks.length)return;
+    const button=action(view.dialog,"Show first change",()=>{
+      const target=marks[index];
+      target.scrollIntoView({block:"center"});
+      for(const mark of marks)mark.classList.toggle("focused",mark===target);
+      button.textContent="Next highlight · "+(index+1)+" of "+marks.length;
+      index=(index+1)%marks.length;
+    },"note-next");
+    let index=0;
+    view.explanation.after(button);
+  }
   function reviewDraft(pair){
     const a=pair.a.data,b=copyVersion(pair.b);
     function source(row){
@@ -1333,6 +1702,7 @@
     const view=compareDialog(a.asset?"Review file conflict":"Review note conflict",
       [version("Version A",a),version("Version B",b)]);
     view.explanation.textContent="Both copies are saved. Choose what to sync across your profiles.";
+    if(!a.asset&&!b.asset)showNoteChanges(view,a,b);
     const editor=el(view.dialog,"div",null,"merge-fields");
     view.hint.before(editor);
     editor.hidden=true;
@@ -1358,9 +1728,9 @@
     }
     view.show();
   }
-  function reviewChange(current){
+  function reviewChange(current,complete){
     const live=current.key.startsWith("live/");
-    const left=live?current.a:current.a.data,right=current.b.data;
+    const left=live?current.a:current.a.data,right=current.b?.data;
     const page=live || current.key.startsWith("page/");
     const describe=(label,value)=>{
       if(!value) return [label,page?"Closed":"Deleted"];
@@ -1375,10 +1745,15 @@
       return [label,item.title||item.name||"Untitled",details.filter(Boolean).join(" · "),item.url||item.body];
     };
     const view=compareDialog(live?"Protect an open card":"Review changes",
-      [describe("This profile",left),describe("Other profile",right)]);
-    view.explanation.textContent=current.message;
+      [describe("This profile",left),describe("Other profile",right)],!!complete);
+    let answer;
+    if(complete)view.dialog.addEventListener("close",()=>complete(answer),{once:true});
+    view.explanation.textContent=current.message+(complete?" Confirm your choices in the final merge review.":"");
     function add(label,hint,value){
-      view.option(label,hint,()=>{if(review===current) resolve(value);});
+      view.option(label,hint,()=>{
+        if(complete)answer=value;
+        else if(review===current)resolve(value);
+      });
     }
     add("Keep this version","Use this profile’s version everywhere.",true);
     add(right?"Use other version":page?"Accept closure":"Accept deletion",
@@ -1393,25 +1768,27 @@
     const approved=await confirmation("Review Kivo Sync","Merge and sync",dialog=>{
       const ids=new Set(before.map(w=>w.id));
       const added=after.filter(w=>!ids.has(w.id));
-      el(dialog,"p",added.length?"New workspaces will appear in the workspace switcher. Your current view stays open.":"Share these workspaces with profiles connected to this folder.");
+      el(dialog,"p",added.length?"New workspaces will appear in the workspace switcher. Your current view stays open.":"Share these workspaces with devices connected to this vault.");
       const list=el(dialog,"div");
       list.className="sync-list";
       for(const w of after){
         const row=el(list,"div");
         el(row,"strong",w.name);
-        el(row,"span",ids.has(w.id)?"This profile":"From folder");
+        el(row,"span",ids.has(w.id)?"This profile":"From vault");
         el(row,"div",w.pages+(w.pages===1?" page":" pages")+" · "+w.items+" notes and files");
       }
       if(new Set(after.map(w=>w.name)).size<after.length)
         el(dialog,"p","Workspaces with the same name stay separate. You can rename them in the workspace switcher.");
       if(peers.length){
-        const field=el(dialog,"fieldset",null,"starting-pages");
+        const options=el(dialog,"details",null,"sync-start-options");
+        const current=el(options,"summary","Open each card at its latest page");
+        const field=el(options,"fieldset",null,"starting-pages");
         el(field,"legend","Starting pages");
         function option(value,name,detail){
           const label=el(field,"label");
           const radio=el(label,"input");
           radio.type="radio";radio.name="start";radio.value=value;radio.checked=start===value;
-          radio.onchange=()=>{if(radio.checked) start=value;};
+          radio.onchange=()=>{if(radio.checked){start=value;current.textContent="Starting pages · "+name;}};
           const text=el(label,"div");
           el(text,"strong",name);el(text,"div",detail);
         }
@@ -1419,14 +1796,16 @@
         for(const peer of peers)
           option(peer.device,peer.name,[peer.platform,"Synced "+time(peer.time)].filter(Boolean).join(" · "));
         option("home","Saved home pages","Start each new card at its home address.");
-        el(dialog,"p","One-time choice for imported cards. Missing destinations use the latest visit, then home. Your open pages stay here.");
+        el(options,"p","One-time choice for imported cards. Missing destinations use the latest visit, then home. Your open pages stay here.");
       }
       if(include && m.syncOptions.canIncludeAll()){
         const label=el(dialog,"label",null,"remember-device");
         const box=m.checkbox(label);
         label.append("Also sync Kivo settings, Library and extensions");
+        box.checked=true;
+        include(true);
         box.onchange=()=>include(box.checked);
-        el(dialog,"small","Review bookmark merges and choose extensions before installing. Sign-ins stay local.");
+        el(dialog,"small","Identical bookmarks are combined. You can review differences and choose extensions before installation. Sign-ins stay local.");
       }
       if(m.syncOptions.enabled()[0]) el(dialog,"p","Kivo settings are shared. Existing shared preferences take priority on this device.");
       el(dialog,"p","Attachments, Trash and Card History are included. Edits and closures sync both ways.");
@@ -1435,14 +1814,14 @@
   }
   // A recovery key is a paper copy of this generation's key. Never put
   // the formatted value in sync state, activity, or the shared directory.
-  async function accessBytes(s){
+  async function accessBytes(s,steps){
     await verifyFolder(s);
     let bytes;
     if(remembered())bytes=await resumeKey(true);
     else{
-      const r=await m.passwordDialog({id:"sync",title:"Confirm access",
+      const r=await m.passwordDialog({id:"sync",title:"Confirm access",steps,
         description:"Unlock sensitive device controls for this operation.",
-        label:"Current passphrase or K43 recovery key",submit:"Continue"});
+        label:"Vault passphrase or recovery key",submit:"Continue"});
       if(!r)return;
       bytes=/^K43-[a-f0-9-]{79}$/i.test(r.password)?recoveryBytes(r.password):await derive(r.password,s.header);
     }
@@ -1476,34 +1855,38 @@
     await IOUtils.write(fp.file.path,encode.encode(sheet.join("\r\n")),{mode:"create",flush:true});
     return "Saved. Print the file and keep it somewhere private.";
   }
-  async function recovery(s,provided){
-    const bytes=provided||await accessBytes(s);
+  async function recovery(s,provided,steps){
+    if(!steps)return m.dialogSteps(flow=>recovery(s,provided,flow));
+    const bytes=provided||await accessBytes(s,steps);
     if(!bytes)return;
     try{
       const code="K43-"+group(hex(bytes));
-      if(!await confirmation("Save your recovery key","Verify saved copy",d=>{
-        el(d,"p","This key unlocks the whole vault. Write it down or save it in a password manager outside this folder. Never share it with support.");
-        el(d,"strong",code,"sync-code");
-        el(d,"p","Keep a separate backup of the encrypted folder. Losing the folder cannot be fixed with this key.");
-        const save=action(d,"Save printable key (.txt)…",async()=>{
-          save.disabled=true;
-          try{status.textContent=await saveSheet(s,code);}
-          catch{status.textContent="Could not save. Choose a new file in a private folder.";}
-          finally{save.disabled=false;}
-        });
-        const status=el(d,"small","This saves an unencrypted file. Choose a private location.");
-        status.setAttribute("role","status");
-      }))return;
-      const result=await m.passwordDialog({id:"sync",title:"Verify recovery key",
-        description:"Enter the key from your saved copy to check that it unlocks this vault.",
-        label:"Recovery key",submit:"Verify key"});
-      if(!result)return;
+      let result;
+      do{
+        if(!await confirmation("Save your recovery key","Verify saved copy",d=>{
+          el(d,"p","This key unlocks the whole vault. Write it down or save it in a password manager outside this folder. Never share it with support.");
+          el(d,"strong",code,"sync-code");
+          el(d,"p","Keep a separate backup of the encrypted folder. Losing the folder cannot be fixed with this key.");
+          const save=action(d,"Save printable key (.txt)…",async()=>{
+            save.disabled=true;
+            try{status.textContent=await saveSheet(s,code);}
+            catch{status.textContent="Could not save. Choose a new file in a private folder.";}
+            finally{save.disabled=false;}
+          });
+          const status=el(d,"small","This saves an unencrypted file. Choose a private location.");
+          status.setAttribute("role","status");
+        },steps))return;
+        result=await m.passwordDialog({id:"sync",steps,allowBack:true,title:"Verify recovery key",
+          description:"Enter the key from your saved copy to check that it unlocks this vault.",
+          label:"Recovery key",submit:"Verify key"});
+        if(!result)return;
+      }while(result.back);
       const check=recoveryBytes(result.password);
       try{
         await verifyFolder(s);
         await unlock(s.folder,null,false,false,await aes(check));
         record("Recovery key verified");
-        await confirmation("Recovery key verified","Done",d=>el(d,"p","Your saved copy unlocks the current vault. Replace it after any key rotation."));
+        await confirmation("Recovery key verified","Done",d=>el(d,"p","Your saved copy unlocks the current vault. Save a new copy if you rotate the key."),steps);
       }finally{check.fill(0);}
     }finally{if(!provided)bytes.fill(0);}
   }
@@ -1668,8 +2051,8 @@
           copy.textContent="Copied";
         });
         const label=el(d,"label",null,"remember-device");
-        save=m.checkbox(label);save.checked=windows;label.hidden=!windows;
-        label.append("Remember this device on this Windows account");
+        save=m.checkbox(label);save.checked=canRemember;label.hidden=!canRemember;
+        label.append("Remember this device");
       });
       const finish=dialog.querySelector(".primary");
       finish.disabled=true;finish.textContent="Waiting for approval…";
@@ -1700,6 +2083,7 @@
   }
   // Publish the new header last. Readers see the old vault until every
   // replica and encrypted attachment has been copied and checked.
+  const accounts=m.cloudAccounts({cloudToken,fail,crypt,hex,accessBytes,validEndpoint,saveToken,recoveryBytes,confirmation});
   async function rotate(s,peer){
     if(!await confirmation(peer?"Remove "+peer.name+"?":"Rotate vault key?","Continue",d=>{
       el(d,"p","Pause all other profiles and let folder replication finish first. Make a backup. Only rotate from one device.");
@@ -1710,6 +2094,15 @@
       description:"Use a unique passphrase of at least 12 characters. Older versions of Kivo cannot join this vault afterward.",
       label:"New passphrase",confirm:"Confirm passphrase",minLength:12,submit:"Rotate key"});
     if(!r)return;
+    let updateAccount;
+    if(remote(s.folder)){
+      const data=await m.cloudDevices({url:s.folder,cloudToken,fail,infoOnly:true});
+      if(data.username){
+        if(!data.signedIn)fail("Sign in to the Cloud account before rotating its key.");
+        updateAccount=await accounts.manage(s,data.username,"rotate");
+        if(!updateAccount)return;
+      }
+    }
     const old=await derive(r.password,s.header);
     try{
       let reused=false;
@@ -1749,7 +2142,9 @@
       if(!same(before.names,after.names)||!same(before.tags,after.tags)||window.closed)fail(retry);
       await put(file(s.folder,"previous-"+id()+".header"),s.header,true);
       await verifyFolder(s);
-      await put(file(s.folder,marker),header);
+      if(updateAccount){
+        await updateAccount(raw,hex(header));
+      }else await put(file(s.folder,marker),header);
       stopWatching();
       Object.assign(s,info,{key,header,store,verified:new Set(),cache:new Map(),stable:null,peers:[]});
       if(remembered())await remember(raw);
@@ -1758,18 +2153,18 @@
       await recovery(s,raw);
     }finally{raw.fill(0);}
   }
-  async function chooseFolder(create){
+  async function chooseFolder(create,title){
     const picker=Cc["@mozilla.org/filepicker;1"].createInstance(Ci.nsIFilePicker);
-    picker.init(window.browsingContext,create?"Choose an empty folder":"Choose your existing Kivo Sync folder",Ci.nsIFilePicker.modeGetFolder);
+    picker.init(window.browsingContext,title||(create?"Choose an empty folder":"Choose your existing Kivo Sync folder"),Ci.nsIFilePicker.modeGetFolder);
     if(await new Promise(done=>picker.open(done))!==Ci.nsIFilePicker.returnCancel)return picker.file.path;
   }
-  async function setup(rememberOnly=false,mode="password",cloud=false){
+  async function setup(rememberOnly=false,mode="password",destination=null){
     const saved=checkpoint();
-    const folder=saved?.folder||(cloud?await cloudAddress():await chooseFolder(mode==="create"));
+    const folder=saved?.folder||destination||await chooseFolder(mode==="create");
     if(!folder)return;
     const create=mode==="create";
-    if(create && (saved||(await namesIn(folder)).length))fail("Choose an empty folder for a new vault. To join an existing vault, use Connect another device.");
-    if(!create&&!await exists(file(folder,marker)))fail("Choose the folder containing your existing Kivo vault. Wait for the folder to finish syncing first.");
+    if(create && (saved||(await namesIn(folder)).length))fail("Choose an empty vault location. To join an existing vault, use Connect another device.");
+    if(!create&&!await exists(file(folder,marker)))fail("Vault not found. Check the storage location or create a new vault.");
     if(create)mode="password";
     if(mode!=="password"){
       if(create)fail("Choose an existing encrypted folder.");
@@ -1778,10 +2173,10 @@
         if(!await job(async()=>{access=await pair(folder);})||!access)return;
       }else{
         const r=await m.passwordDialog({id:"sync",title:"Recover access",label:"Saved recovery key",
-          description:"Enter the long key starting with K43 from your saved recovery sheet. For normal setup, use pairing or your passphrase instead.",
+          description:"Enter the recovery key you saved when you set up Sync or last changed your vault key. For normal setup, use pairing or your passphrase instead.",
           submit:"Unlock",extra(form){
             const label=el(form,"label",null,"remember-device"),auto=m.checkbox(label);
-            label.hidden=!windows;label.append("Remember this device");
+            label.hidden=!canRemember;label.append("Remember this device");
             return ()=>({save:auto.checked});
           }});
         if(!r)return;
@@ -1792,7 +2187,7 @@
       return;
     }
     const result=await m.passwordDialog({
-      id:"sync",title:rememberOnly?"Remember this device":create?"Create encrypted folder":"Unlock folder sync",
+      id:"sync",title:rememberOnly?"Remember this device":create?"Create encrypted vault":"Unlock Kivo Sync",
       description:create?"Use at least 12 characters. After setup, save the recovery key separately in case you forget this passphrase.":"Enter the vault passphrase. No pairing code or recovery key is needed.",
       detail:folder,label:"Sync passphrase",confirm:create?"Confirm passphrase":null,minLength:12,
       submit:rememberOnly?"Remember":saved?"Unlock":"Review merge",
@@ -1800,10 +2195,10 @@
         const choice=el(form,"label",null,"remember-device");
         const auto=m.checkbox(choice);
         choice.append("Remember this device");
-        choice.hidden=!windows || rememberOnly;
+        choice.hidden=!canRemember || rememberOnly;
         auto.checked=rememberOnly || !!remembered();
-        const info=el(form,"p","Anyone using this Windows account can resume sync. Keep your passphrase for other devices.","sync-info");
-        info.hidden=!windows;
+        const info=el(form,"p","Anyone using this OS account can resume sync. Keep your passphrase for other devices.","sync-info");
+        info.hidden=!canRemember;
         return ()=>({save:auto.checked});
       }
     });
@@ -1812,7 +2207,7 @@
     if(rememberOnly) job(async()=>{
       const unlocked=await unlock(folder,password,false,true);
       try{
-        if(unlocked.vault!==session?.vault) fail("The sync folder changed.");
+        if(unlocked.vault!==session?.vault) fail("The vault changed.");
         await remember(unlocked.secret);
         record("Automatic unlock enabled");
       }finally{unlocked.secret.fill(0);}
@@ -1852,79 +2247,231 @@
       el(copy,"small",hint);
       return b;
     }
-    function startSetup(cloud=false){
-      wizard.dataset.storage=cloud?"cloud":"folder";
-      const select=mode=>()=>setup(false,mode,cloud).catch(e=>{notice=e.notice||"Storage unavailable.";render();});
-      wizard.replaceChildren();
-      setupChoice("folder","Create a new vault",cloud?"Start at an empty cloud address.":"Start in an empty shared folder and save a recovery key once.",select("create"));
-      setupChoice("laptop","Connect another device","Join an existing vault by pairing or entering your passphrase.",()=>{
-        wizard.replaceChildren();
-        setupChoice("device","Pair with device","Approve the code on a device where sync is unlocked.",select("pair"));
-        setupChoice("edit","Use passphrase","Unlock directly. No other device required.",select("password"));
-        action(wizard,"Back",()=>startSetup(cloud),"sync-back");
-        wizard.firstChild.focus();
+    async function resetPassword(){
+      await job(async()=>{
+        await m.dialogSteps(async steps=>{
+          if(await accounts.reset(checkpoint()?.folder,steps)){
+            await confirmation("Password reset","Done",d=>el(d,"p","Sign in with your new password on each device."),steps);
+          }
+        });
       });
-      setupChoice("note","Recover access","Use the long recovery key you saved when setting up the vault.",select("recover"));
-      action(wizard,cloud?"Use shared folder":"Use self-hosted Kivo Cloud",()=>{startSetup(!cloud);render();},"sync-back");
+    }
+    async function signIn(options){
+      if((checkpoint()&&!options?.resume)||session){
+        notice="This profile already has sync storage. Use a separate profile to join another account.";render();return;
+      }
+      let result,found;
+      try{
+        if(!await job(async()=>{
+          result=await accounts.authenticate(options);
+          if(result)found=await exists(file(result.url,marker));
+        })||!result)return;
+        const {url,raw,save,password,username}=result;
+        markAccount(url);
+        prefs.clearUserPref(pref+"signedOut");
+        storageSetup(url,found);render();
+        if(raw&&!found){notice="The linked vault is missing. Check your server backup.";render();return;}
+        if(!found && password.length<12){
+          return setup(false,"create",url);
+        }
+        if(await connect(url,password,!found,reviewMerge,save,false,raw)){
+          record("Signed in as "+username);
+          if(!found)await job(async()=>{
+            const bytes=await derive(password,session.header);
+            try{await recovery(session,bytes);}finally{bytes.fill(0);}
+          });
+        }else if(!found&&!checkpoint()&&!session){
+          // Creation writes the vault header before merge approval.
+          const screen=wizard.firstChild;
+          const created=await exists(file(url,marker)).catch(()=>false);
+          if(created&&wizard.firstChild===screen&&!checkpoint()&&!session){
+            storageSetup(url,true);render();
+          }
+        }
+      }finally{result?.raw?.fill(0);}
+    }
+    m.openCloudInvitation=text=>{
+      const link=m.accountLink(text);
+      if(!link)return false;
+      if(!busy){
+        m.handlingCloudInvitation=true;
+        badge.click();
+        signIn({server:link[1],invitation:link[2]}).finally(()=>{
+          m.handlingCloudInvitation=false;
+          if(m.pendingCloudTour){
+            m.pendingCloudTour=false;
+            document.querySelector("#card-options:popover-open")?.hidePopover();
+            m.showTour(true);
+          }
+        });
+      }
+      return true;
+    };
+    function startSetup(previous){
+      wizard.replaceChildren();
+      wizard.dataset.storage="choose";
+      if(previous)setupChoice("device","Resume setup",previous.url||"Shared folder",()=>{
+        storageSetup(previous.url,previous.found);render();
+      });
+      setupChoice("device","Sign in to Kivo Cloud","Use your server address, username and password.",()=>signIn());
+      setupChoice("device","Set up a new server","Check your HTTPS connection and create the first administrator account.",()=>signIn({firstServer:true}));
+      setupChoice("device","Forgot account password?","Use your saved recovery key if you enabled password recovery.",resetPassword);
+      setupChoice("device","Self-hosted Kivo Cloud","Enter your server address. Kivo will check for existing data.",async()=>{
+        let url,found;
+        if(!await job(async()=>{
+          url=await cloudAddress();
+          if(url)found=await exists(file(url,marker));
+        })||!url)return;
+        storageSetup(url,found);
+        render();
+      });
+      setupChoice("laptop","Enter invitation","Create an account with a family link or connect using a device code.",async()=>{
+        let url;
+        if(!await job(async()=>{url=await enterInvitation();})||!url)return;
+        if(typeof url==="object")return signIn(url);
+        storageSetup(url,true);render();
+        try{await setup(false,"pair",url);}
+        catch(e){notice=e.notice||"Could not start pairing. Choose another unlock method.";render();}
+      });
+      setupChoice("folder","Shared folder","Use an encrypted vault on a local drive or NAS.",()=>{storageSetup();render();});
+    }
+    function storageSetup(url=null,found=false){
+      wizard.dataset.storage=url?"cloud":"folder";
+      const select=mode=>()=>setup(false,mode,url).catch(e=>{notice=e.notice||"Storage unavailable.";render();});
+      const back=()=>{notice="";startSetup({url,found});render();};
+      const join=()=>{
+        wizard.replaceChildren();
+        if(url)el(wizard,"small","Vault found at "+url+". Choose how to unlock it.");
+        setupChoice("edit","Use passphrase","Enter your sync passphrase. No other device needed.",select("password"));
+        setupChoice("device","Pair with device","Approve a code on a device where sync is unlocked.",select("pair"));
+        setupChoice("note","Recover access","Use your saved recovery key if you cannot unlock another way.",select("recover"));
+        action(wizard,"Back",url?back:()=>storageSetup(),"sync-back");
+      };
+      wizard.replaceChildren();
+      if(found)return join();
+      if(url)el(wizard,"small","No vault found at "+url+". If you expected existing data, check the address before creating a vault.");
+      setupChoice("folder","Create a new vault",url?"Start here with a new sync passphrase.":"Start in an empty shared folder and save a recovery key once.",select("create"));
+      if(!url)setupChoice("laptop","Connect another device","Join an existing vault.",join);
+      action(wizard,url?"Change server":"Change storage",back,"sync-back");
     }
     startSetup();
     const controls=el(box,"div",null,"sync-controls");
     const button=(name,fn)=>action(controls,name,fn);
     const conflicts=el(box,"div",null,"sync-conflicts");
     const manage=el(section,"div");
+    function group(parent,title){
+      const panel=el(parent,"details",null,"sync-activity sync-group");
+      el(panel,"summary",title);
+      return el(panel,"div");
+    }
+    const account=el(manage,"div",null,"sync-account");
+    const identity=el(account,"h3");
+    const compat=el(account,"small",null,"cloud-compat");
+    const accountTools=el(account,"div",null,"sync-controls");
+    const backupWarning=el(manage,"small","Vault backup needs attention. Check Settings → Backups.");
     const metrics=el(manage,"div",null,"sync-row sync-metrics");
     const metric=name=>{const col=el(metrics,"div");el(col,"small",name);return el(col,"b");};
-    const last=metric("Last successful sync"),size=metric("Linked attachments");
-    el(manage,"h3","Trusted devices and recovery");
-    const trust=el(manage,"div",null,"sync-trust");
+    const last=metric("Last successful sync"),attachmentSize=metric("Linked attachments");
+    const devices=group(manage,"Profiles and vault recovery");
+    const trust=el(devices,"div",null,"sync-trust");
     el(trust,"small","Pair only devices you control. Forget hides a profile locally. Remove access rotates the key for everyone.");
     const tools=el(trust,"div",null,"sync-controls");
     action(tools,"Approve device…",()=>job(()=>approvePair(session)),"sync-approve");
     action(tools,"Recovery key…",()=>job(()=>recovery(session)),"sync-recovery");
     action(tools,"Rotate key…",()=>job(()=>rotate(session)),"sync-rotate");
-    const local=el(manage,"label",null,"sync-row");
+    const local=el(devices,"label",null,"sync-row");
     el(local,"span","This profile’s name");
     const name=el(local,"input");name.maxLength=40;name.placeholder="Profile name";
-    el(manage,"small","This name appears in Send to device and Continue from. Active profiles report their status about every five minutes.");
+    el(devices,"small","This name appears in Send to device and Continue from. Active profiles report their status about every five minutes.");
     name.onkeydown=e=>{if(e.key==="Enter") name.blur();};
     name.onchange=()=>{
       prefs.setStringPref(pref+"name",name.value.trim());
       if(session && !busy && !review) sync();
     };
-    const peers=el(manage,"div");
-    el(manage,"h3","Automatic unlock");
-    const memory=el(manage,"small");
-    const access=el(manage,"div",null,"sync-controls");
+    const peers=el(devices,"div");
+    const storage=group(manage,"Storage and access");
+    const vaultHealth=el(storage,"small");
+    const memory=el(storage,"small");
+    const access=el(storage,"div",null,"sync-controls");
     const {recent,count,log}=m.activityPanel(manage);
-    ui={section,conflicts,badge,status,path,detail,name,manage,memory,peers,last,size,recent,log,count,
+    ui={section,conflicts,badge,status,path,detail,name,manage,backupWarning,memory,peers,last,size:attachmentSize,recent,log,count,
+      account,identity,compat,vaultHealth,
+      history:action(accountTools,"Security activity",()=>job(async()=>{
+        const notice=securityNotice;
+        await m.cloudDevices({url:session.folder,cloudToken,fail,accessDenied,size,accounts,session,activityOnly:true});
+        if(notice===securityNotice)notice?.acknowledge();
+      })),
+      security:action(accountTools,"Account and security",()=>job(()=>m.cloudDevices({
+        url:session.folder,cloudToken,confirmation,fail,accessDenied,validToken,size,accounts,session,securityOnly:true
+      }))),
+      admin:action(accountTools,"Server administration",()=>job(()=>m.cloudDevices({
+        url:session.folder,cloudToken,confirmation,fail,accessDenied,validToken,size,accounts,session,adminOnly:true
+      }))),
+      cloudDevices:action(accountTools,"Cloud devices",()=>job(()=>m.cloudDevices({
+        url:session.folder,cloudToken,confirmation,fail,accessDenied,validToken,size,accounts,session,
+        claimOwner:async steps=>{
+          const result=await accounts.authenticate({link:session,steps});
+          if(result?.linked){
+            markAccount(session.folder);
+            session.roleChecked=0;record("Server owner linked");
+            await confirmation("Server owner linked","Done",d=>{
+              el(d,"p","Signed in as "+result.username+". Your vault, recovery key and other devices are unchanged.");
+              el(d,"p","Use your new account password to sign in on another profile. Keep the original vault passphrase for existing backups.");
+            },steps);
+          }
+        }
+      }))),
       compare:button("Review changes",()=>reviewChange(review)),
       trust,wizard,heading,
       pair:button("Pair with device…",()=>configure("pair")),
       recover:button("Recover with key…",()=>configure("recover")),
+      resetPassword:button("Forgot account password?",resetPassword),
+      accountLogin:button("Sign in to Kivo Cloud",()=>signIn({resume:checkpoint().folder})),
       resume:button("Resume sync",resume),unlock:button("Use passphrase…",()=>configure()),
       now:button("Sync now",sync),pause:button("Pause and lock",pause),
       remember:action(access,"Remember this device…",()=>setup(true)),
       forget:action(access,"Forget saved key",()=>job(async()=>{
         await forget();record("Automatic unlock disabled");
       })),
-      switchStorage:action(access,"Copy to Kivo Cloud…",()=>job(migrateStorage)),
+      switchStorage:action(access,"Copy to Kivo Cloud…",()=>job(()=>migrateStorage(true))),
+      copyFolder:action(access,"Copy to folder…",()=>job(()=>migrateStorage(false))),
+      renew:action(access,"Renew device access…",()=>job(async()=>{
+        if(await cloudAddress(checkpoint().folder))record("Device access renewed");
+      })),
       disconnect:action(access,"Disconnect storage…",()=>job(async()=>{
         if(!await confirmation("Disconnect sync?","Disconnect",dialog=>
           el(dialog,"p","Local workspaces and encrypted files stay in place. Kivo will forget the saved key."))) return;
         await forget();
+        const source=checkpoint().folder;
         await db.applySync(db.data,db.data,"null");
+        if(remote(source)){
+          if(prefs.getStringPref(credentialPref(source),"")){
+            try{await accounts.request(new URL(source).origin,"logout",{},await cloudToken(source));}
+            catch{record("Server session could not be revoked");}
+          }
+          await removeCredential(source);
+        }
         startSetup();
         prefs.clearUserPref(pref+"library");
-        clearPairNotice();stopWatching();session=null;review=null;choices.clear();activity.length=0;
+        clearSecurityNotice();clearPairNotice();stopWatching();session=null;review=null;choices.clear();activity.length=0;
         prefs.clearUserPref(pref+"last");
         Services.obs.notifyObservers(null,"kivo-handoff-changed");
         if(db.syncOwner===window) db.syncOwner=null;
       }))};
-    m.syncOptions.setup(section,confirmation,sync,()=>!!session && !other() && !window.closed);
-    el(section,"h3","What gets shared");
-    el(section,"small","Workspaces, flows, cards, pins, connections, notes, files, Trash and Card History. Saved website icons can appear without waking cards. Recovery copies and sign-ins stay here.");
-    el(section,"small","Browsing stays independent. Each profile shares its latest eligible web address per card. Right-click a card and choose Continue from to switch destinations.");
-    el(section,"small","Syncs after edits and checks every 10 seconds while unlocked. All attachments download in full. Deleted files can still occupy encrypted storage.");
+    new MutationObserver(()=>{if(!section.hidden&&session?.started&&remote(session.folder)){
+      session.roleChecked=0;refreshRole(session);
+    }}).observe(section,{attributes:true,attributeFilter:["hidden"]});
+    accountTools.append(ui.history,ui.admin);
+    controls.insertBefore(ui.accountLogin,ui.pair);
+    controls.insertBefore(ui.resetPassword,ui.pair);
+    const providers=group(section,"Sync providers");
+    const providerHint=el(providers.previousElementSibling,"span","Review extensions");
+    ui.providerHint=providerHint;
+    m.syncOptions.setup(providers,confirmation,sync,()=>!!session && !other() && !window.closed);
+    const about=group(section,"What gets shared");
+    el(about,"small","Workspaces, flows, cards, pins, connections, notes, files, Trash and Card History. Saved website icons can appear without waking cards. Recovery copies and sign-ins stay here.");
+    el(about,"small","Browsing stays independent. Each profile shares its latest eligible web address per card. Right-click a card and choose Continue from to switch destinations.");
+    el(about,"small","Syncs after edits and checks every 10 seconds while unlocked. All attachments download in full. Deleted files can still occupy encrypted storage.");
     document.getElementById("card-options").addEventListener("beforetoggle",render);
     render();
   };

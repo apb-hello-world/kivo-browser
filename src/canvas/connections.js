@@ -159,13 +159,17 @@
       const other=l&&r?r.value:center(i?b:a,!s.vertical);
       points.push(s.vertical?[s.value,other]:[other,s.value]);
     }
+    line.corners=[];
     line.points=points;
     line.runs=runs;
     let d="M"+points[0];
     for(let i=1;i<points.length-1;i++){
       const [x,y]=points[i], [px,py]=points[i-1], [nx,ny]=points[i+1];
       const rad=Math.min(radius,Math.hypot(px-x,py-y)/2,Math.hypot(nx-x,ny-y)/2);
-      d+=" L"+[x+Math.sign(px-x)*rad,y+Math.sign(py-y)*rad]+" Q"+points[i]+" "+[x+Math.sign(nx-x)*rad,y+Math.sign(ny-y)*rad];
+      const start=[x+Math.sign(px-x)*rad,y+Math.sign(py-y)*rad];
+      const end=[x+Math.sign(nx-x)*rad,y+Math.sign(ny-y)*rad];
+      line.corners.push({start,end});
+      d+=" L"+start+" Q"+points[i]+" "+end;
     }
     return d+" L"+points.at(-1);
   }
@@ -241,22 +245,43 @@
     hot=null;
     deck.removeAttribute("data-bend");
   }
+  // Project to the same trimmed runs and quadratic corners used by trace.
+  // Eight chords per corner stay within a tenth of a pixel at radius 15.
+  function project(line,p){
+    const {points,corners}=line;
+    let [x,y]=points[0],best=Infinity,hit;
+    function segment(u,v,index,corner=false){
+      const dx=u-x,dy=v-y;
+      const t=Math.max(0,Math.min(1,((p.x-x)*dx+(p.y-y)*dy)/(dx*dx+dy*dy||1)));
+      const a=x+t*dx,b=y+t*dy,d=(a-p.x)**2+(b-p.y)**2;
+      if(d<best){best=d;hit={line,index,corner,p:{x:a,y:b},distance:d};}
+      x=u;y=v;
+    }
+    for(let i=1;i<points.length-1;i++){
+      const {start:[ax,ay],end:[bx,by]}=corners[i-1];
+      const [cx,cy]=points[i];
+      segment(ax,ay,i-1);
+      for(let j=1;j<=8;j++){
+        const t=j/8,u=1-t;
+        segment(u*u*ax+2*u*t*cx+t*t*bx,u*u*ay+2*u*t*cy+t*t*by,i-1,true);
+      }
+    }
+    segment(...points.at(-1),points.length-2);
+    return hit;
+  }
   function handleAt(e){
-    if(!viewState || !lines.length || e.altKey || wire || ![deck,host].includes(e.target)) return null;
+    if(!viewState || !lines.length || e.altKey || m.handActive?.() || wire || ![deck,host].includes(e.target)) return null;
     const matrix=paths.getScreenCTM();
     if(!matrix) return null;
-    const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(matrix.inverse());
-    const line=lines.find(l=>l.hit && hitContext.isPointInStroke(l.hit,p.x,p.y));
-    if(!line) return null;
-    const {points,runs}=line;
-    let index=0,best=Infinity;
-    for(let i=0;i<runs.length;i++){
-      const [x,y]=points[i],[u,v]=points[i+1];
-      if(i && Math.hypot(x-p.x,y-p.y)<=14) return {line,index:i-1,corner:true,p};
-      const dist=Math.hypot(p.x-Math.max(Math.min(x,u),Math.min(p.x,Math.max(x,u))),
-        p.y-Math.max(Math.min(y,v),Math.min(p.y,Math.max(y,v))));
-      if(dist<best){best=dist;index=i;}
+    const cursor=new DOMPoint(e.clientX,e.clientY).matrixTransform(matrix.inverse());
+    let hit;
+    for(const line of lines){
+      if(!line.hit||!hitContext.isPointInStroke(line.hit,cursor.x,cursor.y))continue;
+      const candidate=project(line,cursor);
+      if(!hit||candidate.distance<hit.distance)hit=candidate;
     }
+    if(!hit||hit.corner)return hit;
+    const {line,index,p}=hit,{runs}=line;
     if(runs.length===1){
       const v=runs[0].vertical,along=axis(!v),a=rects.get(line.e.from),b=rects.get(line.e.to);
       const sign=Math.sign(center(b,!v)-center(a,!v));
@@ -274,9 +299,11 @@
     if(hot!==line) clearGrip();
     if(!line) return;
     hot=line;
-    const r=overlay.getBoundingClientRect();
-    grip.setAttribute("cx",e.clientX-r.left);
-    grip.setAttribute("cy",e.clientY-r.top);
+    const matrix=paths.getScreenCTM();
+    const point=handle.p||project(line,new DOMPoint(e.clientX,e.clientY).matrixTransform(matrix.inverse())).p;
+    const pos=new DOMPoint(point.x,point.y).matrixTransform(matrix).matrixTransform(overlay.getScreenCTM().inverse());
+    grip.setAttribute("cx",pos.x);
+    grip.setAttribute("cy",pos.y);
     grip.setAttribute("stroke",getComputedStyle(line.path).stroke);
     grip.style.display="";
     grip.setAttribute("r",handle.corner?7:5);
@@ -342,17 +369,28 @@
   };
   m.bendCommands=e=>{
     const handle=handleAt(e);
-    if(!handle?.line.bend || adjust) return null;
+    if(!handle || adjust) return null;
     const {line}=handle,items=[];
-    if(line.runs.length>1){
+    if(line.bend && line.runs.length>1){
       const target={...handle,runs:line.runs.slice()};
       items.push(["Remove bend",()=>removeBend(target)]);
     }
-    items.push(["Reset entire connection",()=>{
+    if(line.bend)items.push(["Reset entire connection",()=>{
       saveRoute(line,null);
       clearGrip();
       m.redrawBoard();
     }]);
+    if(line.e.note){
+      // These links are part of the note's Markdown. Never silently edit it.
+      items.push(["Edit source note",()=>m.editNote(line.e.from)]);
+    }else{
+      items.push(["Remove connection",()=>{
+        if(line.bend)saveRoute(line,null);
+        clearGrip();
+        m.unlink(line.e);
+        m.redrawBoard();
+      }]);
+    }
     return items;
   };
   host.addEventListener("pointermove",e=>{
@@ -379,7 +417,7 @@
     drawLine(line,a,b,[]);
     showGrip(adjust,e);
   },true);
-  host.addEventListener("pointerdown",e=>{
+  m.beginBend=e=>{
     if(e.button || !e.isPrimary || adjust) return;
     const handle=handleAt(e);
     if(!handle) return;
@@ -401,7 +439,8 @@
     const original={...handle,runs:line.runs.slice()};
     adjust={line,original,endpoint:handle.endpoint,old:line.bend,id:e.pointerId,vertical,x:e.clientX,y:e.clientY,runs,index,corner};
     deck.setPointerCapture(e.pointerId);
-  },true);
+    return true;
+  };
   deck.addEventListener("pointerup",e=>{if(e.pointerId===adjust?.id) finishBend(true);});
   deck.addEventListener("lostpointercapture",()=>finishBend(false));
   host.addEventListener("pointerleave",()=>{if(!adjust) clearGrip();});

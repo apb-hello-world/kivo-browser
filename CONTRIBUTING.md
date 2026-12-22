@@ -22,6 +22,8 @@ Place browser assets one directory below `src/` and give each file a unique base
 
 Use SVGs for controls and give icon-only buttons accessible names. Reuse `kivo-chevron.svg` for disclosures. Settings action rows already supply a trailing chevron. Check narrow windows and both desktop platforms when changing shared UI.
 
+For multi-step settings dialogs, use `m.dialogSteps` in [card-settings.js](src/settings/card-settings.js). Render each step with `steps.page()`, wait for input with `steps.wait()` and advance with `steps.next()`. Pass the same steps to password prompts and confirmations. Keep the modal open through network requests so the underlying settings screen never flashes between steps. Test the same dialog stays open through the full sequence, including Back and Cancel.
+
 ## Keeping reviews reproducible
 
 Use disposable profiles and synthetic data. Keep credentials, recovery keys, browsing history, private URLs, signing material and generated artifacts out of commits and bug reports. Check the staged diff before sharing. The root ignore rules deliberately limit what can enter Git.

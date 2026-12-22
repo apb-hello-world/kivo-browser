@@ -44,7 +44,7 @@
   Services.scriptloader.loadSubScript("chrome://browser/content/navigation.js",window);
   Services.scriptloader.loadSubScript("chrome://browser/content/extension-recovery.js",window);
   if (!privacy.isWindowPrivate(window)) {
-    for (const file of ["kivo-storage","files","kivo-backup","sync-options","kivo-sync"])
+    for (const file of ["kivo-storage","files","kivo-backup","sync-options","cloud-devices","vault-backups","cloud-account","kivo-sync"])
       Services.scriptloader.loadSubScript("chrome://browser/content/"+file+".js",window);
   }
   if (!privacy.isWindowPrivate(window)) {
@@ -977,6 +977,8 @@
   model.openOverview=open;
   model.picker.onclick=()=>view?close(false):open();
   window.addEventListener("keydown", event => {
+    // The overview stays mounted behind settings. Never consume modal input.
+    if (document.querySelector("dialog:modal, #card-options:popover-open")) return;
     if (model.library?.expanded || document.getElementById("library-form") || event.isComposing || event.metaKey || document.querySelector("#pinned-cards:popover-open,.card-popup:popover-open,#close-card[open],#item-destination[open]") || event.target.closest?.("#pins-sidebar")) return;
     const key = event.key.toLowerCase();
     const binding=model.shortcut(event);

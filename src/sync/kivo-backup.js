@@ -71,7 +71,30 @@
     if(offset!==(await IOUtils.stat(path)).size) throw Error("Incomplete file backup");
     return data;
   }
-  m.backup={exportFile,readFile};
+  async function exportData(parent){
+    await db.flush();
+    const data=JSON.parse(db.data);
+    data.library=await captureLibrary();
+    const folder=PathUtils.join(parent,"Kivo-export-"+crypto.randomUUID());
+    await IOUtils.makeDirectory(folder,{ignoreExisting:false,permissions:0o700});
+    try{
+      const paths={};
+      for(const asset of m.files.unique(data)){
+        if(!/^[a-f0-9]{64}$/.test(asset.hash))throw Error("Invalid attachment");
+        const name=asset.hash+".bin";
+        await IOUtils.write(PathUtils.join(folder,name),await m.files.read(asset),{mode:"create",flush:true});
+        paths[asset.hash]=name;
+      }
+      await IOUtils.writeUTF8(PathUtils.join(folder,"kivo.json"),
+        JSON.stringify({...data,exportedAt:new Date().toISOString(),attachmentFiles:paths},null,2),
+        {mode:"create",flush:true});
+      return folder;
+    }catch(error){
+      await IOUtils.remove(folder,{recursive:true,ignoreAbsent:true});
+      throw error;
+    }
+  }
+  m.backup={exportFile,readFile,exportData};
   async function askPassword(save){
     const result=await m.passwordDialog({
       id:"backup",title:save?"Encrypt your backup":"Unlock your backup",
@@ -141,6 +164,8 @@
         finally {buttons.forEach(b=>b.disabled=false);}
       });
     }
+    status.style.overflowWrap="anywhere";
+    m.vaultBackups.settings(section,button);
     el(section,"h3","Local snapshots");
     el(section,"small","Includes workspaces and Library bookmarks, collections and saved flows. Automatic snapshots rotate hourly when changes are made. A merge can also create a snapshot.");
     const label=el(section,"label","Snapshots to keep (1–100)");
@@ -188,6 +213,17 @@
     el(section,"small","Protect your .kivo file with a password. Restoring creates separate local workspaces. Firefox logins and sessions are excluded.");
     button("Export encrypted backup…",()=>choose(true));
     button("Import backup…",()=>choose(false));
+    el(section,"h3","Export my data");
+    el(section,"small","Save this profile’s workspaces, pages, notes, Library, preferences and attachments as readable JSON and files. Includes local items and Trash. Excludes browser logins and sync credentials.");
+    button("Export readable data…",async()=>{
+      if(!await m.confirmSync("Export unencrypted data?","Choose folder…",box=>{
+        el(box,"p","Anyone with these files can read your private content, including links, notes and attachments. Choose a private location.");
+      }))return;
+      const fp=Cc["@mozilla.org/filepicker;1"].createInstance(Ci.nsIFilePicker);
+      fp.init(window.browsingContext,"Choose a private export location",Ci.nsIFilePicker.modeGetFolder);
+      if(await new Promise(done=>fp.open(done))!==Ci.nsIFilePicker.returnCancel)
+        return "Export saved to "+await exportData(fp.file.path);
+    });
     document.getElementById("card-options").addEventListener("toggle",()=>{
       if(m.storageError || db.error) status.textContent="Workspace storage error. Check disk space and restart Kivo.";
       list().catch(console.error);

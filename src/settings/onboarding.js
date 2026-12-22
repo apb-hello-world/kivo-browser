@@ -802,7 +802,13 @@
       return;
     }
     if (!preview && !["about:blank","about:newtab","about:home"].includes(gBrowser.currentURI.spec)) return;
-    requestAnimationFrame(()=>{if (preview || !prefs.getBoolPref(seen,false)) start(true);});
+    function afterStartup(){
+      if(window.closed)return;
+      if(window.kivoOpenExternal){window.setTimeout(afterStartup,100);return;}
+      if(m.handlingCloudInvitation){m.pendingCloudTour=true;return;}
+      if(preview || !prefs.getBoolPref(seen,false)) start(true);
+    }
+    requestAnimationFrame(afterStartup);
   });
 })();
 

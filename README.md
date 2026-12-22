@@ -2,7 +2,7 @@
 
 Kivo is a Firefox-based desktop browser that puts live pages, notes and files on a zoomable canvas. Group related cards into **flows**, switch between workspaces, or bring a single page or flow into an always-on-top **Float** window.
 
-The Library keeps bookmarks, collections and reading lists together. Optional encrypted sync carries work between devices. Local agents can work in selected flows through an opt-in MCP connection.
+The Library keeps bookmarks, collections and reading lists together. [Optional encrypted sync](docs/sync.md) carries work between devices. Local agents can work in selected flows through an opt-in MCP connection.
 
 **Development preview** · Windows x64 and Apple Silicon macOS. The development build uses a pinned Firefox revision and does not automatically pick up upstream security fixes. Use a separate profile for testing.
 
@@ -11,6 +11,10 @@ The Library keeps bookmarks, collections and reading lists together. Optional en
 - [Build Kivo](docs/build.md) from the pinned Firefox source and the browser code in this repository.
 - [Run the tests](tests/README.md) with or without a browser build.
 - [Contribute](CONTRIBUTING.md) or trace a feature through the source tree.
+
+## Self-hosted sync
+
+Run [Kivo Cloud](https://github.com/apb-hello-world/kivo-cloud) on a server you control or use a shared folder. [Cloud accounts and administration](docs/cloud-accounts.md) covers sign-in, two-factor authentication, recovery, device access, server backups and updates. You can also keep browser data local.
 
 ## Repository guide
 

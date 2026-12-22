@@ -397,7 +397,10 @@
   surface.addEventListener("pointerdown",e=>{
     suppress=false;
     if (m.handActive?.() || e.target.closest?.(".wire-port,.card-grip") || e.button || !e.isPrimary || e.altKey || !m.ready || m.dragging() || document.getElementById("fly")) return;
-    if(e.ctrlKey || e.metaKey || m.peek || m.movingNote)return;
+    if(m.peek || m.movingNote)return;
+    // A connector owns its drag before the empty-canvas selection can capture it.
+    if(onCanvas && m.beginBend(e))return;
+    if(e.ctrlKey || e.metaKey)return;
     if (e.target===deck || e.target===surface) {
       if(onCanvas)beginArea(e);
       return;

@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT, ignore_cleanup_errors=True) as t
         for js, text in [(a, "Desktop version"), (b, "Laptop version")]:
             js("m.folderSync.pause()")
             js("""for(const n of m.canvasItems.all()){
-                if(n.asset)n.x+= """ + ("40" if js is a else "80") + """;
+                if(n.asset||n.title==="Ideas")n.x+= """ + ("40" if js is a else "80") + """;
                 else n.body=""" + json.dumps(text) + """;
             }m.canvasItems.save()""")
         sync(a, connect)
@@ -72,6 +72,9 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT, ignore_cleanup_errors=True) as t
         wait(a, "document.querySelectorAll('.sync-conflicts .sync-row').length===5")
         print("PASS pending conflicts across restart")
         review(a, "Budget")
+        assert a("""return [...document.querySelectorAll('.versions pre mark')].map(n=>n.textContent).sort().join('/')==='Desktop/Laptop'""")
+        a("document.querySelector('.note-next').click()")
+        assert a("return !!document.querySelector('.versions mark.focused')")
         choose(a, "Keep A")
         a("document.querySelector('.sync-compare footer button').click()")
         wait(a, "!document.querySelector('.sync-compare')")
@@ -94,6 +97,8 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT, ignore_cleanup_errors=True) as t
             review(a, name)
             assert a("return document.querySelectorAll('.versions span').length===2")
             versions = a("return [...document.querySelectorAll('.sync-compare pre')].map(v=>v.textContent)")
+            if name == "Ideas":
+                assert a("return document.querySelector('.sync-compare p').textContent.includes('identical') && !document.querySelector('.versions mark')")
             if name == "Sample.txt":
                 assert a("return document.querySelectorAll('.sync-compare .decisions button').length===3")
             choose(a, choice)

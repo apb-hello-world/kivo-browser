@@ -35,6 +35,7 @@
       if(tab==="Sync"){
         const box=section.querySelector(".sync-box");
         box.tabIndex=-1;
+        register("Account and security",tab,box,"kivo cloud devices sign in password recovery codes authenticator two-factor authentication 2fa server administration sessions security activity snapshot");
         register("Encrypted folder sync",tab,box,"remember this device automatic unlock passphrase pause resume disconnect forget profiles activity");
       }
       for (const label of section.querySelectorAll("label")) {
@@ -82,6 +83,8 @@
       highlight=item.row;
       highlight.classList.add("setting-match");
       const target=control(item);
+      const group=target.closest("details.sync-group");
+      if(group)group.open=true;
       if (focus) target.focus({preventScroll:true});
       if (item.tab==="Shortcuts") {
         const list=q(".key-list");
@@ -140,7 +143,7 @@
       }
       if (key==="Tab") {
         e.preventDefault();
-        const nodes=[...menu.querySelectorAll("button:enabled,input:enabled")].filter(n=>n.getClientRects().length);
+        const nodes=[...menu.querySelectorAll("button:enabled,input:enabled,select:enabled,summary")].filter(n=>n.getClientRects().length);
         const i=nodes.indexOf(target);
         nodes[(i+step+nodes.length)%nodes.length].focus();
         return;
@@ -157,7 +160,7 @@
         next.focus();
         if (!group.matches(".swatches")) next.click();
       } else {
-        const nodes=[...menu.querySelectorAll("button:enabled,input:enabled")].filter(n=>n.getClientRects().length);
+        const nodes=[...menu.querySelectorAll("button:enabled,input:enabled,select:enabled,summary")].filter(n=>n.getClientRects().length);
         const row=n=>n.closest(".setting-line,nav,.color-scopes,#sleep-delay")||n;
         const i=nodes.indexOf(target);
         for (let j=1;j<nodes.length;j++) {

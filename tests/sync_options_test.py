@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         b("window.peer=m.spaces.flatMap(w=>w.flows.flatMap(f=>f.tabs)).find(t=>m.identity(t)==="+json.dumps(first)+")")
         assert b("return window.peer.hasAttribute('pending') && window.peer.getAttribute('image')?.startsWith('data:image/png')"),b("return [window.peer.hasAttribute('pending'),window.peer.getAttribute('image')?.slice(0,40)]")
         assert b("return !Services.prefs.getBoolPref('cardbrowser.gridSnap',true) && document.querySelector('#pins-sidebar').hidden && Services.prefs.getIntPref('cardbrowser.sleepMinutes',30)!==19")
-        assert b("""const s=document.querySelector('.sync-activity summary');
+        assert b("""const s=document.querySelector('.sync-activity:not(.sync-group) summary');
           s.click();
           return s.parentNode.open && Number(s.querySelector('span').textContent)>0 &&
             parseFloat(getComputedStyle(document.querySelector('.sync-providers label')).paddingLeft)>=8""")

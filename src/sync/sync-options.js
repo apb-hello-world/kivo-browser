@@ -234,7 +234,7 @@
     async function setAll(on,guide=false){
       if(working||blocked||fxBooks()||firefox())return;
       // Don't change the other providers if the Library review is canceled.
-      if(on && (!active() || (!booksEnabled() && !await m.folderSync.enableLibrary())))return;
+      if(on && (!active() || (!booksEnabled() && !await m.folderSync.enableLibrary(guide))))return;
       if(fxBooks()||firefox()||(on&&!active())){paint();return;}
       if(!on)p.setStringPref(key+"library","off");
       p.setBoolPref(key+"settings",on);

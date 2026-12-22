@@ -174,12 +174,72 @@
   function save() {
     prefs.setStringPref(pref,JSON.stringify({...theme,bindings}));
   }
+  // Keep the label separate so hovering empty row space never highlights a control.
+  m.dialogField=(parent,id,title,options)=>{
+    const row=el(parent,"div",null,"dialog-field");
+    el(row,"label",title).htmlFor=id;
+    const control=el(row,"div",null,options?"dialog-select":"dialog-number");
+    const field=el(control,options?"select":"input");
+    field.id=id;
+    if(options){
+      for(const [value,name] of options)el(field,"option",name).value=value;
+      m.library.icon(control,"down");
+      const resize=()=>control.dataset.value=field.selectedOptions[0]?.textContent||"";
+      field.addEventListener("input",resize);
+      field.addEventListener("change",resize);
+      queueMicrotask(resize);
+    }else field.type="number";
+    return field;
+  };
   // Backup and Sync share validation, keyboard handling and cleanup. Keep
   // passwords out of settings and clear the fields even on native Escape.
-  m.passwordDialog=({id,title,description,detail,label,confirm,minLength=1,submit,extra})=>
-    new Promise(resolve=>{
-      const dialog=el(document.documentElement,"dialog");
-      dialog.id=id+"-password";
+  // Multi-step settings tasks own one modal, including while awaiting the server.
+  // Advance with next(), never close and recreate the backdrop between steps.
+  m.dialogSteps=async run=>{
+    const dialog=el(document.documentElement,"dialog");
+    let pending;
+    const steps={
+      page(id,cls=""){
+        dialog.replaceChildren();
+        dialog.id=id;dialog.className=cls;
+        dialog.removeAttribute("aria-label");
+        dialog.removeAttribute("aria-labelledby");
+        dialog.removeAttribute("aria-busy");
+        dialog.scrollTop=0;
+        return dialog;
+      },
+      wait(focus){
+        return new Promise(resolve=>{
+          pending=resolve;
+          if(!dialog.open)dialog.showModal();
+          const target=focus||dialog.querySelector("button:not(:disabled)");
+          target?.focus({preventScroll:true});
+          // Gecko may clear focus as the previous step's click finishes.
+          // Retry only on the same step and never override another choice.
+          if(target?.matches("input,select,textarea"))requestAnimationFrame(()=>{
+            if(pending===resolve && dialog.open && target.isConnected &&
+               (!dialog.contains(document.activeElement)||document.activeElement===dialog))
+              target.focus({preventScroll:true});
+          });
+        });
+      },
+      next(value){
+        if(!pending)return;
+        const resolve=pending;pending=null;
+        dialog.setAttribute("aria-busy","true");
+        for(const child of dialog.children)child.inert=true;
+        resolve(value);
+      }
+    };
+    dialog.oncancel=e=>{e.preventDefault();steps.next();};
+    dialog.onclose=()=>steps.next();
+    try{return await run(steps);}
+    finally{if(dialog.open)dialog.close();dialog.remove();}
+  };
+  m.passwordDialog=async options=>{
+      const {id,title,description,detail,label,confirm,minLength=1,submit,extra,steps}=options;
+      if(!steps)return m.dialogSteps(flow=>m.passwordDialog({...options,steps:flow}));
+      const dialog=steps.page(id+"-password");
       dialog.setAttribute("aria-labelledby",id+"-heading");
       const form=el(dialog,"form");
       form.autocomplete="off";
@@ -198,23 +258,24 @@
       error.setAttribute("role","alert");
       form.oninput=()=>{error.textContent="";};
       const footer=el(form,"footer");
-      action(footer,"Cancel",()=>dialog.close());
+      action(footer,"Cancel",()=>steps.next());
+      if(options.allowBack)action(footer,"Back",()=>steps.next({back:true}));
       el(footer,"button",submit).type="submit";
-      let result=null;
       form.onsubmit=e=>{
         e.preventDefault();
+        if(second && first.value.length<minLength){
+          error.textContent="Use at least "+minLength+" characters for "+label.toLowerCase()+".";
+          first.focus();return;
+        }
         if(second && first.value!==second.value){
           error.textContent="Entries don’t match. Try again.";
           second.select();return;
         }
-        result={password:first.value,...readExtra?.()};
-        dialog.close();
+        steps.next({password:first.value,...readExtra?.()});
       };
-      dialog.onclose=()=>{
-        form.reset();dialog.remove();resolve(result);result=null;
-      };
-      dialog.showModal();first.focus();
-    });
+      try{return await steps.wait(first);}
+      finally{form.reset();}
+  };
   m.sidebarShadowControl=(parent,rowClass)=>{
     const row=el(parent,"label",null,rowClass);
     el(row,"span","Sidebar shadow");
@@ -243,7 +304,7 @@
     if (status) status.textContent=message;
   }
   window.addEventListener("keydown",e=>{
-    if (!menu.matches(":popover-open") || document.querySelector("#backup-password[open],#sync-password[open]")) return;
+    if (!menu.matches(":popover-open") || document.querySelector("dialog:modal")) return;
     e.stopImmediatePropagation();
     if (!capture) return handleNavigation?.(e);
     e.preventDefault();

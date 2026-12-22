@@ -1259,6 +1259,7 @@ m.library={navigate,get handlesDownloads(){return !initializing;},sendLink,notif
     libraryReady.then(window.kivoOpenExternal,window.kivoOpenExternal);
   },
   externalFloat(url,options){
+    if(m.openCloudInvitation?.(url))return true;
     if(!m.ready||!m.openFloat||window.kivoOpeningList||options.inBackground||!web(url)||
        !Services.prefs.getBoolPref("cardbrowser.float.external",true))return false;
     const route=matchRoute(url);

@@ -80,7 +80,7 @@ try {
     Copy-KivoAsset $file
     Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' "        content/browser/$file (content/$file)"
   }
-  foreach ($actor in "CardInputChild.sys.mjs","CardInputParent.sys.mjs","KivoStore.sys.mjs","LibrarySync.sys.mjs","kivo-storage.js","kivo-backup.js","files.js","sync-options.js","kivo-sync.js") {
+  foreach ($actor in "CardInputChild.sys.mjs","CardInputParent.sys.mjs","KivoStore.sys.mjs","LibrarySync.sys.mjs","kivo-storage.js","kivo-backup.js","files.js","sync-options.js","cloud-devices.js","vault-backups.js","opaque-worker.js","cloud-account.js","kivo-sync.js") {
     Copy-KivoAsset $actor
     Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' "        content/browser/$actor (content/$actor)"
   }

@@ -25,6 +25,13 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as t,
           document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===restart;
       };""")
     wait(js,"q('.side-filter')&&visible()")
+    assert js("""
+      const button=document.getElementById('card-settings');
+      const icon=getComputedStyle(button,'::before'), style=getComputedStyle(button);
+      return !button.textContent && icon.maskImage.includes('/settings.svg') &&
+        icon.width==='16px' && icon.height==='16px' &&
+        style.alignItems==='center' && style.justifyContent==='center';
+    """)
     start=js("return coords()")
     js("q('.kl-tabs button:last-child').click()")
     wait(js,"q('.kl-primary')&&m.library.expanded")

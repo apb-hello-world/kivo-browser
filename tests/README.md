@@ -1,5 +1,7 @@
 # Testing Kivo
 
+For Cloud account changes, install the dependencies from the sibling Cloud Dockerfile in your test environment and build the local browser runtime. Run `python tests/cloud_accounts_test.py ../kivo-cloud` for the password-only and administration workflows. Add `--factors` to exercise QR enrollment, code reuse rejection, password reset, authenticator sign-in, recovery code replacement and disabling two-factor authentication. Both modes use temporary profiles and a loopback server.
+
 Run these commands from the repository root. The Python browser tests are individual scripts. Some launch windows, require specific fixtures or exercise installers. Choose the scripts relevant to the change.
 
 ## Checks without a browser build

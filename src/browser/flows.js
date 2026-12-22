@@ -89,7 +89,6 @@
   add.id="new-card";
   const settings=document.createElement("button"), shortcuts=document.createElement("div");
   settings.id="card-settings";
-  settings.textContent="⚙";
   settings.title="Kivo settings";
   settings.setAttribute("aria-label",settings.title);
   shortcuts.id="card-shortcuts";
