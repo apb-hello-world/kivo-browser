@@ -9,6 +9,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - run: python3 packaging/changelog.py && git diff --exit-code -- CHANGELOG.md
       - run: node tests/release_test.mjs
       - run: node tests/sync_merge_test.cjs
       - run: python3 -m compileall -q packaging tests

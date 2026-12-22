@@ -26,6 +26,25 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT) as t,browser(Path(t)/"profile") 
       window.pos=()=>[...m.board(),...m.noteBoxes()].map(b=>[b.x,b.y]);
       return true""")
     wait(js,"q('.map-tile') && q('.canvas-file')")
+    js("""window.renameMenu=()=>{
+      window.renameTab??=q('.map-tile').cardTab;
+      [...document.querySelectorAll('.map-tile')].find(b=>b.cardTab===renameTab).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:150,clientY:150}));
+      q('#card-menu [data-action=rename]').click();
+    }; renameMenu();const field=q('#card-menu form input');field.value='Test alias';field.form.requestSubmit()""")
+    wait(js,"m.board().some(b=>m.cardName(b.t)==='Test alias')")
+    time.sleep(.25)
+    js("renameMenu();q('#card-menu [data-action=reset-name]').click()")
+    assert js("return !m.board().some(b=>m.cardName(b.t)==='Test alias')")
+    js("q('#card-settings').click();q('[aria-controls=settings-canvas]').click()")
+    wait(js,"q('#canvas-wheel-step')?.clientWidth>0")
+    assert js("""const field=q('#canvas-wheel-step');
+        return field.value==='50' && !!field.parentNode.querySelector('svg') &&
+          getComputedStyle(field).appearance==='none' && !field.closest('label')""")
+    js("q('#card-options header button').click()")
+    assert js("""
+        const d=m.canvasInput.wheelDelta;
+        return d({deltaMode:1},100,false)===50 && d({deltaY:3},3,false)===3 && d({},100,true)===100""")
+    print("PASS card name, reset and wheel step")
     time.sleep(.5)
     x,y=js("const r=gBrowser.tabpanels.getBoundingClientRect();return [Math.round(r.x),Math.round(r.y)]")
     def key(code,down):
@@ -86,6 +105,14 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT) as t,browser(Path(t)/"profile") 
     drag(60,60,375,330)
     print("selection",js("return [bar().hidden,bar().innerText,pos(),m.camera(),document.elementFromPoint("+str(x+60)+","+str(y+60)+").id]"))
     assert js("return !bar().hidden && bar().firstChild.textContent==='4 selected'")
+    js("m.restoreCamera({x:350,y:350,zoom:1})")
+    wait(js,"q('.live-card[data-picked]')")
+    time.sleep(.4)
+    drag(170,180,200,210)
+    assert js("return pos()[0]")==[430,430],js("return pos()")
+    js("act('Undo');m.restoreCamera({x:0,y:0,zoom:.25})")
+    time.sleep(.4)
+    print("PASS drag from selected live page body")
     drag(140,260,160,275)
     moved=[[a+80,b+60] if i!=2 else [a,b] for i,(a,b) in enumerate(before)]
     print("move",js("return pos()"))
@@ -121,3 +148,16 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT) as t,browser(Path(t)/"profile") 
     js("act('Clear')")
     assert js("return bar().hidden")
     print("PASS rectangle, mixed move, undo, Escape, reverse Shift, pin, flow, lock, align, fit, clear")
+    js("m.restoreCamera({x:0,y:0,zoom:.25})")
+    time.sleep(.4)
+    drag(60,60,375,330)
+    js("act('Delete')")
+    wait(js,"q('#sync-review[open]')")
+    js("q('#sync-review footer button').click()")
+    wait(js,"!q('#sync-review')")
+    assert js("return pos().length===5")
+    js("act('Delete');q('#sync-review .primary').click()")
+    wait(js,"m.board().length===1 && !m.noteBoxes().length")
+    js("document.querySelectorAll('.kivo-undo-action').forEach(b=>b.click())")
+    wait(js,"m.board().length===3 && m.noteBoxes().length===2")
+    print("PASS mixed Delete, cancel and undo")

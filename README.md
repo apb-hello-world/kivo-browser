@@ -6,6 +6,8 @@ The Library keeps bookmarks, collections and reading lists together. [Optional e
 
 **Development preview** · Windows x64 and Apple Silicon macOS. The development build uses a pinned Firefox revision and does not automatically pick up upstream security fixes. Use a separate profile for testing.
 
+[Changelog](CHANGELOG.md) · [What’s new on the web](https://kivo-browser.app/updates)
+
 ## Getting started
 
 - [Build Kivo](docs/build.md) from the pinned Firefox source and the browser code in this repository.

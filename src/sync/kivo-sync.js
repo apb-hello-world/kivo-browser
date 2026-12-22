@@ -1442,7 +1442,7 @@
     else if(remembered() && !paused()) resume();
     else render();
   }
-  m.confirmSync=confirmation;
+  const confirmation=m.confirmSync;
   m.folderSync={connect,sync,pause,resolve,resume,send,recover,
     devices:()=>other()?ownerSync()?.devices()||[]:visiblePeers(session).map(({device,name,platform})=>({device,name,platform})),
     async received(){return (await localMailbox())?.received||[];},
@@ -1531,23 +1531,6 @@
     if(db.syncOwner===window) db.syncOwner=null;
     session=null;
   },{once:true});
-  function confirmation(title,label,content,steps){
-    const dialog=steps?steps.page("sync-review"):el(document.documentElement,"dialog");
-    return new Promise(resolve=>{
-      dialog.replaceChildren();
-      dialog.id="sync-review";
-      dialog.setAttribute("aria-labelledby","sync-review-title");
-      el(dialog,"h2",title).id="sync-review-title";
-      content(dialog);
-      const footer=el(dialog,"footer");
-      const cancel=action(footer,"Cancel",()=>steps?steps.next(false):dialog.close());
-      action(footer,label,()=>steps?steps.next(true):dialog.close("yes")).classList.add("primary");
-      if(steps){resolve(steps.wait(cancel));return;}
-      dialog.onclose=()=>{dialog.remove();resolve(dialog.returnValue==="yes");};
-      if(!dialog.open)dialog.showModal();
-      cancel.focus();
-    });
-  }
   function compareDialog(title,versions,joining=false){
     const dialog=el(document.documentElement,"dialog",null,"sync-compare");
     dialog.id="sync-review";
@@ -1606,63 +1589,13 @@
       cancel.focus({preventScroll:true});
     }};
   }
-  // Limit the comparison matrix and DOM fragments for large pasted notes.
-  // Equal prefixes and suffixes remain plain even in the bounded fallback.
-  function noteChanges(left,right){
-    if(left===right)return null;
-    const tokenize=text=>text.match(/[\p{L}\p{M}\p{N}_]+|[^\S\n]+|./gsu)||[];
-    const [a,b]=[left,right].map(t=>t.length>60000?t.split(/(?<=\n)/):tokenize(t));
-    let start=0,x=a.length,y=b.length;
-    while(start<x && start<y && a[start]===b[start])start++;
-    while(start<x && start<y && a[x-1]===b[y-1]){x--;y--;}
-    const parts=[[],[]];
-    function add(side,text,changed){
-      if(!text)return;
-      const last=parts[side].at(-1);
-      if(last?.changed===changed)last.text+=text;
-      else parts[side].push({text,changed});
-    }
-    for(const side of [0,1])add(side,a.slice(0,start).join(""),false);
-    const stride=y-start+1;
-    if((x-start+1)*stride<=400000){
-      const table=new Uint16Array((x-start+1)*stride);
-      const at=(i,j)=>(i-start)*stride+j-start;
-      for(let i=x-1;i>=start;i--)for(let j=y-1;j>=start;j--){
-        const k=at(i,j);
-        table[k]=a[i]===b[j]?1+table[k+stride+1]:Math.max(table[k+stride],table[k+1]);
-      }
-      let i=start,j=start;
-      while(i<x || j<y){
-        if(i<x && j<y && a[i]===b[j]){
-          add(0,a[i++],false);add(1,b[j++],false);
-        }else if(j===y || (i<x && table[at(i+1,j)]>=table[at(i,j+1)]))add(0,a[i++],true);
-        else add(1,b[j++],true);
-      }
-    }else{
-      add(0,a.slice(start,x).join(""),true);
-      add(1,b.slice(start,y).join(""),true);
-    }
-    for(const side of [0,1])add(side,a.slice(x).join(""),false);
-    return parts;
-  }
   function showNoteChanges(view,a,b){
     const columns=view.dialog.querySelectorAll(".versions section");
     const summary=[];
     for(const [field,selector] of [["title","strong"],["body","pre"]]){
-      const parts=noteChanges(a[field]||"",b[field]||"");
-      if(!parts)continue;
-      summary.push(field==="title"?"title":"text");
-      columns.forEach((col,side)=>{
-        const node=col.querySelector(selector);
-        if(!parts[side].length)return;
-        node.replaceChildren();
-        for(const {text,changed} of parts[side]){
-          if(changed){
-            const mark=el(node,"mark",text);
-            if(!text.trim())mark.title="Whitespace differs";
-          }else node.append(text);
-        }
-      });
+      const nodes=Array.from(columns,col=>col.querySelector(selector));
+      if(m.highlightNoteChanges(nodes,a[field]||"",b[field]||""))
+        summary.push(field==="title"?"title":"text");
     }
     const details=[];
     for(const [label,keys] of [["position",["x","y"]],["size",["w","h"]],["flow",["flow"]],

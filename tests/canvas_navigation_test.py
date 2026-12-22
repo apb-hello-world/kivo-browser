@@ -33,7 +33,10 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as t,
     assert js("""scrollAt(deck,0,-10,{ctrlKey:true});
        const c=m.camera();return c.zoom>.4 && Math.abs(c.x+200/c.zoom-300)<.01""")
     time.sleep(.3)
-    assert js("return scrollAt(deck,0,3,{deltaMode:1}) && m.camera().zoom<.4")
+    # A wheel notch at half speed no longer cancels the entire preceding pinch.
+    assert js("""const before=m.camera().zoom;
+       return scrollAt(deck,0,3,{deltaMode:1}) &&
+         Math.abs(m.camera().zoom-before*Math.exp(-3*32*.0018*.5))<1e-6""")
     js("resetView()")
     time.sleep(.3)
     assert js("return scrollAt(gBrowser.selectedBrowser,3,6,{altKey:true}) && m.camera().x===-192.5")

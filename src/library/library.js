@@ -662,7 +662,14 @@ if(!PrivateBrowsingUtils.isWindowPrivate(window)){
     const show=()=>{
       const tab=gBrowser.tabs.find(t=>!t.closing&&spec(t)===info.url);
       if(tab){close();m.jumpCard(tab);}
-      else openPage(info.url);
+      else {
+        close();
+        m.closeOverview();
+        if(m.openPeek(gBrowser.selectedBrowser,info.url,{triggeringPrincipal:Services.scriptSecurityManager.createNullPrincipal({})})){
+          m.peek.bar.classList.add("release-peek");
+          m.peek.bar.querySelector("strong").textContent="What’s new";
+        }else openPage(info.url);
+      }
       row.remove();
     };
     const {row}=notice("Kivo updated","You’re running Kivo "+info.label+".",show);

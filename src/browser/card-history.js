@@ -165,6 +165,15 @@
   }
 
   // Match a specific close, even if the same tab was closed more than once.
+  m.restoreToken=token=>{
+    const position=closed().get(token);
+    if(position==null||m.keepingView)return false;
+    m.keepView(()=>{
+      if(typeof position==="number")store.undoCloseTab(window,position,window);
+      else m.restoreClosedPage(position);
+    });
+    return true;
+  };
   function closed() {
     const result=new Map();
     const live=new Set(m.spaces.flatMap(w=>w.flows.flatMap(f=>f.tabs.map(t=>m.identity(t)))));

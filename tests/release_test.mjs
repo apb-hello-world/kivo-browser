@@ -23,6 +23,13 @@ import {readFileSync} from 'node:fs';
 import {recordRelease,installedRelease} from '../src/platform/KivoUpdate.sys.mjs';
 const notes=JSON.parse(readFileSync(new URL('../docs/updates.json',import.meta.url)));
 assert.equal(notes[0].tag,installedRelease);
+for(const {changes} of notes){
+  assert.ok(Object.keys(changes).length);
+  for(const [category,items] of Object.entries(changes)){
+    assert.ok(["New features","Improvements","Bug fixes","Security fixes","Performance"].includes(category));
+    assert.ok(Array.isArray(items) && items.length && items.every(x=>typeof x==="string" && x.trim()));
+  }
+}
 assert.equal(new Set(notes.map(n=>n.tag)).size,notes.length);
 let marker='',established=false;
 const prefs={getStringPref:()=>marker,setStringPref:(_,value)=>marker=value,getBoolPref:()=>established};

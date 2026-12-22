@@ -61,10 +61,13 @@ system package manager for those builds. No Linux packages are built yet.
 
 1. Prepend a reviewed entry to `docs/updates.json` for a new release. Use the exact
    tag (for example `preview-49.3`), a short title and user-facing changes. Keep
-   earlier entries and use plain text. Set `installedRelease` in
+   earlier entries and use plain text. Group bullet lists in `changes` by
+   New features, Improvements, Bug fixes, Security fixes and Performance.
+   Omit empty categories. The website and GitHub release use these same headings. Set `installedRelease` in
    `src/platform/KivoUpdate.sys.mjs` to match. Review Help for changed features,
    menu paths, supported platforms and account setup.
-2. Run `node tests/release_test.mjs`. Draft and publish commands check the tag
+2. Run `python packaging/changelog.py` and include the generated `CHANGELOG.md`.
+   Run `node tests/release_test.mjs`. Draft and publish commands check the tag
    before building and pass the reviewed notes to GitHub. Build timestamps are
    still used by the installer. Never edit a published tag to point to a new build.
 3. In the private website checkout run

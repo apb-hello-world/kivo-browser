@@ -17,6 +17,22 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT) as t, browser(Path(t)/"profile")
           clientX:rect.x+50,clientY:rect.y+50,deltaMode:ctrlKey?0:1,deltaY:dy,altKey,ctrlKey}));
       };""")
     wait(js,'q("#note-editor[open]")')
+    js(r"""window.editSource=q('#note-editor textarea');
+          window.noteTool=label=>Array.from(document.querySelectorAll('#note-editor .note-toolbar button')).find(b=>b.textContent===label||b.title===label).click();
+          editSource.value='one\ntwo\nthree';
+          editSource.dispatchEvent(new Event('input'));
+          editSource.setSelectionRange(1,8);
+          noteTool('/ Insert');
+          Array.from(document.querySelectorAll('.note-suggestions button')).find(b=>b.textContent.startsWith('Bullet list')).click()""")
+    assert js('return editSource.value')=='- one\n- two\nthree'
+    modifier='\ue03d' if sys.platform=='darwin' else '\ue009'
+    js.call("WebDriver:PerformActions",actions=[dict(type="key",id="undo",actions=[
+        dict(type=kind,value=value) for kind,value in [
+            ("keyDown",modifier),("keyDown","z"),("keyUp","z"),("keyUp",modifier)]])])
+    assert js('return editSource.value')=='one\ntwo\nthree'
+    assert js("""noteTool('Preview');return !q('.note-columns .note-markdown').offsetWidth &&
+        editSource.offsetWidth===editSource.parentElement.clientWidth""")
+    assert js("""noteTool('Preview');return !!q('.note-columns .note-markdown').offsetWidth""")
     js("""q('#note-editor header input').value='Sample';
           const src=q('#note-editor textarea');src.value='Hello';src.dispatchEvent(new Event('input'));
           q('#note-editor .note-tool').click();q('[data-icon="star"]').click();
@@ -52,6 +68,16 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT) as t, browser(Path(t)/"profile")
     js("turn(item(),3)")
     time.sleep(.25)
     assert js("return !item().hasAttribute('data-full') && JSON.stringify(before)===JSON.stringify(bounds())")
+    x,y=js("""window.getSelection().removeAllRanges();
+      const r=item().querySelector('.note-markdown p').getBoundingClientRect();
+      window.panOrigin=m.camera().x;return [Math.round(r.left+1),Math.round(r.top+6)]""")
+    def alt(kind):
+        js.call("WebDriver:PerformActions",actions=[dict(type="key",id="kbd",actions=[dict(type=kind,value=chr(0xe00a))])])
+    alt("keyDown")
+    pointer(dict(type="pointerMove",x=x,y=y,duration=0),dict(type="pointerDown",button=0),
+            dict(type="pointerMove",x=x+100,y=y+20,duration=150),dict(type="pointerUp",button=0))
+    alt("keyUp")
+    assert js("return !window.getSelection().toString() && Math.abs(m.camera().x-panOrigin)>20")
     js("m.restoreCamera({zoom:.25,x:item().note.x-100,y:item().note.y-100})")
     time.sleep(.25)
     assert js("return turn(item(),-1,false) && m.camera().zoom>.25")
@@ -89,8 +115,6 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT) as t, browser(Path(t)/"profile")
     js("m.restoreCamera({x:-500,y:-500,zoom:.25})")
     time.sleep(.4)
     x,y=js("const r=gBrowser.tabpanels.getBoundingClientRect();return [Math.round(r.x+45),Math.round(r.y+60)]")
-    def alt(kind):
-        js.call("WebDriver:PerformActions",actions=[dict(type="key",id="kbd",actions=[dict(type=kind,value=chr(0xe00a))])])
     alt("keyDown")
     pointer(dict(type="pointerMove",x=x,y=y,duration=0),dict(type="pointerDown",button=0))
     for dx,dy in [(58,60),(212,173),(93,192)]:
@@ -107,3 +131,33 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT) as t, browser(Path(t)/"profile")
     print("PASS full note Edit click, file Canvas toggle and grid coverage during pan")
     print("PASS file card alignment and fit")
     print("PASS note editor, icon, align, fit, restore, thumbnail zoom and live page routing")
+    js("""m.newNote();window.historyItem=m.noteBoxes().at(-1);
+          editSource.value='Earlier text';editSource.dispatchEvent(new Event('input'));
+          editSource.select();noteTool('/ Insert');
+          Array.from(document.querySelectorAll('.note-suggestions button')).find(b=>b.textContent.startsWith('Bullet list')).click();
+          noteTool('History')""")
+    wait(js,"q('.note-history select')")
+    assert js("""return !q('.history-compare section:first-child mark')
+       && q('.history-compare section+section mark').textContent.trim()==='-'
+       && q('.history-compare section+section pre').textContent==='- Earlier text'""")
+    assert js("""const pair=[document.createElement('pre'),document.createElement('pre')];
+       m.highlightNoteChanges(pair,'one old word','one new word');
+       return pair[0].querySelector('mark').textContent==='old' && pair[1].querySelector('mark').textContent==='new'""")
+    js("q('.note-history .note-done').click()")
+    wait(js,"!q('.note-history') && editSource.value==='Earlier text'")
+    js("noteTool('History')")
+    wait(js,"q('.note-history select')")
+    js("q('.note-history .history-bar:last-child button').click()")
+    assert js("return historyItem.body==='Earlier text' && m.noteBoxes().at(-1).body==='- Earlier text'")
+    js("q('.note-history').close();q('#note-editor').close()")
+    print("PASS note history, compare, restore safety copy and save as new note")
+with tempfile.TemporaryDirectory(dir=demo.ROOT) as t:
+    for attempt in range(2):
+        with browser(Path(t)/"history") as js:
+            if not attempt:
+                run(js,"""for(let i=0;i<32;i++)await m.database.rememberNote('history-test','Title',String(i));
+                    await m.database.rememberNote('history-test','Title','31');return true""")
+            else:
+                assert run(js,"return (await m.database.noteVersions('history-test')).map(row=>row.body)") == [str(i) for i in range(31,1,-1)]
+                assert run(js,"await m.database.forgetNote('history-test');return (await m.database.noteVersions('history-test')).length") == 0
+                print("PASS local history retention, duplicate suppression, restart and deletion")

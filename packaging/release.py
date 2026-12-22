@@ -126,7 +126,17 @@ def release_notes(tag):
     entry=entries[0]
     if not entry["title"] or not entry["changes"]:
         raise ValueError("Missing release notes")
-    return "## "+entry["title"]+"\n\n"+"\n".join("- "+item for item in entry["changes"])
+    return format_notes(entry)
+
+
+def format_notes(entry):
+    parts=["## "+entry["title"]]
+    for category,items in entry["changes"].items():
+        if not isinstance(items,list) or not items or not all(isinstance(x,str) and x.strip() for x in items):
+            raise ValueError("Expected a nonempty list of changes for "+category)
+        parts.append("### "+category+"\n\n"+"\n".join("- "+item for item in items))
+    return "\n\n".join(parts)
+
 
 
 def publish(opts,assets,commit):

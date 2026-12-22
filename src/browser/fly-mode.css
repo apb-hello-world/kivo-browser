@@ -733,6 +733,9 @@
   z-index:1;border-radius:10px;overflow:hidden;}
 .peek-bar {display:flex;align-items:center;gap:4px;position:absolute;z-index:2;inset:5% calc(var(--peek-margin) + 8px) auto;height:44px;
   color:#e1eaff;font:13px system-ui;}
+.peek-panel:has(.release-peek) .peek-shade::before {inset:0;border:2px dashed var(--card-accent);}
+.peek-panel:has(.release-peek) > .browserContainer {inset:45px 3px 3px!important;}
+.peek-bar.release-peek {inset:0 8px auto;}
 .peek-bar strong {color:var(--card-text);margin:0 7px;}
 .peek-bar span {flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:ltr;
   text-align:left;background:#ffffff0b;border-radius:7px;padding:6px 10px;margin:0 5px;}
@@ -919,6 +922,10 @@
 #canvas-selection button {border:none;border-radius:7px;font:inherit;background:#ffffff0d;color:inherit;padding:7px 10px;cursor:pointer;}
 #canvas-selection button:hover {background:#ffffff20;color:var(--card-text);}
 #canvas-selection button:last-child {background:transparent;color:var(--card-text);}
+#canvas-selection #delete-selection {color:#ffaba7;}
+#canvas-selection #delete-selection:disabled {opacity:.55;}
+#tabbrowser-tabpanels:not([data-page-view]) .live-card[data-picked] > .browserContainer {pointer-events:none!important;}
+#tabbrowser-tabpanels:not([data-page-view]) .live-card[data-picked],#canvas-notes .canvas-note[data-picked] .note-markdown {cursor:move;}
 #selection-flow {max-height:60vh;overflow:auto;}
 #canvas-notes .canvas-note[data-picked],#tabbrowser-tabbox :is(.live-card,.sleep-card)[data-picked] {
   outline:calc(2px / var(--canvas-scale,1)) dashed var(--card-accent);outline-offset:calc(-4px / var(--canvas-scale,1));}

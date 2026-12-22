@@ -15,6 +15,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT/'dist',ignore_cleanup_errors=True
         js(row+".querySelector('.kl-row button').click()")
         wait(js,f"gBrowser.selectedBrowser.currentURI.spec.endsWith('/updates#{tag}')")
         wait(js,"gBrowser.selectedBrowser.contentTitle.includes('Kivo')")
+        assert js("return !!m.peek && gBrowser.selectedTab.kivoTemporary && !m.find(gBrowser.selectedTab)")
         js.call("Marionette:SetContext",value="content")
         handles=js.call("WebDriver:GetWindowHandles")
         js.call("WebDriver:SwitchToWindow",handle=handles[-1])

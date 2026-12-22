@@ -120,7 +120,7 @@
       if(cached?.address===address && cached.image===image) icon=cached.src;
       else cachedIcon(t,address,image);
     }
-    return {id:m.identity(t),...latest.get(t),icon,
+    return {id:m.identity(t),...latest.get(t),icon,alias:m.aliases.get(t),
       context:t.userContextId||0,xy:m.coordinates.get(t),links:m.links.get(t),
       width:m.widths.get(t),height:m.heights.get(t),
       group:g?[g.id,g.name,g.width,g.weights?.get(t),g.height]:null,
@@ -201,6 +201,8 @@
           if(first && t.hasAttribute("pending") && !m.safeIcon(t.getAttribute("image")))
             cachedIcon(t,p.url,t.getAttribute("image"));
           if(!old || first || initialize) seen.set(t,t.hasAttribute("pending")?p.url:latest.get(t).url);
+          if(typeof p.alias==="string"&&p.alias.trim())m.aliases.set(t,p.alias.slice(0,160));
+          else m.aliases.delete(t);
           for(const [map,v] of [[m.links,p.links],[m.coordinates,p.xy],[m.widths,p.width],[m.heights,p.height]]) {
             if(v!=null) map.set(t,v); else map.delete(t);
           }

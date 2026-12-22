@@ -13,8 +13,8 @@
       m.sidebarOptions(event.target,event);
       return;
     }
-    const target=heading || (entry && event.target.closest(".kl-entry")) || event.target.closest?.(".card-strip,.sleep-card,#fly .tile,.nav-card");
-    const tab=target?.cardTab??target?.tab;
+    const target=heading || (entry && event.target.closest(".kl-entry")) || event.target.closest?.(".card-strip,.sleep-card,.live-card[data-picked],#fly .tile,.nav-card");
+    const tab=target?.cardTab??target?.tab??target?.querySelector(".card-strip")?.cardTab;
     if (!m.ready || m.dragging() || (!entry&&!heading&&(!tab||!m.find(tab)||tab.closing))) return;
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -236,13 +236,26 @@
         return place();
       }
       box.setAttribute("aria-label","Card actions");
-      el(box,"strong",group?.name||tab.label);
+      el(box,"strong",group?.name||m.cardName(tab));
       el(box,"small",group?flow.name+" · "+group.pages.length+" pages":flow.name,"location");
       const fit=m.isFitted(tab);
       item("fit",fit?"Restore size":"Maximize card",()=>{
         m.closeOverview();
         if (!fit) m.focusCard(tab,true);else m.toggleFit();
       });
+      item("rename","Rename card…",()=>page("Rename card",()=>{
+        const form=el(box,"form");
+        const name=el(form,"input");
+        name.setAttribute("aria-label","Card name");
+        name.maxLength=160;
+        name.value=group?.name||m.cardName(tab);
+        name.placeholder=tab.label;
+        const apply=value=>{hide();if(valid())m.nameCard(tab,value);};
+        const submit=el(form,"button","Save");
+        submit.type="submit";
+        form.onsubmit=e=>{e.preventDefault();apply(name.value.trim());};
+        if(!group&&m.aliases.has(tab))item("reset-name","Use page title",()=>m.nameCard(tab,""));
+      }),"",true);
       if(m.canFloatLive(tab))item("float","Open live in Float",()=>m.floatLive(tab));
       if(m.canFloatPage(tab))item("float-copy","Open independent copy in Float",()=>m.floatPage(tab));
       const whole=group && (tile || m.members(tab).every(t=>t.hasAttribute("pending")));

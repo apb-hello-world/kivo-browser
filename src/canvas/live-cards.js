@@ -1471,7 +1471,7 @@
   sleepLayer.addEventListener("pointerdown",()=>hideCaption(caption.tile),true);
   function showMapTile(tab,p,zoom,h) {
     let node=sleepers.get(tab);
-    const name=model.group(tab)?.name||tab.label;
+    const name=model.group(tab)?.name||model.cardName(tab);
     const asleep=model.members(tab).every(t=>t.hasAttribute("pending"));
     const flow=model.find(tab);
     const label=flow.name+" · "+name+(asleep?" · Sleeping":"");
@@ -1529,7 +1529,7 @@
   }
   function showSleeper(tab,p,zoom,h) {
     let node=sleepers.get(tab);
-    const label=model.group(tab)?.name||tab.label;
+    const label=model.group(tab)?.name||model.cardName(tab);
     if (!node || node.classList.contains("map-tile") || node.title!==label) {
       node?.remove();
       if (node) hideCaption(node);
@@ -1571,6 +1571,10 @@
       return mode==="pan" || (mode!=="zoom" && precise);
     },
     unit(e,width){return e.deltaMode===1?32:e.deltaMode===2?width:1;},
+    wheelDelta(e,delta,pinch){
+      if(pinch || (!e.deltaMode && (e.deltaX || Math.abs(e.deltaY)<60)))return delta;
+      return delta*Math.min(200,Math.max(25,Services.prefs.getIntPref("cardbrowser.wheelStep",50)))/100;
+    },
     aligned(box){return {x:box.x,y:box.y,zoom:1};},
     zoomAt(start,old,delta,pinch,u,v,box,rect){
       const raw=old*Math.exp(-delta*(pinch ? .01 : .0018));
@@ -1667,15 +1671,16 @@
     const page=(e.altKey || e.button===1 || model.handActive()) && !e.shiftKey && !e.metaKey && !e.ctrlKey;
     if (!page) return;
     const start=origin();
-    if(e.button===1 || model.handActive()){
+    const note=e.target.closest?.(".canvas-note");
+    if(e.button===1 || model.handActive() || note){
       e.preventDefault();e.stopPropagation();
     }
-    hand={id:e.pointerId,mask:e.button===1?4:1,x:e.clientX,y:e.clientY,left:start.x,top:start.y,zoom:start.zoom??1,page,moved:false};
+    hand={id:e.pointerId,mask:e.button===1?4:1,x:e.clientX,y:e.clientY,left:start.x,top:start.y,zoom:start.zoom??1,page,note,moved:false};
   },true);
   surface.addEventListener("mousedown",e=>{
     // Focusing another remote browser during an Alt press can transfer
     // capture before the first movement. Keep the click itself intact.
-    if (hand?.page && e.altKey && !e.button && e.target.localName==="browser") e.preventDefault();
+    if (hand?.note || (hand?.page && e.altKey && !e.button && e.target.localName==="browser")) e.preventDefault();
   },true);
   function pan(e) {
     if (!hand || hand.id!==e.pointerId) return;
@@ -1738,6 +1743,11 @@
     applyPointer();
     const last=hand;
     hand=null;
+    // Gecko can start Alt text selection before the first captured movement.
+    if(last.moved && last.note){
+      const selection=window.getSelection();
+      if(last.note.contains(selection.anchorNode))selection.removeAllRanges();
+    }
     releaseFrames();
     surface.removeAttribute("data-pan-capture");
     surface.removeAttribute("panning");
@@ -1873,7 +1883,7 @@
         const hit=b=>x>=b.x&&x<b.x+b.w&&y>=b.y&&y<b.y+b.h;
         box=model.noteBoxes().find(hit)||model.board().find(hit);
       }
-      canvas=model.canvasInput.zoomAt(start,old,delta,pinch,u,v,box,rect);
+      canvas=model.canvasInput.zoomAt(start,old,model.canvasInput.wheelDelta(e,delta,pinch),pinch,u,v,box,rect);
     } else {
       canvas={zoom:old,x:start.x+delta/old,y:start.y};
     }

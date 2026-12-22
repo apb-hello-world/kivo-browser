@@ -5,7 +5,72 @@
   const {PrivateBrowsingUtils}=ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
   const persistent=!PrivateBrowsingUtils.isWindowPrivate(window),key="kivo-markdown-notes-v1";
   const title=m.noteTitle=n=>n.title.trim()||"Untitled note";
+  // Limit the comparison matrix and DOM fragments for large pasted notes.
+  // Equal prefixes and suffixes remain plain even in the bounded fallback.
+  function noteChanges(left,right){
+    if(left===right)return null;
+    const tokenize=text=>text.match(/[\p{L}\p{M}\p{N}_]+|[^\S\n]+|./gsu)||[];
+    const [a,b]=[left,right].map(t=>t.length>60000?t.split(/(?<=\n)/):tokenize(t));
+    let start=0,x=a.length,y=b.length;
+    while(start<x && start<y && a[start]===b[start])start++;
+    while(start<x && start<y && a[x-1]===b[y-1]){x--;y--;}
+    const parts=[[],[]];
+    function add(side,text,changed){
+      if(!text)return;
+      const last=parts[side].at(-1);
+      if(last?.changed===changed)last.text+=text;
+      else parts[side].push({text,changed});
+    }
+    for(const side of [0,1])add(side,a.slice(0,start).join(""),false);
+    const stride=y-start+1;
+    if((x-start+1)*stride<=400000){
+      const table=new Uint16Array((x-start+1)*stride);
+      const at=(i,j)=>(i-start)*stride+j-start;
+      for(let i=x-1;i>=start;i--)for(let j=y-1;j>=start;j--){
+        const k=at(i,j);
+        table[k]=a[i]===b[j]?1+table[k+stride+1]:Math.max(table[k+stride],table[k+1]);
+      }
+      let i=start,j=start;
+      while(i<x || j<y){
+        if(i<x && j<y && a[i]===b[j]){
+          add(0,a[i++],false);add(1,b[j++],false);
+        }else if(j===y || (i<x && table[at(i+1,j)]>=table[at(i,j+1)]))add(0,a[i++],true);
+        else add(1,b[j++],true);
+      }
+    }else{
+      add(0,a.slice(start,x).join(""),true);
+      add(1,b.slice(start,y).join(""),true);
+    }
+    for(const side of [0,1])add(side,a.slice(x).join(""),false);
+    return parts;
+  }
+  m.highlightNoteChanges=(nodes,left,right)=>{
+    const parts=noteChanges(left,right);
+    if(!parts)return false;
+    nodes.forEach((node,side)=>{
+      if(!parts[side].length)return;
+      node.replaceChildren();
+      for(const {text,changed} of parts[side]){
+        if(changed){
+          const mark=el(node,"mark",text);
+          if(!text.trim())mark.title="Whitespace differs";
+        }else node.append(text);
+      }
+    });
+    return true;
+  };
   const editors=new Map();
+  const checkpoints=new WeakMap();
+  function remember(n,force=false){
+    if(!persistent || n.asset || (!n.title&&!n.body))return;
+    const now=Date.now(),last=checkpoints.get(n);
+    const save=force||!last||now-last.start>=60000||now-last.edit>=10000;
+    checkpoints.set(n,{start:save?now:last.start,edit:now});
+    if(save)return m.database.rememberNote(n.id,n.title,n.body);
+  }
+  function checkpoint(n,force=false){
+    remember(n,force)?.catch(()=>checkpoints.delete(n));
+  }
   let records,notesTab=false,selected=null,incomingIndex;
   function all(){
     if (!m.ready) return [];
@@ -76,6 +141,7 @@
         old.id=crypto.randomUUID();
         return n;
       }
+      if(old.body!==n.body||old.title!==n.title)checkpoint(old,true);
       if(!n.archived){delete old.archived;delete old.removedAt;}
       if(!n.flow) delete old.flow;
       index.delete(old);
@@ -137,11 +203,14 @@
               rows[row]=rows[row].replace(/^([-*] \[)[ xX]\]/,(_,open)=>open+(check.checked?"x":" ")+"]");
               if(editing){
                 const {selectionStart,selectionEnd,selectionDirection,scrollTop}=source;
-                source.value=rows.join("\n");
+                const at=rows.slice(0,row).reduce((pos,v)=>pos+v.length+1,0)+3;
+                source.focus();
+                source.setSelectionRange(at,at+1);
+                if(!source.ownerDocument.execCommand("insertText",false,rows[row][3]))check.checked=!check.checked;
                 source.setSelectionRange(selectionStart,selectionEnd,selectionDirection);
                 source.scrollTop=scrollTop;
-                update(false);
               } else {
+                checkpoint(n,true);
                 n.body=rows.join("\n");
                 persist();
               }
@@ -244,7 +313,7 @@
     m.restoreCamera({zoom,x:n.x+(n.w-deck.clientWidth/zoom)/2,y:n.y+(n.h-deck.clientHeight/zoom)/2});
     m.refreshSidebar();
   };
-  m.newNote=(point=null,tab=null,flow=null,{floating=false}={})=>{
+  m.newNote=(point=null,tab=null,flow=null,{floating=false,copy=null}={})=>{
     if(!floating)m.closeOverview();
     if(!flow&&tab)flow=m.find(tab);
     const view=m.camera(),boxes=m.board().concat(m.noteBoxes());
@@ -257,6 +326,7 @@
       let hit;
       while((hit=boxes.find(b=>b.x<n.x+n.w && b.x+b.w>n.x && b.y<n.y+n.h && b.y+b.h>n.y))) n.y=hit.y+hit.h+32;
     }
+    if(copy)Object.assign(n,{title:copy.title,body:copy.body,icon:copy.icon,space:copy.space,flow:copy.flow});
     all().push(n);
     change();
     if(floating)return n;
@@ -275,6 +345,8 @@
     page:"M3 4h18v16H3zM3 9h18",
     expand:"M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6",
     restore:"M10 4v6H4m16 0h-6V4M4 14h6v6m4 0v-6h6",
+    preview:"M2 12Q12 -3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+    history:"M3 4v6h6M3 10a9 9 0 1 1 1 7M12 7v5l4 2",
     list:"m3 6 2 2 4-4M12 6h9M3 13l2 2 4-4m3 2h9M3 20h18",
     star:"m12 2 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z",
     idea:"M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9zM10 21h4",
@@ -296,6 +368,7 @@
   }
   const choices={note:"Document",list:"Checklist",star:"Star",idea:"Idea",code:"Code",book:"Book",flag:"Flag",heart:"Heart"};
   const iconFor=n=>Object.hasOwn(choices,n.icon)?n.icon:"note";
+  m.canvasItems.noteIcon=(parent,n)=>glyph(parent,iconFor(n));
   function createEditor(host,parent,done){
     const floating=host!==window;
     let active;
@@ -372,6 +445,7 @@
     let options=[],cursor=0,start=0,end=0;
     function update(render=true){
       if(!active||active.archived)return;
+      checkpoint(active);
       active.title=name.value;
       active.body=source.value.replace(/\[([^\]\n]*)\]\[ref(\d+)\]/g,(raw,name,i)=>
         destinations[i-1]?"["+name+"]("+destinations[i-1]+")":raw);
@@ -380,34 +454,65 @@
       if(render) markdown(active,preview);
     }
     function insert(text,offset=0){
+      if(!active)return;
+      checkpoint(active,true);
       source.focus();
-      source.setRangeText(text,start,end,"end");
+      source.setSelectionRange(start,end);
+      // Use the editor's undo stack, including in a detached Float window.
+      suggestions.hidden=true;
+      if(!host.document.execCommand("insertText",false,text))return;
       if(offset) source.selectionStart=source.selectionEnd=source.selectionEnd-offset;
       suggestions.hidden=true;
-      update();
     }
     const blocks=[["Heading","# "],["Subheading","## "],["Bullet list","- "],["Numbered list","1. "],["Task","- [ ] "],["Quote","> "],["Code block","\x60\x60\x60\n\n\x60\x60\x60",4]];
-    function suggest(kind,query){
+    let keepSelection=false;
+    function insertLink(link){
+      if(keepSelection&&start!==end){
+        start=end;
+        link=" "+link;
+      }
+      insert(link);
+    }
+    function suggest(kind,query,fromToolbar=false){
+      keepSelection=fromToolbar;
       options=[];
       const add=(text,detail,run)=>{
         if((text+" "+detail).toLowerCase().includes(query.toLowerCase())) options.push({text,detail,run});
       };
       if(kind==="/"){
-        add("Link a note or card","@",()=>suggest("@",""));
+        add("Link a note or card","@",()=>suggest("@","",fromToolbar));
         if(m.files) for(const embed of [false,true])
-          add(embed?"Embed image or file":"Link a file","Attachments",()=>suggest(embed?"embed":"file",""));
+          add(embed?"Embed image or file":"Link a file","Attachments",()=>suggest(embed?"embed":"file","",fromToolbar));
         for(const [text,syntax,offset] of blocks) add(text,"Markdown",()=>{
+          if(fromToolbar && start!==end){
+            // Format the touched lines. Leave the following line alone when
+            // the selection ends exactly at its first character.
+            const value=source.value;
+            start=value.slice(0,start).lastIndexOf("\n")+1;
+            if(value[end-1]==="\n")end--;
+            else {
+              const next=value.indexOf("\n",end);
+              end=next<0?value.length:next;
+            }
+            const selected=value.slice(start,end);
+            if(offset)return insert(syntax.slice(0,-offset)+selected+syntax.slice(-offset));
+            let number=0;
+            return insert(selected.split("\n").map(line=>{
+              if(!line.trim())return line;
+              return (syntax==="1. "?++number+". ":syntax)+line;
+            }).join("\n"));
+          }
           const newline=start && source.value[start-1]!=="\n"?"\n":"";
           insert(newline+syntax,offset);
         });
       } else if(kind==="file" || kind==="embed"){
         for(const n of all()) if(n.asset && !n.archived)
-          add(title(n),space(n).name,()=>insert((kind==="embed"?"!":"")+shortLink("note",n.id,title(n))));
+          add(title(n),space(n).name,()=>insertLink((kind==="embed"?"!":"")+shortLink("note",n.id,title(n))));
       } else {
         for(const n of all()) if(n!==active&&!n.archived)
-          add(title(n),(n.asset?"File":"Note")+" · "+space(n).name,()=>insert(shortLink("note",n.id,title(n))));
+          add(title(n),(n.asset?"File":"Note")+" · "+space(n).name,()=>insertLink(shortLink("note",n.id,title(n))));
         for(const t of cards()) add(label(t),"Card · "+m.owner(m.find(t)).name+" / "+m.find(t).name,
-          ()=>insert(shortLink("card",m.identity(t),label(t))));
+          ()=>insertLink(shortLink("card",m.identity(t),label(t))));
       }
       suggestions.replaceChildren();
       cursor=0;
@@ -424,6 +529,9 @@
       for(const [i,b] of [...suggestions.children].entries()) b.toggleAttribute("data-current",i===cursor);
       suggestions.children[cursor]?.scrollIntoView({block:"nearest"});
     }
+    source.onbeforeinput=e=>{
+      if(active && (source.selectionEnd>source.selectionStart || ["insertFromPaste","insertFromDrop"].includes(e.inputType)))checkpoint(active,true);
+    };
     source.oninput=e=>{
       update();
       const before=source.value.slice(0,source.selectionStart);
@@ -440,13 +548,107 @@
       });
     }
     for(const [text,kind] of [["/ Insert","/"],["@ Link","@"]]) action(tools,text,()=>{
-      start=source.selectionStart;end=source.selectionEnd;source.focus();suggest(kind,"");
+      start=source.selectionStart;end=source.selectionEnd;source.focus();suggest(kind,"",true);
     });
     el(tools,"small",persistent?"Autosaved in this profile":"Private window · temporary");
+    function iconButton(key,label,run){
+      const b=action(tools,"",run,"note-tool");
+      b.setAttribute("aria-label",b.title=label);
+      glyph(b,key);
+      return b;
+    }
+    const togglePreview=iconButton("preview","Preview",()=>{
+      preview.hidden=!preview.hidden;
+      body.toggleAttribute("data-source-only",preview.hidden);
+      togglePreview.setAttribute("aria-pressed",String(!preview.hidden));
+      source.focus();
+    });
+    togglePreview.setAttribute("aria-pressed","true");
+    let history;
+    if(persistent)iconButton("history","History",async()=>{
+      if(history||!active)return;
+      const note=active;
+      const box=history=el(dialog,"dialog",null,"note-history");
+      box.setAttribute("aria-label","Note history");
+      const top=el(box,"div",null,"history-bar");
+      el(top,"strong","Note history");
+      const back=action(top,"Back to editor",()=>box.close());
+      const status=el(box,"small","Loading saved versions…");
+      status.setAttribute("role","status");
+      box.onclose=()=>{box.remove();if(history===box)history=null;};
+      box.showModal();
+      let rows;
+      try{rows=await m.database.noteVersions(note.id);}
+      catch{status.textContent="Couldn’t read saved versions. Your draft is unchanged.";return;}
+      if(!box.open||active!==note)return;
+      if(!rows.length){
+        status.textContent="No earlier versions yet. Versions are saved on this device as you edit.";
+        return;
+      }
+      status.textContent="Up to 30 recent versions on this device. Restoring saves your current draft first.";
+      const select=el(box,"select");
+      select.setAttribute("aria-label","Saved version");
+      rows.forEach((row,i)=>el(select,"option",new Date(row.time).toLocaleString()+" · "+(row.title||"Untitled note")).value=i);
+      const columns=el(box,"div",null,"history-compare");
+      function column(label){
+        const pane=el(columns,"section");
+        el(pane,"small",label);
+        return {heading:el(pane,"strong"),text:el(pane,"pre")};
+      }
+      const prior=column("Saved version \u00b7 Removed"),current=column("Current draft \u00b7 Added");
+      const actions=el(box,"div",null,"history-bar");
+      const copy=action(actions,"Save as new note",()=>{
+        if(note!==active||note.archived)return;
+        const row=rows[select.selectedIndex];
+        m.newNote(null,null,null,{floating:true,copy:{...row,space:note.space,flow:note.flow,
+          icon:iconFor(note),title:((row.title||"Untitled note")+" (copy)").slice(0,160)}});
+        status.textContent="Saved a separate note on the canvas.";
+        copy.disabled=true;
+      });
+      const restore=action(actions,"Restore version",async()=>{
+        if(note!==active||note.archived)return;
+        const row=rows[select.selectedIndex];
+        restore.disabled=copy.disabled=select.disabled=back.disabled=true;
+        const draft={id:note.id,title:note.title,body:note.body};
+        try{
+          await m.database.rememberNote(draft.id,draft.title,draft.body);
+          if(!box.open||active!==note||note.archived)return;
+          if(note.id!==draft.id||note.title!==draft.title||note.body!==draft.body){
+            status.textContent="The draft changed. Reopen history to compare again.";
+            return;
+          }
+          note.title=row.title;
+          note.body=row.body;
+          index.delete(note);
+          captions.delete(note);
+          loadDraft(note);
+          change();
+          box.close();
+        }catch{status.textContent="Couldn’t restore this version. Check local storage and try again.";}
+        finally{back.disabled=false;}
+      },"note-done");
+      select.onchange=()=>{
+        const row=rows[select.selectedIndex];
+        prior.heading.textContent=row.title||"Untitled note";
+        current.heading.textContent=title(note);
+        prior.text.textContent=row.body;
+        current.text.textContent=note.body;
+        m.highlightNoteChanges([prior.heading,current.heading],prior.heading.textContent,current.heading.textContent);
+        m.highlightNoteChanges([prior.text,current.text],row.body,note.body);
+        prior.text.scrollTop=current.text.scrollTop=0;
+        copy.disabled=false;
+        restore.disabled=row.title===note.title&&row.body===note.body;
+      };
+      select.onchange();
+    });
     dialog.addEventListener("pointerdown",e=>{if(!suggestions.contains(e.target)) suggestions.hidden=true;});
     (floating?dialog:host).addEventListener("keydown",e=>{
       if(!dialog.open) return;
       e.stopImmediatePropagation();
+      if(history?.open){
+        if(e.key==="Escape"){e.preventDefault();history.close();}
+        return;
+      }
       if(e.isComposing) return;
       if(!suggestions.hidden){
         if(e.key==="Escape"){e.preventDefault();suggestions.hidden=true;return;}
@@ -480,6 +682,8 @@
     preview.noteEditor={source,update};
     function release(){
       if(!active)return;
+      history?.close();
+      checkpoints.delete(active);
       editors.delete(active);
       suggestions.hidden=true;
       if(active.archived) selected=null;
@@ -499,7 +703,13 @@
       editors.set(n,host);
       styleItem(dialog,n);
       active=n;
+      checkpoints.delete(n);
       showIcons(false);
+      loadDraft(n);
+      if(floating)dialog.show();else dialog.showModal();
+      (n.title?source:name).focus();
+    }
+    function loadDraft(n){
       paintIcon();
       name.value=n.title;
       destinations=[];
@@ -509,8 +719,6 @@
       });
       markdown(n,preview);
       backlinks(footer,n);
-      if(floating)dialog.show();else dialog.showModal();
-      (n.title?source:name).focus();
     }
     return {edit,release};
   }
@@ -563,6 +771,7 @@
     const keep=protectedItems();
     const remove=new Set(candidates.filter(n=>n.archived && !editors.has(n) && !keep.has(n)));
     if(!remove.size) return;
+    if(persistent)for(const n of remove)if(!n.asset)m.database.forgetNote(n.id).catch(()=>{});
     records=all().filter(n=>!remove.has(n));
     change();
   }

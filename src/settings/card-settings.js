@@ -174,6 +174,24 @@
   function save() {
     prefs.setStringPref(pref,JSON.stringify({...theme,bindings}));
   }
+  function confirmation(title,label,content,steps){
+    const dialog=steps?steps.page("sync-review"):el(document.documentElement,"dialog");
+    return new Promise(resolve=>{
+      dialog.replaceChildren();
+      dialog.id="sync-review";
+      dialog.setAttribute("aria-labelledby","sync-review-title");
+      el(dialog,"h2",title).id="sync-review-title";
+      content(dialog);
+      const footer=el(dialog,"footer");
+      const cancel=action(footer,"Cancel",()=>steps?steps.next(false):dialog.close());
+      action(footer,label,()=>steps?steps.next(true):dialog.close("yes")).classList.add("primary");
+      if(steps){resolve(steps.wait(cancel));return;}
+      dialog.onclose=()=>{dialog.remove();resolve(dialog.returnValue==="yes");};
+      if(!dialog.open)dialog.showModal();
+      cancel.focus();
+    });
+  }
+  m.confirmSync=confirmation;
   // Keep the label separate so hovering empty row space never highlights a control.
   m.dialogField=(parent,id,title,options)=>{
     const row=el(parent,"div",null,"dialog-field");
@@ -183,7 +201,12 @@
     field.id=id;
     if(options){
       for(const [value,name] of options)el(field,"option",name).value=value;
-      m.library.icon(control,"down");
+      const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+      svg.setAttribute("viewBox","0 0 24 24");
+      svg.setAttribute("aria-hidden","true");
+      const path=document.createElementNS(svg.namespaceURI,"path");
+      path.setAttribute("d","M6 9l6 6 6-6");
+      svg.append(path);control.prepend(svg);
       const resize=()=>control.dataset.value=field.selectedOptions[0]?.textContent||"";
       field.addEventListener("input",resize);
       field.addEventListener("change",resize);
@@ -414,15 +437,19 @@
     for (const id of ["new-card-width","grid-snap","snap-cards"])
       canvas.append(take(id).parentElement);
     canvas.append(take("organize-canvas"));
-    const inputRow=el(canvas,"label",null,"setting-line");
-    el(inputRow,"span","Canvas scrolling");
-    const inputMode=el(inputRow,"select");
-    inputMode.id="canvas-scrolling";
-    for(const [value,name] of [["auto","Automatic"],["pan","Pan"],["zoom","Zoom"]])
-      el(inputMode,"option",name).value=value;
+    const inputMode=m.dialogField(canvas,"canvas-scrolling","Canvas scrolling",[
+      ["auto","Automatic"],["pan","Pan"],["zoom","Zoom"]
+    ]);
     inputMode.value=prefs.getStringPref("cardbrowser.canvasScrolling","auto");
     inputMode.onchange=()=>prefs.setStringPref("cardbrowser.canvasScrolling",inputMode.value);
     el(canvas,"small","Automatic pans with a trackpad and zooms with a mouse wheel. Hold "+(mac?"⌥ Option":"Alt")+" over a page to move the canvas.");
+    const step=m.dialogField(canvas,"canvas-wheel-step","Mouse wheel zoom speed",[
+      [25,"Very slow"],[50,"Slow \u00b7 Default"],[75,"Moderate"],[100,"Brisk"],
+      [125,"Fast"],[150,"Very fast"],[200,"Fastest"]
+    ]);
+    step.value=prefs.getIntPref("cardbrowser.wheelStep",50);
+    el(canvas,"small","Controls how far the canvas zooms with each wheel click. Trackpad gestures stay the same.");
+    step.onchange=()=>prefs.setIntPref("cardbrowser.wheelStep",Number(step.value));
     m.navigationSettings(sidebar,canvas);
     if (m.showTour) action(general,"Replay Kivo onboarding",()=>{
       menu.hidePopover();

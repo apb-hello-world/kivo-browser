@@ -550,7 +550,7 @@
         const face=el(b,"div");
         face.append(icon(t).firstChild);
       }
-      el(b,"span",m.group(t)?.name||t.label);
+      el(b,"span",m.group(t)?.name||m.cardName(t));
       el(b,"small",m.owner(flow).name+" / "+flow.name);
     }
     if (!list.childElementCount) el(box,"p","Visit another card to switch back to it here.");

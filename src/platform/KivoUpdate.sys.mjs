@@ -171,7 +171,7 @@ function restart(){
   finally{Services.obs.removeObserver(launch,"quit-application-granted");}
 }
 // The installed release, independent of the next queued package.
-export const installedRelease="preview-49.3";
+export const installedRelease="preview-51.1";
 
 export function recordRelease(prefs,build,tag=installedRelease){
   if(!/^\d{14}$/.test(build))return false;
@@ -193,6 +193,7 @@ export async function installedNotice(){
   if(!test){
     if(mac){
       if(exe.parent.parent.parent.leafName!=="Kivo.app")return null;
+      build=await read(PathUtils.join(exe.parent.parent.path,"Resources","kivo-build"));
     }else{
       if(exe.leafName!=="Kivo.exe"||exe.parent.leafName!=="runtime")return null;
       const config=await read(PathUtils.join(exe.parent.parent.path,"update.conf"));

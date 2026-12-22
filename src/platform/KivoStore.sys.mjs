@@ -242,7 +242,40 @@ function publish(source,next,remote=false) {
     }
   }
 }
+// Per-profile undo points. Never include these in workspace, sync or backup payloads.
+const revisionsDir=PathUtils.join(PathUtils.profileDir,"kivo-note-history");
+function revisionsFile(id){
+  if(!/^[a-zA-Z0-9_-]{1,128}$/.test(id))throw Error("Invalid note ID");
+  return PathUtils.join(revisionsDir,id+".json");
+}
+async function readRevisions(path){
+  if(!await IOUtils.exists(path))return [];
+  const rows=await IOUtils.readJSON(path);
+  if(!Array.isArray(rows)||!rows.every(r=>typeof r?.title==="string" &&
+    typeof r.body==="string" && Number.isFinite(r.time)))throw Error("Invalid note history");
+  return rows;
+}
 export const KivoStore = {
+  noteVersions(id){return queue(()=>readRevisions(revisionsFile(id)));},
+  rememberNote(id,title,body){
+    const time=Date.now();
+    return queue(async()=>{
+      const file=revisionsFile(id);
+      const rows=await readRevisions(file);
+      if(rows[0]?.body===body && rows[0].title===title)return;
+      rows.unshift({title,body,time});
+      let size=0;
+      for(let i=0;i<rows.length;i++){
+        size+=rows[i].body.length+rows[i].title.length;
+        if(i===30 || (i && size>2000000)){rows.length=i;break;}
+      }
+      await IOUtils.makeDirectory(revisionsDir,{permissions:0o700});
+      await IOUtils.writeJSON(file,rows,{tmpPath:file+".tmp",flush:true});
+    });
+  },
+  forgetNote(id){
+    return queue(()=>IOUtils.remove(revisionsFile(id),{ignoreAbsent:true}));
+  },
   get syncState(){return syncState;},
   validateSync(raw){check(JSON.parse(raw));},
   async applySync(expected,raw,checkpoint){

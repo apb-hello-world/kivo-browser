@@ -123,7 +123,7 @@
       const address=uri && ["http","https"].includes(uri.scheme)?uri.displaySpec:"";
       const site=address?uri.displayHostPort+uri.filePath.replace(/\/$/,""):"";
       const detail=[space.name,flow.name,group?.name,m.context(t)?m.contextName(m.context(t)):null].filter(Boolean).join("  /  ");
-      results.push({title:t.label||address||"New card",address,site,detail,kind:"Card",tab:t,
+      results.push({title:m.cardName(t)||address||"New card",address,site,detail,kind:"Card",tab:t,
         pin:m.isPinned(t),run:()=>jump(t)});
     }
     return results;

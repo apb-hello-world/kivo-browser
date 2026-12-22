@@ -117,7 +117,7 @@
     const icon=el(face,"img");
     icon.alt="";
     icon.src=tab.getAttribute("image")||"chrome://global/skin/icons/defaultFavicon.svg";
-    el(face,"strong","",g?g.name+" · "+tab.label:tab.label);
+    el(face,"strong","",g?g.name+" · "+model.cardName(tab):model.cardName(tab));
     const uri=tab.linkedBrowser.currentURI;
     if (["http","https"].includes(uri.scheme)) {
       el(face,"small","",uri.displayHostPort+(compact?"":uri.filePath.replace(/\/$/,"")));
@@ -725,7 +725,7 @@
     const g=model.group(tab),pages=model.members(tab);
     const count=pages.filter(t=>t.hasAttribute("pending")).length;
     const suffix=!count?"":count===pages.length?" · Sleeping":" · "+count+" sleeping";
-    return (g?g.name+" · "+pages.length+" pages":tab.label)+suffix;
+    return (g?g.name+" · "+pages.length+" pages":model.cardName(tab))+suffix;
   }
   function setTileTitle(title,label,tab) {
     const asleep=model.members(tab).every(t=>t.hasAttribute("pending"));
@@ -921,7 +921,7 @@
         } else {
           v.visible.delete(i);
           v.queue.delete(i);
-          if (!card.firstChild.classList.contains("asleep")) card.firstChild.textContent=card.tab.label;
+          if (!card.firstChild.classList.contains("asleep")) card.firstChild.textContent=model.cardName(card.tab);
         }
       }
       capture(v);

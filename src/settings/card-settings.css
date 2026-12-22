@@ -154,22 +154,25 @@ input.kivo-check:focus-visible {outline:2px solid var(--mint,var(--card-text));o
 #settings-sync small,#sync-password small {overflow-wrap:anywhere;}
 #sync-review {width:min(480px,92vw);max-height:90vh;overflow:auto;}
 /* Shared compact fields in settings dialogs. The real select remains keyboard accessible. */
-:is(#sync-review,#sync-password,#backup-password) .dialog-field {
+:is(#card-options,#sync-review,#sync-password,#backup-password) .dialog-field {
   display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;margin-block:14px;
 }
-:is(#sync-review,#sync-password,#backup-password) .dialog-field label {margin:0;}
+:is(#card-options,#sync-review,#sync-password,#backup-password) .dialog-field label {margin:0;}
+#card-options .dialog-field {margin:0;padding:5px;}
+#card-options .dialog-field label {padding:0;cursor:default;flex:none;}
+#card-options .dialog-field select:focus-visible {outline-color:var(--card-accent);}
 .dialog-select {display:grid;position:relative;align-items:center;height:36px;}
 .dialog-select::before {content:attr(data-value);visibility:hidden;white-space:pre;padding-inline:12px 36px;font:inherit;}
 .dialog-select svg {position:absolute;top:10px;z-index:1;inset-inline-end:10px;width:16px;height:16px;pointer-events:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}
-:is(#sync-review,#sync-password,#backup-password) .dialog-field :is(input[type=number],select) {
+:is(#card-options,#sync-review,#sync-password,#backup-password) .dialog-field :is(input[type=number],select) {
   box-sizing:border-box;height:36px;margin:0;padding:0 10px;border:1px solid #465670;border-radius:8px;
   font:inherit;font-variant-numeric:tabular-nums;color:inherit;background:#0c1424;text-align:start;
 }
-:is(#sync-review,#sync-password,#backup-password) .dialog-field input[type=number] {width:12ch;min-width:108px;}
-:is(#sync-review,#sync-password,#backup-password) .dialog-field select {
+:is(#card-options,#sync-review,#sync-password,#backup-password) .dialog-field input[type=number] {width:12ch;min-width:108px;}
+:is(#card-options,#sync-review,#sync-password,#backup-password) .dialog-field select {
   appearance:none;position:absolute;inset:0;width:100%;min-width:0;padding-inline:10px 30px;cursor:pointer;
 }
-:is(#sync-review,#sync-password,#backup-password) .dialog-field :is(input,select):is(:hover,:focus) {
+:is(#card-options,#sync-review,#sync-password,#backup-password) .dialog-field :is(input,select):is(:hover,:focus) {
   background:#202d42;border-color:var(--card-accent);
 }
 #sync-review small.dialog-hint:not(:empty) {color:#bcc9dd;line-height:1.5;}

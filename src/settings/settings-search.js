@@ -24,7 +24,7 @@
     const entries=[];
     const q=s=>menu.querySelector(s);
     function register(title,tab,target,aliases="",scope) {
-      const row=target.closest(".setting-line,label,#sleep-delay")||target;
+      const row=target.closest(".setting-line,.dialog-field,label,#sleep-delay")||target;
       entries.push({title,tab,target,row,aliases,scope});
     }
     if(pages.MCP)register("MCP connections","MCP",q("#mcp-create"),"agent permissions codex tools");
@@ -39,13 +39,13 @@
         register("Encrypted folder sync",tab,box,"remember this device automatic unlock passphrase pause resume disconnect forget profiles activity");
       }
       for (const label of section.querySelectorAll("label")) {
-        register(label.querySelector("select")?label.firstChild.textContent:label.textContent,tab,label.querySelector("input,select"),({
+        register(label.querySelector("select")?label.firstChild.textContent:label.textContent,tab,label.control||label.querySelector("input,select"),({
           "default-card-flow":"workspace routing external links new tab destination",
           "external-float":"external links windows browser",
           "confirm-close-cards":"warning prompt confirmation delete",
           "snap-cards":"snap align panning",
           "zoom-to-flows":"minimum zoom scroll wheel navigation"
-        })[label.querySelector("input,select")?.id]||"");
+        })[(label.control||label.querySelector("input,select"))?.id]||"");
       }
       for (const line of section.querySelectorAll(".nav-choice")) {
         register(line.getAttribute("aria-label"),tab,line,"navigation "+line.textContent.replace(/\s+/g," "));

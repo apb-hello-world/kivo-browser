@@ -225,6 +225,31 @@
     if(list.length)saveLayout(m.board(),list.map(b=>({...b,locked})));
   });
   const undoButton=m.action(toolbar,"Undo layout",revert);
+  const remove=m.action(toolbar,"Delete",async()=>{
+    const list=selection(),space=m.activeSpace();
+    if(!list.length)return;
+    const notes=list.filter(b=>b.item).map(b=>b.t);
+    const tabs=list.filter(b=>!b.item).flatMap(b=>m.members(b.t));
+    const docs=tabs.map(t=>t.linkedBrowser?.browsingContext?.currentWindowGlobal);
+    const unchanged=()=>space===m.activeSpace()&&!m.keepingView&&
+      list.length===selection().length&&list.every(b=>selected.has(b.t))&&
+      notes.every(n=>m.noteBoxes().includes(n)&&!m.canvasItems.editing(n))&&
+      tabs.every((t,i)=>t.isConnected&&!t.closing&&m.find(t)&&!m.floatBrowser?.(t)&&
+        t.linkedBrowser?.browsingContext?.currentWindowGlobal===docs[i]&&m.members(t).every(p=>tabs.includes(p)));
+    if(!unchanged())return;
+    const ok=await m.confirmSync("Delete selected cards?","Delete",box=>{
+      if(tabs.length)m.el(box,"p","Close "+tabs.length+(tabs.length===1?" page.":" pages.")+" You can reopen closed pages from Card history.");
+      if(tabs.some(t=>m.isPinned(t)))m.el(box,"strong","This includes pinned cards.");
+      if(notes.length)m.el(box,"p","Move "+notes.length+(notes.length===1?" note or file":" notes and files")+" to Trash.");
+    });
+    if(!ok||!unchanged())return;
+    if(tabs.length&&await gBrowser.runBeforeUnloadForTabs(tabs))return;
+    if(!unchanged())return;
+    clear();
+    if(tabs.length)m.closeSelection(tabs);
+    if(notes.length)m.canvasItems.bulk(notes,"trash");
+  });
+  remove.id="delete-selection";
   m.action(toolbar,"Clear",clear);
   let onCanvas=false;
   function refreshActions(){
@@ -233,6 +258,8 @@
     const list=selection(),web=list.filter(b=>!b.item);
     if(!list.length){toolbar.hidden=true;return;}
     count.textContent=list.length+" selected";
+    remove.disabled=list.some(b=>b.item?m.canvasItems.editing(b.t):m.members(b.t).some(t=>m.floatBrowser?.(t)));
+    remove.title=remove.disabled?"Finish editing or return live pages from Float first":"Delete selected cards";
     left.hidden=topEdge.hidden=list.filter(b=>!b.locked).length<2;
     pin.hidden=lock.hidden=!web.length;
     const suffix=web.length===list.length?"":" "+web.length+(web.length===1?" web card":" web cards");
@@ -405,11 +432,11 @@
       if(onCanvas)beginArea(e);
       return;
     }
-    const node=e.target.closest?.(".card-strip,.sleep-card,.canvas-note");
+    const node=e.target.closest?.(".card-strip,.sleep-card,.canvas-note,.live-card[data-picked]");
     if (!node || e.target.closest("button:not(.card-site,.sleep-card),.note-grip,input,textarea,audio,video,a") ||
         deck.hasAttribute("data-maximized") || node.hasAttribute("data-full")) return;
-    const t=node.note || m.representative(node.cardTab);
-    if(node.note && !e.shiftKey && !e.target.closest("header,.canvas-file,[data-overview]"))return;
+    const t=node.note || m.representative(node.cardTab||node.querySelector(".card-strip")?.cardTab);
+    if(node.note && !selected.has(t) && !e.shiftKey && !e.target.closest("header,.canvas-file,[data-overview]"))return;
     if (!t) return;
     if (e.shiftKey && onCanvas) {
       if (!selected.delete(t)) selected.add(t);

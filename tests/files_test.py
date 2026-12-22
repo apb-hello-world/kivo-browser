@@ -24,14 +24,19 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         print(js("""const b=document.querySelector('#kivo-file-menu');return [window.getComputedStyle(b).display,[...b.children].map(x=>[x.localName,x.offsetTop,x.offsetHeight])]"""))
         assert js("""const box=document.querySelector('#kivo-file-menu');
           const rows=[...box.children].map(x=>x.getBoundingClientRect());
-          return rows.length===8 && rows.every((r,i)=>r.height>0 && (!i || r.top>=rows[i-1].bottom))""")
+          const commands=m.files.commands(m.noteBoxes()[0]);
+          return rows.length===commands.length+1 && commands.every(([label],i)=>box.children[i+1].textContent===label)
+            && rows.every((r,i)=>r.height>0 && (!i || r.top>=rows[i-1].bottom))""")
         js("document.querySelector('#kivo-file-menu').hidePopover();m.files.commands(m.noteBoxes()[0]).find(([name])=>name==='Hide frame')[1]()")
         for zoom in [.25,1]:
             js("m.restoreCamera({...m.camera(),zoom:"+str(zoom)+"})")
             time.sleep(.3)
             assert js("""const f=document.querySelector('.canvas-file');
+              const gap=2*Math.floor(m.gap/2),content=f.querySelector('.file-content');
               return window.getComputedStyle(f.querySelector('header')).display==='none' &&
-                Math.abs(f.querySelector('.file-content').offsetHeight-f.offsetWidth/2)<2""")
+                window.getComputedStyle(content.querySelector('img')).objectFit==='contain' &&
+                content.offsetHeight===f.clientHeight && f.offsetWidth===f.note.w-gap &&
+                Math.abs(content.offsetHeight+gap-f.note.w/2)<2""")
         js("m.files.commands(m.noteBoxes()[0]).find(([name])=>name==='Show frame')[1]()")
         wait(js,"document.querySelector('.canvas-file header').offsetHeight===44")
         print('File menu and image frames OK')

@@ -26,6 +26,8 @@
   const pinKey="cardbrowser-essential";
   const groupKey="cardbrowser-page-group";
   const groups=new WeakMap();
+  const aliases=new WeakMap();
+  const cardName=(tab,fallback)=>aliases.get(tab)||fallback||tab.label;
   const group=tab=>groups.get(tab);
   const representative=tab=>group(tab)?.active ?? tab;
   const members=tab=>group(tab)?.pages ?? [tab];
@@ -221,7 +223,7 @@
     for (const page of members(tab).slice(0,2)) icons.append(pageIcon(page,bundle?14:16));
     const uri=tab.linkedBrowser?.currentURI;
     const host=uri && ["https","http"].includes(uri.scheme)?uri.displayHost:"";
-    const name=bundle?bundle.name+" · "+bundle.pages.length+" pages":tab.label;
+    const name=bundle?bundle.name+" · "+bundle.pages.length+" pages":cardName(tab);
     const sleeping=members(tab).every(page=>page.hasAttribute("pending"));
     link.title=[name,host,sleeping?"Sleeping":""].filter(Boolean).join(" · ");
     const preview=members(tab).map(page=>window.CardFlows.peekFor?.(page)).find(Boolean);
@@ -784,7 +786,17 @@
     return next;
   }
   window.CardFlows={get flows(){return flows;},spaces,makeSpace,activeSpace,switchSpace,newContext,owner,heights,checkbox,
-    defaultFlow,defaultKey,prepareNewCard,
+    defaultFlow,defaultKey,prepareNewCard,aliases,cardName,
+    nameCard(tab,value){
+      if(!find(tab)||tab.closing)return;
+      if(group(tab))renameGroup(tab,value||"Split card");
+      else if(value)aliases.set(tab,value);
+      else aliases.delete(tab);
+      renderPins();
+      model.refreshSidebar();
+      model.redrawBoard();
+      model.storageChanged?.();
+    },
     links,coordinates,wakePage:t=>store.wakeKivoPage(t),wirePins,pageIcon,pinLink,configurePins,reorderPins,workspacePins:()=>[...pins].filter(t=>flows.includes(find(t))),identity,applySelection,savePositions,renderPins,reopen,planDelete,moveCard,moveFlow,moveAllCards,rows,find,current,neighbor,make,save,insert,newCard,picker,
     widths,saveWidth,remember,fresh,togglePin,isFavorite,toggleFavorite,isPinned:tab=>!!pinFor(tab),group,members,representative,join,ungroup,renameGroup,
     draggingPin:()=>!!pinDrag,get ready(){return ready;}};
@@ -803,13 +815,35 @@
     return id;
   }
   const batchClose=new WeakMap();
+  // Capture every split and neighbour before the first TabClose changes it.
+  window.CardFlows.closeSelection=tabs=>{
+    const saved=tabs.map(t=>({t,state:closeState(t,find(t)),title:cardName(t)}));
+    model.keepView(()=>{
+      if(tabs.includes(gBrowser.selectedTab)){
+        const next=flows.flatMap(f=>f.tabs).find(t=>!tabs.includes(t)&&!t.closing&&!t.hidden);
+        gBrowser.selectedTab=next||gBrowser.addTrustedTab("about:newtab");
+      }
+      for(const {t,state} of saved){
+        batchClose.set(t,state);
+        try{gBrowser.removeTab(t,{animate:false,closeWindowWithLastTab:false,skipPermitUnload:true});}
+        finally{batchClose.delete(t);}
+      }
+    });
+    const closed=saved.filter(({t})=>!find(t));
+    if(closed.length){
+      const tokens=closed.map(p=>p.state.closedToken);
+      model.logActivity("Closed selected cards",model.activeSpace().name,{tokens,titles:closed.map(p=>p.title)});
+      model.offerUndo("selection-pages",n=>n===1?"Page closed":n+" pages closed",
+        closed.map(({title,state})=>({name:title,restore:()=>model.restoreToken(state.closedToken)})));
+    }
+  };
   function closeState(t,f) {
     const w=owner(f), i=f.tabs.indexOf(t), g=group(t);
     return {
       closedToken:crypto.randomUUID(),space:w.id,spaceName:w.name,spaceContext:w.context,spaceAccent:w.accent,spaceSurface:w.surface,
       flow:f.id,flowName:f.name,flowContext:f.context,flowAccent:f.accent,flowLayout:f.layout,unassigned:f.unassigned,row:w.flows.indexOf(f),
       i,before:identity(f.tabs[i-1]),after:identity(f.tabs[i+1]),
-      links:links.get(t),xy:coordinates.get(t),id:identity(t),width:widths.get(t),height:heights.get(t),pin:!!pinFor(t),
+      links:links.get(t),xy:coordinates.get(t),id:identity(t),alias:aliases.get(t),width:widths.get(t),height:heights.get(t),pin:!!pinFor(t),
       pinIndex:[...pins].indexOf(pinFor(t)),favorite:isFavorite(t),
       group:g && {id:g.id,name:g.name,width:g.width,height:g.height,
         panes:g.pages.map(p=>[identity(p),g.weights.get(p)??1])}
@@ -892,6 +926,7 @@
     f.tabs.splice(slot,0,t);
     store.setCustomTabValue(t,identityKey,s.id);
     if (s.links) links.set(t,s.links);
+    if(typeof s.alias==="string"&&s.alias)aliases.set(t,s.alias);
     if (s.xy) {w.free=true;coordinates.set(t,coordinates.get(group(t)?.pages.find(p=>p!==t))||s.xy);}
     widths.delete(t);
     if (s.width!=null) widths.set(t,s.width);
