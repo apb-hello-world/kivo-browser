@@ -183,4 +183,18 @@ if __name__ == "__main__":
     with packaged_browser(UploadPage) as (js, url):
         check(js, url)
         print("PASS binary upload received intact with Fetch streaming disabled")
+        # Exercise the real windowless system module, including its deadline.
+        js("""
+            const updates = ChromeUtils.importESModule("chrome://browser/content/KivoUpdate.sys.mjs");
+            updates.withUpdateRequests(async get => {
+                for (let i = 0; i < 2; i++) {
+                    const response = await get(gBrowser.selectedBrowser.currentURI.spec);
+                    if (!response.ok || !(await response.text()).includes("Kivo baseline"))
+                        throw Error("Unexpected updater response");
+                }
+            }).then(() => window.updateTest = "ok", e => window.updateTest = String(e));
+        """)
+        wait(js, "!!window.updateTest")
+        assert js("return window.updateTest") == "ok", js("return window.updateTest")
+        print("PASS windowless updater requests and response bodies")
         check_private_window(js)

@@ -284,6 +284,20 @@ Both identify the release as `beta-1`. The local update tests began with
 a verified package already available. Check the [hosted download path](#beta-distribution),
 release discovery and controlled inbox flow before inviting testers.
 
+### Beta 1.1
+
+Beta 1 fails before contacting GitHub because the updater runs without a
+DOM window. Users must install Beta 1.1 manually over Beta 1, keeping the
+same Windows install scope or replacing the Mac app in Applications.
+Keep the profile. Run the packaged Gecko baseline test on both platforms
+to exercise the updater's own request function and check the live feed
+and signed manifests before publishing.
+
+On Windows, both application.ini files use the Kivo update build ID.
+Reusing the upstream ID can leave the previous updater in Gecko's startup
+cache when the installation path and profile stay the same. Test a replacement
+at the same path without clearing caches, then restart again.
+
 ## Windows signing
 
 Signed builds check the runtime against [the signing inventory](../packaging/signing-inputs.json) before branding. When changing Gecko revisions, review executable and DLL hashes against the Mozilla artifacts. The entry for `Kivo.exe` uses the original `firefox.exe` hash. Preserve valid vendor signatures and sign only in staging.

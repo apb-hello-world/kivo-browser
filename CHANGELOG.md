@@ -1,5 +1,12 @@
 # Kivo changelog
 
+## Beta 1.1 · Automatic updates on Windows and Mac
+
+### Bug fixes
+
+- Fixed an error that stopped Kivo from checking for updates.
+- If you installed Beta 1, download Beta 1.1 manually. Quit Kivo and install it over your existing copy. On Windows, choose the same installer as before. Keep your existing profile.
+
 ## Beta 1 · Welcome to the Kivo beta
 
 ### New features

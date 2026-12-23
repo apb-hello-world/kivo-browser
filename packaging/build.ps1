@@ -44,6 +44,16 @@ try {
     $stage = Get-Content dist/stage.txt
     $updateArgs=@{Stage=$stage;Machine=$Machine;Sign=$Sign;Preview=$Preview;Beta=$Beta}
     & .\packaging\update.ps1 @updateArgs
+    # Frontend releases can share a Gecko revision. A distinct application
+    # build ID invalidates the old profile's cached browser scripts on upgrade.
+    $buildId = [IO.File]::ReadAllText("$stage\update.conf").Split('|')[3]
+    if ($buildId -notmatch '^[0-9]{14}$') { throw 'Invalid Kivo build ID' }
+    foreach ($ini in "$stage\runtime\application.ini", "$stage\runtime\browser\application.ini") {
+        $content = [IO.File]::ReadAllText($ini)
+        $pattern = '(?m)^BuildID=[0-9]{14}(?=\r?$)'
+        if ([regex]::Matches($content, $pattern).Count -ne 1) { throw "Missing or ambiguous build ID in $ini" }
+        [IO.File]::WriteAllText($ini, ($content -replace $pattern, "BuildID=$buildId"))
+    }
     if ($Sign) {
         $inputs = Get-Content "$PSScriptRoot\signing-inputs.json" -Raw | ConvertFrom-Json
         $pending = foreach ($item in $inputs.PSObject.Properties) {

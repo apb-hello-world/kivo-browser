@@ -21,7 +21,23 @@ export async function releaseFeed(channel,asset,get){
   }
   return null;
 }
-const request=url=>fetch(url,{credentials:"omit",cache:"no-store",signal:AbortSignal.timeout(120000)});
+// This module has no DOM window. Gecko's AbortSignal.timeout needs one.
+// Requests are sequential. Keep each deadline active through the body read.
+export async function withUpdateRequests(run){
+  const timers=ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
+  let deadline;
+  function request(url){
+    if(deadline!==undefined)timers.clearTimeout(deadline);
+    const controller=new AbortController();
+    deadline=timers.setTimeout(()=>controller.abort(),120000);
+    return fetch(url,{credentials:"omit",cache:"no-store",signal:controller.signal});
+  }
+  try{
+    return await run(request);
+  }finally{
+    if(deadline!==undefined)timers.clearTimeout(deadline);
+  }
+}
 const hex=s=>Uint8Array.from(s.match(/../g),v=>parseInt(v,16));
 const windows=new Map();
 let current=null, dismissed="", timer, checking=false, nextFetch=0, verified="";
@@ -158,7 +174,7 @@ async function check(){
       if(current?.version!==next?.version)changed(next);
       if(!next&&Date.now()>=nextFetch&&macConfig.test(config)&&config.split("|")[3]===Services.appinfo.appBuildID){
         nextFetch=Date.now()+4*3600000;
-        await download(config,folder,request);
+        await withUpdateRequests(get=>download(config,folder,get));
       }
       return;
     }
@@ -177,7 +193,7 @@ async function check(){
     if(current)changed(null);
     if(channel!=="local"&&Date.now()>=nextFetch){
       nextFetch=Date.now()+4*3600000;
-      await download(config,folder,request);
+      await withUpdateRequests(get=>download(config,folder,get));
     }
   }catch(e){
     if(current)changed(null);
@@ -203,7 +219,7 @@ function restart(){
   finally{Services.obs.removeObserver(launch,"quit-application-granted");}
 }
 // The installed release, independent of the next queued package.
-export const installedRelease="beta-1";
+export const installedRelease="beta-1.1";
 
 export function recordRelease(prefs,build,tag=installedRelease){
   if(!/^\d{14}$/.test(build))return false;

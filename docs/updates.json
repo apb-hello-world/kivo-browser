@@ -1,5 +1,15 @@
 [
   {
+    "tag": "beta-1.1",
+    "title": "Automatic updates on Windows and Mac",
+    "changes": {
+      "Bug fixes": [
+        "Fixed an error that stopped Kivo from checking for updates.",
+        "If you installed Beta 1, download Beta 1.1 manually. Quit Kivo and install it over your existing copy. On Windows, choose the same installer as before. Keep your existing profile."
+      ]
+    }
+  },
+  {
     "tag": "beta-1",
     "title": "Welcome to the Kivo beta",
     "changes": {

@@ -133,6 +133,10 @@ def main():
         seed = launch(args.previous, profile, "seed", args.xpi)
         first = launch(args.candidate, profile, "upgrade", args.xpi, args.initialization_only)
         warm = launch(args.candidate, profile, "restart", args.xpi, args.initialization_only)
+        config = args.candidate / "update.conf"
+        if config.exists():
+            expected = config.read_text(encoding="ascii").split("|")[3]
+            assert first["build"] == expected, "Gecko must invalidate cached scripts for this Kivo package"
         if first["build"] == seed["build"]:
             print("WARNING: Same build ID. Restart coverage only, no build-change scan.")
         assert first["previous"] == seed["build"]

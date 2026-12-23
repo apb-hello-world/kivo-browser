@@ -4,7 +4,9 @@ Kivo is a Firefox-based desktop browser that puts live pages, notes and files on
 
 The Library keeps bookmarks, collections and reading lists together. [Optional encrypted sync](docs/sync.md) carries work between devices. Local agents can work in selected flows through an opt-in MCP connection.
 
-**[Beta 1](https://kivo-browser.app/download)** · Windows x64 and Apple silicon macOS. New profiles require an invitation code. [Join the waitlist](https://kivo-browser.app/) to request access.
+**[Beta 1.1](https://kivo-browser.app/download)** · Windows x64 and Apple silicon macOS. New profiles require an invitation code. [Join the waitlist](https://kivo-browser.app/) to request access.
+
+Already using Beta 1? Quit Kivo and install Beta 1.1 manually over your existing copy to enable automatic updates. Keep your existing profile.
 
 Kivo uses a pinned Firefox revision and does not automatically pick up upstream security fixes. Use a separate profile for testing.
 
