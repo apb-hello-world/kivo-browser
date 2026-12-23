@@ -3,6 +3,8 @@ import tempfile,time,json,threading
 from pathlib import Path
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
 
+demo.PREFS += 'user_pref("cardbrowser.firstFlight.v1", true);\n'
+
 class Image(BaseHTTPRequestHandler):
  def do_GET(self):
     self.send_response(200)
@@ -39,7 +41,10 @@ with ThreadingHTTPServer(('127.0.0.1',0),Image) as server, tempfile.TemporaryDir
         finally:
             actor.unlink()
         js("m.restoreCamera({...m.camera(),zoom:.7})")
-        time.sleep(.6)
+        wait(js, """(() => {
+            const b = gBrowser.selectedBrowser, r = b.getBoundingClientRect();
+            return m.camera()?.zoom === .7 && document.elementFromPoint(r.x+80,r.y+80) === b;
+        })()""")
         print(js("""const contract='@mozilla.org/widget/dragservice;1';
           const ctl=window.dragTest=Cc[contract].getService(Ci.nsIDragService).getMockDragController();
           Components.manager.QueryInterface(Ci.nsIComponentRegistrar).registerFactory(

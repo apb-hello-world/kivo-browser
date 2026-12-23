@@ -1,6 +1,9 @@
 // Flows runs in the privileged Firefox window, never in page content.
 (() => {
   const altName=Services.appinfo.OS==="Darwin"?"⌥ Option":"Alt";
+  // Float and popup windows also host web pages, but skip the workspace UI.
+  loadStyle("playback-notice");
+  loadScripts("playback-notice");
   // Match Firefox SessionStore's popup test. An auth window can start
   // blank and navigate several times before reporting back to its opener.
   if (document.documentElement.hasAttribute("mini-window") ||
@@ -8,56 +11,50 @@
       document.documentElement.hasAttribute("web-extension-popup-window")) return;
   const { PageThumbs } = ChromeUtils.importESModule("resource://gre/modules/PageThumbs.sys.mjs");
   const { PrivateBrowsingUtils: privacy } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
-  const link = document.createElement("link");
-  link.rel = "stylesheet";
-  link.href = "chrome://browser/content/fly-mode.css";
-  document.documentElement.append(link);
-  Services.scriptloader.loadSubScript("chrome://browser/content/flows.js", window);
-  const model=window.CardFlows;
-  Services.scriptloader.loadSubScript("chrome://browser/content/onboarding.js",window);
-  const noteSheet=link.cloneNode(false);
-  noteSheet.href="chrome://browser/content/notes.css";
-  document.documentElement.append(noteSheet);
-  const toolsSheet=link.cloneNode(false);
-  toolsSheet.href="chrome://browser/content/card-tools.css";
-  document.documentElement.append(toolsSheet);
-  for (const file of ["workspaces","card-history","settings-search","card-settings","fly-settings","card-tools","card-menu"]) Services.scriptloader.loadSubScript("chrome://browser/content/"+file+".js",window);
-  Services.scriptloader.loadSubScript("chrome://browser/content/undo.js",window);
-  Services.scriptloader.loadSubScript("chrome://browser/content/notes.js",window);
-  Services.scriptloader.loadSubScript("chrome://browser/content/float.js",window);
-  Services.scriptloader.loadSubScript("chrome://browser/content/peek.js",window);
-  Services.scriptloader.loadSubScript("chrome://browser/content/close-card.js",window);
-  Services.scriptloader.loadSubScript("chrome://browser/content/canvas-layout.js",window);
-  const startSheet=link.cloneNode(false);
-  startSheet.href="chrome://browser/content/new-tab.css";
-  document.documentElement.append(startSheet);
-  Services.scriptloader.loadSubScript("chrome://browser/content/new-tab.js",window);
-  Services.scriptloader.loadSubScript("chrome://browser/content/live-cards.js", window);
-  Services.scriptloader.loadSubScript("chrome://browser/content/sleep.js", window);
-
-  Services.scriptloader.loadSubScript("chrome://browser/content/card-diagnostics.js", window);
-  Services.scriptloader.loadSubScript("chrome://browser/content/palette.js", window);
-  const settingsSheet=link.cloneNode(false);
-  settingsSheet.href="chrome://browser/content/card-settings.css";
-  document.documentElement.append(settingsSheet);
-  Services.scriptloader.loadSubScript("chrome://browser/content/connections.js",window);
-  Services.scriptloader.loadSubScript("chrome://browser/content/navigation.js",window);
-  Services.scriptloader.loadSubScript("chrome://browser/content/extension-recovery.js",window);
-  if (!privacy.isWindowPrivate(window)) {
-    for (const file of ["kivo-storage","files","kivo-backup","sync-options","cloud-devices","vault-backups","cloud-account","kivo-sync"])
-      Services.scriptloader.loadSubScript("chrome://browser/content/"+file+".js",window);
+  function loadStyle(name) {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "chrome://browser/content/" + name + ".css";
+    document.documentElement.append(link);
   }
+
+  // Script order is significant. Each module registers on CardFlows
+  // before later modules consume its helpers in this browser window.
+  function loadScripts(...names) {
+    for (const name of names) {
+      Services.scriptloader.loadSubScript("chrome://browser/content/" + name + ".js", window);
+    }
+  }
+
+  loadStyle("fly-mode");
+  loadStyle("card-groups");
+  loadScripts("flows");
+  const model = window.CardFlows;
+  loadScripts("onboarding");
+
+  loadStyle("notes");
+  loadStyle("card-tools");
+  loadScripts(
+    "workspaces", "card-history", "settings-search", "card-settings",
+    "fly-settings", "card-tools", "card-menu"
+  );
+  loadScripts("undo", "notes", "float", "peek", "close-card", "canvas-layout", "card-groups");
+  loadStyle("new-tab");
+  loadScripts("new-tab", "live-cards", "sleep", "card-diagnostics", "palette");
+  loadStyle("card-settings");
+  loadScripts("connections", "navigation", "extension-recovery");
+
   if (!privacy.isWindowPrivate(window)) {
-    const sheet=link.cloneNode(false);
-    sheet.href="chrome://browser/content/library.css";
-    document.documentElement.append(sheet);
-    Services.scriptloader.loadSubScript("chrome://browser/content/library.js",window);
+    loadScripts(
+      "kivo-storage", "files", "kivo-backup", "sync-options",
+      "cloud-devices", "vault-backups", "cloud-account", "sync-review", "kivo-sync"
+    );
+    loadStyle("library");
+    loadScripts("library");
     // Pairing uses the same request surface on every platform.
-    const requestStyle=link.cloneNode(false);
-    requestStyle.href="chrome://browser/content/mcp.css";
-    document.documentElement.append(requestStyle);
-    if(Services.appinfo.OS==="WINNT"){
-      for(const file of ["mcp-tools","mcp-sites","mcp-pages","mcp"])Services.scriptloader.loadSubScript("chrome://browser/content/"+file+".js",window);
+    loadStyle("mcp");
+    if (Services.appinfo.OS === "WINNT") {
+      loadScripts("mcp-tools", "mcp-sites", "mcp-pages", "mcp");
     }
   }
   model.buildSettings();
@@ -69,18 +66,13 @@
   };
   gBrowser.tabContainer.addEventListener("TabBrowserDiscarded",e=>cache.delete(e.target));
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
-  function el(parent, tag, cls, label) {
-    const n = document.createElement(tag);
-    if (cls) n.className = cls;
-    if (label) n.textContent = label;
-    parent.append(n);
-    return n;
-  }
+  const { el } = model;
   function token(tab) {
     if (privacy.isWindowPrivate(window) || tab.hasAttribute("pending") ||
         !Services.prefs.getBoolPref("browser.tabs.hoverPreview.showThumbnails", true)) return null;
     const b = tab.linkedBrowser;
-    if (!b?.currentURI?.schemeIs("https") && !b?.currentURI?.schemeIs("http")) return null;
+    if (b?.hasAttribute("data-kivo-playback-notice") ||
+        !b?.currentURI?.schemeIs("https") && !b?.currentURI?.schemeIs("http")) return null;
     return b.browsingContext?.currentWindowGlobal?.innerWindowId;
   }
   model.previewToken=token;
@@ -109,20 +101,20 @@
     const g=model.group(tab);
     const photo=resting.get(tab);
     if (photo && Services.prefs.getBoolPref("browser.tabs.hoverPreview.showThumbnails",true)) {
-      const layer=el(parent,"canvas","sleep-image");
+      const layer=el(parent, "canvas", null, "sleep-image");
       layer.width=photo.width;layer.height=photo.height;
       layer.getContext("2d").drawImage(photo,0,0);
     }
-    const face=el(parent,"span","sleep-face");
-    const icon=el(face,"img");
+    const face=el(parent, "span", null, "sleep-face");
+    const icon=el(face, "img");
     icon.alt="";
     icon.src=tab.getAttribute("image")||"chrome://global/skin/icons/defaultFavicon.svg";
-    el(face,"strong","",g?g.name+" · "+model.cardName(tab):model.cardName(tab));
+    el(face, "strong", g?g.name+" · "+model.cardName(tab):model.cardName(tab));
     const uri=tab.linkedBrowser.currentURI;
     if (["http","https"].includes(uri.scheme)) {
-      el(face,"small","",uri.displayHostPort+(compact?"":uri.filePath.replace(/\/$/,"")));
+      el(face, "small", uri.displayHostPort+(compact?"":uri.filePath.replace(/\/$/,"")));
     }
-    el(face,"span","",compact?"Sleeping":"Sleeping   ·   Click to wake");
+    el(face, "span", compact?"Sleeping":"Sleeping   ·   Click to wake");
   };
   async function snapshot(tab, key, height) {
     const canvas = document.createElement("canvas");
@@ -364,21 +356,21 @@
   }
   function edit(v,flow,pair=null) {
     if (v.editor) v.editor.remove();
-    const form=v.editor=el(v.header,"form","flow-editor");
-    const input=el(form,"input");
+    const form=v.editor=el(v.header, "form", null, "flow-editor");
+    const input=el(form, "input");
     input.placeholder=pair?"Split card name":"Flow name";
     if (pair) form.classList.add("group-editor");
     input.maxLength=60;
     input.required=true;
     input.setAttribute("aria-label",input.placeholder);
     input.value=pair?model.group(pair.target)?.name || "":flow?.name || "";
-    el(form,"button","action",pair?"Create split card":flow?"Save":"Create").type="submit";
+    el(form, "button", pair?"Create split card":flow?"Save":"Create", "action").type="submit";
     const dismiss=()=>{
       form.remove();
       v.editor=null;
       v.root.focus();
     };
-    const cancel=el(form,"button","action","Cancel");
+    const cancel=el(form, "button", "Cancel", "action");
     cancel.type="button";
     cancel.onclick=dismiss;
     form.onsubmit=e=>{
@@ -424,9 +416,9 @@
   }
   function section(v,parent,flow,kind,count,content){
     const key=(flow?.id||model.activeSpace().id)+"/"+kind;
-    const head=el(parent,"div","section-head");
-    const toggle=el(head,"button",kind==="Web pages"?"web-toggle":"item-toggle",kind+" · "+count);
-    const add=el(head,"button","section-add");
+    const head=el(parent, "div", null, "section-head");
+    const toggle=el(head, "button", kind+" · "+count, kind==="Web pages"?"web-toggle":"item-toggle");
+    const add=el(head, "button", null, "section-add");
     model.plusIcon(add);
     add.setAttribute("aria-label",add.title=kind==="Files"?"Add file":kind==="Notes"?"New note":"New card");
     add.onclick=()=>addContent(v,flow,kind);
@@ -445,15 +437,15 @@
     for(const kind of ["Notes","Files"]){
       const list=items.filter(n=>!!n.asset===(kind==="Files"));
       if(!list.length) continue;
-      const grid=el(parent,"div","flow-items");
+      const grid=el(parent, "div", null, "flow-items");
       section(v,parent,flow,kind,list.length,grid);
       for(const n of list){
-        const b=el(grid,"button","flow-item");
+        const b=el(grid, "button", null, "flow-item");
         b.item=n;
         b.setAttribute("aria-label",b.title=model.noteTitle(n));
-        if(n.asset) model.files.picture(el(b,"span","file-thumb"),n.asset);
-        else el(b,"span","paper-icon");
-        el(b,"span","item-title",b.title);
+        if(n.asset) model.files.picture(el(b, "span", null, "file-thumb"),n.asset);
+        else el(b, "span", null, "paper-icon");
+        el(b, "span", b.title, "item-title");
         b.onclick=()=>{if(!v.blockClick) model.jumpNote(n);};
         b.oncontextmenu=e=>{
           e.preventDefault();e.stopPropagation();
@@ -478,18 +470,18 @@
     }
     for(const {flow,tabs} of model.rows()) {
       const items=groups.get(flow)||[];
-      const line=el(v.scene,"div","flow");
+      const line=el(v.scene, "div", null, "flow");
       line.flow=flow;
       line.classList.toggle("unassigned",!!flow.unassigned);
       line.dataset.layout=flow.layout||v.root.dataset.layout;
       model.styleFlow(line,flow);
-      const label=el(line,"div","label");
-      const grip=el(label,"button","flow-grip");
+      const label=el(line, "div", null, "label");
+      const grip=el(label, "button", null, "flow-grip");
       flowIcon(grip,"M5 3h.1M11 3h.1M5 8h.1M11 8h.1M5 13h.1M11 13h.1");
       grip.title="Drag to reorder · "+altName+"+↑ / ↓";
       grip.setAttribute("aria-label","Move "+flow.name);
-      const heading=el(label,"div","flow-heading");
-      const name=el(heading,"button","flow-name",flow.name);
+      const heading=el(label, "div", null, "flow-heading");
+      const name=el(heading, "button", flow.name, "flow-name");
       name.title=flow.name+" · Click to rename · Drag to reorder";
       name.onclick=()=>{if (!v.blockClick) edit(v,flow);};
       if(flow.unassigned){
@@ -506,9 +498,9 @@
         reorder(v,flow,to);
         v.scene.children[to].querySelector(".flow-grip").focus();
       };
-      el(heading,"span","flow-count",tabs.length+(tabs.length===1?" card":" cards"));
+      el(heading, "span", tabs.length+(tabs.length===1?" card":" cards"), "flow-count");
       if (tabs.length || items.length) {
-        const fold=el(label,"button","fold-flow");
+        const fold=el(label, "button", null, "fold-flow");
         label.insertBefore(fold,heading);
         flowIcon(fold,"M3.5 6l4.5 4.5L12.5 6");
         fold.disabled=flow===model.current();
@@ -522,9 +514,9 @@
           v.root.focus({preventScroll:true});
         };
       }
-      const tools=el(label,"div","flow-tools");
+      const tools=el(label, "div", null, "flow-tools");
       model.flyGear(tools,flow).replaceChildren();
-      const plus=el(tools,"button","add-card");
+      const plus=el(tools, "button", null, "add-card");
       model.plusIcon(plus);
       plus.setAttribute("aria-label",plus.title="Add to "+flow.name);
       plus.onclick=()=>{
@@ -534,7 +526,7 @@
           model.action(box,label,()=>{box.hidePopover();addContent(v,flow,kind);});
       };
       if (!flow.unassigned && !flow.tabs.length && !model.canvasItems.local().some(n=>n.flow===flow.id) && model.flows.length>1) {
-        const remove=el(tools,"button","delete-flow");
+        const remove=el(tools, "button", null, "delete-flow");
         flowIcon(remove,"M4 4l8 8M12 4l-8 8");
         remove.setAttribute("aria-label","Remove empty flow "+flow.name);
         remove.title="Remove empty flow";
@@ -546,8 +538,8 @@
           render(v);
         };
       }
-      const body=el(line,"div","flow-body");
-      const strip=el(body,"div","web-strip");
+      const body=el(line, "div", null, "flow-body");
+      const strip=el(body, "div", null, "web-strip");
       if(items.length){
         line.classList.add("has-items");
         if(tabs.length) section(v,body,flow,"Web pages",tabs.length,strip);
@@ -555,7 +547,7 @@
         itemSections(v,body,flow,items);
       }
       function arrow(side,direction) {
-        const button=el(strip,"button","row-arrow "+side);
+        const button=el(strip, "button", null, "row-arrow "+side);
         button.hidden=true;
         button.title="Scroll "+flow.name+" "+side;
         button.setAttribute("aria-label",button.title);
@@ -566,7 +558,7 @@
         return button;
       }
       const left=arrow("left",-1), right=arrow("right",1);
-      const row=line.webRow=el(strip,"div","row");
+      const row=line.webRow=el(strip, "div", null, "row");
       row.onscroll=()=>{
         const x=row.scrollLeft, max=row.scrollWidth-row.clientWidth;
         left.hidden=x<=1;
@@ -683,7 +675,7 @@
       }
       if (!drag.ghost) {
         if (Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<6) return;
-        drag.ghost=el(v.root,"div","drag-ghost",drag.flow?.name || drag.card.getAttribute("aria-label"));
+        drag.ghost=el(v.root, "div", drag.flow?.name || drag.card.getAttribute("aria-label"), "drag-ghost");
         drag.card.classList.add("dragging");
         tick();
       }
@@ -731,7 +723,7 @@
     const asleep=model.members(tab).every(t=>t.hasAttribute("pending"));
     const suffix=" · Sleeping";
     title.textContent=asleep?label.slice(0,-suffix.length):label;
-    if (asleep) el(title,"span","sleep-suffix",suffix);
+    if (asleep) el(title, "span", suffix, "sleep-suffix");
   }
   function populateTiles(v,fromCanvas,existing=new Map()) {
     const {tabs,start}=v;
@@ -745,7 +737,7 @@
         old.setAttribute("aria-selected","false");
         const bar=old.querySelector(".bar");
         bar.querySelector(".dot")?.remove();
-        if (i===start) bar.prepend(el(bar,"span","dot"));
+        if (i===start) bar.prepend(el(bar, "span", null, "dot"));
         v.cards.push(old);
         continue;
       }
@@ -760,7 +752,7 @@
       card.setAttribute("role","option");
       card.setAttribute("aria-label",label);
       card.tileIndex=i;
-      const preview=el(card,"div","preview",label);
+      const preview=el(card, "div", label, "preview");
       if (model.members(tab).every(t=>t.hasAttribute("pending"))) {
         preview.replaceChildren();
         preview.classList.add("asleep");
@@ -768,12 +760,12 @@
       }
       const prior=cache.get(tab);
       if (fromCanvas && prior && !preview.classList.contains("asleep") && prior.key===token(tab)) preview.replaceChildren(prior.canvas);
-      const bar=el(card,"span","bar");
-      const icon=el(bar,"img","site-icon");
+      const bar=el(card, "span", null, "bar");
+      const icon=el(bar, "img", null, "site-icon");
       icon.alt="";
       icon.src=tab.getAttribute("image")||"chrome://global/skin/icons/defaultFavicon.svg";
-      if (i===start) el(bar,"span","dot");
-      setTileTitle(el(bar,"span","title"),label,tab);
+      if (i===start) el(bar, "span", null, "dot");
+      setTileTitle(el(bar, "span", null, "title"),label,tab);
       model.decorateLinks(card,tab);
       card.onclick=()=>{if (!v.closing && !v.blockClick && !v.editor) {highlight(v,card.tileIndex);close(true);}};
       v.cards.push(card);
@@ -819,7 +811,7 @@
     const start = Math.max(0,tabs.indexOf(gBrowser.selectedTab));
     const previous = document.activeElement;
     const deck = gBrowser.tabpanels;
-    const root = el(deck.parentElement,"section");
+    const root = el(deck.parentElement, "section");
     root.id = "fly";
     model.applyOverviewStyle(root);
     root.addEventListener("wheel",e=>{
@@ -863,22 +855,22 @@
     root.tabIndex = -1;
     root.setAttribute("role","dialog");
     root.setAttribute("aria-label","Flows");
-    const header = el(root,"header");
-    el(header,"strong","","Flows");
-    const create=el(header,"button","action new-flow","+ New flow");
+    const header = el(root, "header");
+    el(header, "strong", "Flows");
+    const create=el(header, "button", "+ New flow", "action new-flow");
     model.flyGear(header);
-    el(header,"button","action card-history","Card history").onclick=()=>model.openHistory();
-    const count = el(header,"span","count");
-    const scene = el(root,"div","scene");
+    el(header, "button", "Card history", "action card-history").onclick=()=>model.openHistory();
+    const count = el(header, "span", null, "count");
+    const scene = el(root, "div", null, "scene");
     const v = view = {root,header,scene,count,previous,tabs,start,index:start,cards:[],queue:new Set(),visible:new Set()};
     create.onclick=()=>edit(v);
     populateTiles(v,fromCanvas);
     render(v);
     wireDrag(v);
-    const footer = el(root,"footer");
+    const footer = el(root, "footer");
     for (const [keys,action] of [["W A S D  /  ← ↑ ↓ →","Move"],["Drag","Arrange cards"],[altName+"+drag","Scroll row"],["Enter","Open"],["Esc","Cancel"]]) {
-      const item = el(footer,"span");
-      el(item,"kbd","",keys);
+      const item = el(footer, "span");
+      el(item, "kbd", keys);
       item.append(action);
     }
     root.focus();
@@ -940,7 +932,7 @@
       if (card.tab===selected) v.start=i;
       const bar=card.querySelector(".bar");
       bar.querySelector(".dot")?.remove();
-      if (card.tab===selected) bar.prepend(el(bar,"span","dot"));
+      if (card.tab===selected) bar.prepend(el(bar, "span", null, "dot"));
       const fold=card.closest(".flow")?.querySelector(".fold-flow");
       if (fold) {
         const flow=model.find(card.tab);

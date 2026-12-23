@@ -5,7 +5,9 @@
   const {SessionStore}=ChromeUtils.importESModule("moz-src:///browser/components/sessionstore/SessionStore.sys.mjs");
   const {webrtcUI}=ChromeUtils.importESModule("resource:///modules/webrtcUI.sys.mjs");
   const pref="cardbrowser.sleepMinutes";
+  const pinPref="cardbrowser.keepPinnedAwake";
   const delay=()=>Services.prefs.getIntPref(pref,30);
+  m.keepPinnedAwake=()=>Services.prefs.getBoolPref(pinPref,false);
   const since=new WeakMap(), started=Date.now();
   m.leftView=t=>since.set(t,Date.now());
   for (const name of ["TabOpen","SSTabRestored","TabSelect"]) {
@@ -18,7 +20,10 @@
         t.undiscardable || !t.linkedPanel || !b?.isConnected || !b.isRemoteBrowser ||
         t.hasAttribute("pending")) return "Firefox cannot unload this tab";
     if (t.hasAttribute("busy")) return "Page is still loading";
-    if (!single && (m.isPinned(t) || m.members(t).some(p=>p===gBrowser.selectedTab || m.mounted(p)))) return "Visible or pinned";
+    // The pin preference covers the timer and bulk command. Users can
+    // still explicitly sleep an individual Kivo shortcut.
+    if (!single && m.keepPinnedAwake() && m.isPinned(t)) return "Pinned cards stay awake";
+    if (!single && m.members(t).some(p=>p===gBrowser.selectedTab || m.mounted(p))) return "Card is visible";
     if (!["http","https"].includes(b.currentURI.scheme)) return "Only web pages can sleep";
     if (t.pictureinpicture) return "Picture-in-picture is active";
     if (webrtcUI.browserHasStreams(b) || b.browsingContext?.currentWindowGlobal?.hasActivePeerConnections())
@@ -67,15 +72,27 @@
     });
     choice.value=n;
   }
+  const pinRow=m.el(menu,"label",null,"setting-line");
+  const keepPins=m.checkbox(pinRow);
+  keepPins.id="keep-pinned-awake";
+  m.el(pinRow,"span","Keep pinned cards awake");
+  keepPins.onchange=()=>{
+    Services.prefs.setBoolPref(pinPref,keepPins.checked);
+    renderStatus();
+  };
   const button=m.action(menu,"Sleep inactive cards now",()=>{menu.hidePopover();m.closeOverview();sleep(true);});
   const status=m.el(menu,"small");
-  for (const node of [label,choices,button,status,startup]) menu.insertBefore(node,next);
+  function renderStatus() {
+    keepPins.checked=m.keepPinnedAwake();
+    const n=Array.from(gBrowser.tabs).filter(t=>t.hasAttribute("pending")).length;
+    status.textContent=n+" sleeping · "+(keepPins.checked?"Skipping pinned cards":"Including inactive pinned cards");
+  }
+  for (const node of [label,choices,pinRow,button,status,startup]) menu.insertBefore(node,next);
   menu.addEventListener("beforetoggle",e=>{
     if (e.newState!=="open") return;
     renderDelay();
     renderStartup();
-    const n=Array.from(gBrowser.tabs).filter(t=>t.hasAttribute("pending")).length;
-    status.textContent=n+" sleeping · Auto sleep skips visible cards and pins";
+    renderStatus();
   });
   const toast=m.el(document.documentElement,"div");
   toast.id="sleep-result";

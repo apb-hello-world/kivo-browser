@@ -33,6 +33,17 @@ try {
     if (!$source.Contains($anchor)) {throw "Upstream hook changed in $path"}
     [IO.File]::WriteAllText($full,$source.Replace($anchor,$line + "`n" + $anchor))
   }
+  # Register before the first browser window. Glean can retry a report
+  # queued by an earlier version before any window loads.
+  Add-FlyHook 'browser/components/BrowserGlue.sys.mjs' '    let os = Services.obs;' '    if (Services.appinfo.name === "Kivo") {
+      ChromeUtils.importESModule("chrome://browser/content/KivoUsage.sys.mjs");
+    }'
+  # The beta notice already explains playback. Keep Gecko's CDM installation,
+  # preferences and playback indicator intact, but omit conflicting retry prompts.
+  Add-FlyHook 'browser/actors/EncryptedMediaParent.sys.mjs' '    let notificationId;' '    if (browser.hasAttribute("data-kivo-playback-notice") &&
+        ["cdm-not-installed", "api-disabled", "cdm-disabled"].includes(status)) {
+      return;
+    }'
   # Mouse AppCommands go directly to BrowserCommands even when a page has no history.
   Add-FlyHook 'browser/base/content/browser-commands.js' '        gBrowser.goBack();' '        if (window.CardFlows?.library?.navigate(-1)) return;'
   Add-FlyHook 'browser/base/content/browser-commands.js' '        gBrowser.goForward();' '        if (window.CardFlows?.library?.navigate(1)) return;'
@@ -76,11 +87,11 @@ try {
             openWebLinkIn(window.CardFlows.startPage.customURL(), where, options);
             return;
           }'
-  foreach ($file in "float.js","FloatHotkey.sys.mjs","KivoUpdate.sys.mjs","undo.js","library.js","library.css","LibraryStore.sys.mjs","notes.js","notes.css","peek.js","canvas-layout.js","connections.js","navigation.js","extension-recovery.js","workspaces.js","card-history.js","fly-settings.js","settings-search.js","card-settings.js","card-settings.css","card-menu.js","card-tools.js","card-tools.css","close-card.js","sleep.js","palette.js","palette.css","card-diagnostics.js","card-diagnostics.xhtml","card-diagnostics.css") {
+  foreach ($file in "float.js","FloatHotkey.sys.mjs","KivoUpdate.sys.mjs","KivoUsage.sys.mjs","undo.js","library.js","library.css","LibraryStore.sys.mjs","notes.js","notes.css","peek.js","canvas-layout.js","CanvasGeometry.sys.mjs","card-groups.js","card-groups.css","connections.js","navigation.js","extension-recovery.js","workspaces.js","card-history.js","fly-settings.js","settings-search.js","card-settings.js","card-settings.css","card-menu.js","card-tools.js","card-tools.css","close-card.js","sleep.js","palette.js","palette.css","card-diagnostics.js","card-diagnostics.xhtml","card-diagnostics.css","playback-notice.js","playback-notice.css") {
     Copy-KivoAsset $file
     Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' "        content/browser/$file (content/$file)"
   }
-  foreach ($actor in "CardInputChild.sys.mjs","CardInputParent.sys.mjs","KivoStore.sys.mjs","LibrarySync.sys.mjs","kivo-storage.js","kivo-backup.js","files.js","sync-options.js","cloud-devices.js","vault-backups.js","opaque-worker.js","cloud-account.js","kivo-sync.js") {
+  foreach ($actor in "CardInputChild.sys.mjs","CardInputParent.sys.mjs","KivoStore.sys.mjs","NoteHistory.sys.mjs","SyncMerge.sys.mjs","LibrarySync.sys.mjs","kivo-storage.js","kivo-backup.js","files.js","sync-options.js","cloud-devices.js","vault-backups.js","opaque-worker.js","cloud-account.js","sync-review.js","kivo-sync.js") {
     Copy-KivoAsset $actor
     Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' "        content/browser/$actor (content/$actor)"
   }
@@ -260,7 +271,22 @@ try {
     python mach --no-interactive bootstrap --application-choice browser_artifact_mode --no-system-changes --no-agentic-tools
     if ($LASTEXITCODE) {throw "Bootstrap failed"}
   }
-  if ($Fast) {python mach build faster} else {python mach build}
+  if ($Fast) {
+    python mach build faster
+  } else {
+    # A single revision can have several different Mozilla artifacts.
+    $priorTask = $env:MOZ_ARTIFACT_TASK
+    try {
+      if (!$priorTask) {
+        $task = python -B ../packaging/check_gecko_inputs.py --windows-task .
+        if ($LASTEXITCODE -or !$task) { throw "Cannot resolve the reviewed Windows artifact" }
+        $env:MOZ_ARTIFACT_TASK = $task
+      }
+      python mach build
+    } finally {
+      $env:MOZ_ARTIFACT_TASK = $priorTask
+    }
+  }
   if ($LASTEXITCODE) {throw "Build failed"}
   & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /optimize+ /out:obj-fly\dist\bin\KivoMCP.exe ..\packaging\KivoMCP.cs
   if ($LASTEXITCODE) {throw "MCP bridge build failed"}

@@ -50,6 +50,8 @@ with ThreadingHTTPServer(('127.0.0.1',0),Site) as site, ThreadingHTTPServer(('12
     for server in (site,auth):
         threading.Thread(target=server.serve_forever,daemon=True).start()
     demo.SITES=[f"http://127.0.0.1:{site.server_port}/"]
+    # Model a returning user so the first-run tour cannot cover the toolbar.
+    demo.PREFS += 'user_pref("cardbrowser.firstFlight.v1",true);\n'
     with browser(Path(tmp)) as js:
         js("window.resizeTo(1400,900)")
         pin_test_action(js, Path(tmp))

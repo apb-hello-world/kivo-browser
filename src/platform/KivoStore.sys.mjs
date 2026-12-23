@@ -1,5 +1,6 @@
 // One owner per profile. Only plain Kivo data crosses the window boundary.
 import { Sqlite } from "resource://gre/modules/Sqlite.sys.mjs";
+import { boundedHistory, combinedHistory } from "chrome://browser/content/NoteHistory.sys.mjs";
 import { captureLibrary } from "chrome://browser/content/LibrarySync.sys.mjs";
 import { setTimeout, clearTimeout } from "resource://gre/modules/Timer.sys.mjs";
 
@@ -9,13 +10,21 @@ const copy = value => JSON.parse(JSON.stringify(value));
 const uuid = () => Services.uuid.generateUUID().toString().slice(1,-1);
 const listeners = new Set();
 let db, opening, current, dirty, timer, failure, pending = Promise.resolve();
+// The store owns the parsed snapshot. Windows only receive its immutable
+// string, also used for SQLite writes and Sync's concurrent edit checks.
+let currentData;
+function setWorkspace(raw) {
+  if (typeof raw !== "string") throw Error("Invalid workspace data");
+  current = check(JSON.parse(raw));
+  currentData = raw;
+}
 let syncState=null,writtenSync=null;
 let libraryTimer;
 Services.obs.addObserver(()=>{
   if(!current||!listeners.size||libraryTimer)return;
   libraryTimer=setTimeout(()=>{
     libraryTimer=null;
-    if(listeners.size)queue(()=>snapshot(JSON.stringify(current))).catch(()=>console.warn("Library snapshot deferred"));
+    if(listeners.size)queue(()=>snapshot(currentData)).catch(()=>console.warn("Library snapshot deferred"));
   },1000);
 },"kivo-library-snapshot-needed");
 const limits = () => Math.max(1, Math.min(100, Services.prefs.getIntPref("cardbrowser.snapshotCount", 10)));
@@ -173,7 +182,7 @@ async function flush() {
   clearTimeout(timer);
   timer=null;
   if (dirty) {
-    const data=JSON.stringify(check(current));
+    const data=currentData;
     const checkpoint=syncState;
     const removed=[...discarded];
     dirty=false;
@@ -224,12 +233,12 @@ async function open(initial) {
     check(JSON.parse(data));
     await db.execute("UPDATE workspace SET id=1 WHERE id=0");
   }
-  current=check(JSON.parse(data));
+  setWorkspace(data);
   await snapshot(data);
 }
-function publish(source,next,remote=false) {
+function publish(source,raw,remote=false) {
   const previous=current;
-  current=copy(check(next));
+  setWorkspace(raw);
   if(!remote) Services.obs.notifyObservers(null,"kivo-workspace-edited");
   if(previous.notes.length>current.notes.length){
     const used=new Set(current.notes.map(n=>n.asset?.hash));
@@ -238,11 +247,12 @@ function publish(source,next,remote=false) {
   }
   for (const listener of listeners) {
     if (listener!==source) {
-      try {listener(JSON.stringify(current),false,remote);} catch(error) {console.error(error);}
+      try {listener(currentData,false,remote);} catch(error) {console.error(error);}
     }
   }
 }
-// Per-profile undo points. Never include these in workspace, sync or backup payloads.
+// Keep revisions outside workspace snapshots and the live note conflict clock.
+let historyGeneration=0;
 const revisionsDir=PathUtils.join(PathUtils.profileDir,"kivo-note-history");
 function revisionsFile(id){
   if(!/^[a-zA-Z0-9_-]{1,128}$/.test(id))throw Error("Invalid note ID");
@@ -255,7 +265,47 @@ async function readRevisions(path){
     typeof r.body==="string" && Number.isFinite(r.time)))throw Error("Invalid note history");
   return rows;
 }
+async function writeHistory(file,rows){
+  await IOUtils.makeDirectory(revisionsDir,{permissions:0o700});
+  await IOUtils.writeJSON(file,rows,{tmpPath:file+".tmp",flush:true});
+  historyGeneration++;
+}
+function sharedNotes(){
+  const spaces=new Set(current.spaces.filter(w=>!w.localOnly).map(w=>w.id));
+  return new Set(current.notes.filter(n=>!n.asset&&spaces.has(n.space)&&/^[a-zA-Z0-9_-]{1,128}$/.test(n.id)).map(n=>n.id));
+}
 export const KivoStore = {
+  get historyGeneration(){return historyGeneration;},
+  syncHistories(incoming){
+    return queue(async()=>{
+      const merged=new Map();
+      // Most notes have no revisions. List the directory once on the same
+      // queue as history writes, and only open files for eligible notes.
+      const eligible=sharedNotes();
+      const files=await IOUtils.getChildren(revisionsDir,{ignoreAbsent:true});
+      const names=new Set(files.map(path=>PathUtils.filename(path)));
+      for(const id of eligible){
+        if(!names.has(id+".json"))continue;
+        const local=await readRevisions(revisionsFile(id));
+        const rows=combinedHistory(local,incoming.get(id)||[]);
+        if(rows.length)merged.set(id,rows);
+      }
+      // New notes may only exist remotely until applySync.
+      for(const [id,remote] of incoming)if(!merged.has(id))merged.set(id,combinedHistory([],remote));
+      return merged;
+    });
+  },
+  importHistories(incoming){
+    return queue(async()=>{
+      const eligible=sharedNotes();
+      for(const [id,remote] of incoming){
+        if(!eligible.has(id))continue;
+        const file=revisionsFile(id),local=await readRevisions(file);
+        const rows=combinedHistory(local,remote);
+        if(JSON.stringify(local)!==JSON.stringify(rows))await writeHistory(file,rows);
+      }
+    });
+  },
   noteVersions(id){return queue(()=>readRevisions(revisionsFile(id)));},
   rememberNote(id,title,body){
     const time=Date.now();
@@ -264,23 +314,17 @@ export const KivoStore = {
       const rows=await readRevisions(file);
       if(rows[0]?.body===body && rows[0].title===title)return;
       rows.unshift({title,body,time});
-      let size=0;
-      for(let i=0;i<rows.length;i++){
-        size+=rows[i].body.length+rows[i].title.length;
-        if(i===30 || (i && size>2000000)){rows.length=i;break;}
-      }
-      await IOUtils.makeDirectory(revisionsDir,{permissions:0o700});
-      await IOUtils.writeJSON(file,rows,{tmpPath:file+".tmp",flush:true});
+      await writeHistory(file,boundedHistory(rows));
     });
   },
   forgetNote(id){
-    return queue(()=>IOUtils.remove(revisionsFile(id),{ignoreAbsent:true}));
+    return queue(async()=>{await IOUtils.remove(revisionsFile(id),{ignoreAbsent:true});historyGeneration++;});
   },
   get syncState(){return syncState;},
-  validateSync(raw){check(JSON.parse(raw));},
+  validateWorkspace(raw){return check(JSON.parse(raw));},
   async applySync(expected,raw,checkpoint){
-    if(JSON.stringify(current)!==expected) throw Error("Workspace changed during sync");
-    if(raw!==expected) publish(null,JSON.parse(raw),true);
+    if(currentData!==expected) throw Error("Workspace changed during sync");
+    if(raw!==expected) publish(null,raw,true);
     syncState=checkpoint;
     schedule();
     await flush();
@@ -296,33 +340,33 @@ export const KivoStore = {
     opening ??= open(state);
     await opening;
     listeners.add(receive);
-    return JSON.stringify(current);
+    return currentData;
   },
   disconnect(receive) {listeners.delete(receive);},
-  get data() {return JSON.stringify(current);},
+  get data() {return currentData;},
   get error() {return failure;},
   update(receive,state) {
     if (!listeners.has(receive)) return;
-    publish(receive,JSON.parse(state));
+    publish(receive,state);
     schedule();
   },
   flush, snapshots,
   async snapshot() {
     await flush();
-    await queue(()=>snapshot(JSON.stringify(current),true));
+    await queue(()=>snapshot(currentData,true));
   },
   async recover(data) {
     await flush();
     const next=merge(current,JSON.parse(data),true);
-    const before=current;
+    const before=current, beforeData=currentData;
     await queue(async()=>{
-      await snapshot(JSON.stringify(before),true);
+      await snapshot(beforeData,true);
       if (current!==before) throw Error("Workspace changed during recovery");
       await db.executeTransaction(async()=>{
         await db.execute("UPDATE workspace SET data=:data WHERE id=1",{data:JSON.stringify(next)});
         if (current!==before) throw Error("Workspace changed during recovery");
       });
-      publish(null,current===before?next:merge(current,JSON.parse(data),true));
+      publish(null,JSON.stringify(current===before?next:merge(current,JSON.parse(data),true)));
       schedule();
     });
   }

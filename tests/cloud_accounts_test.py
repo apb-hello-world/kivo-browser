@@ -1,8 +1,13 @@
 """Real Kivo chrome and disposable local Cloud service. Pass a Cloud checkout."""
 import sys, json, os, tempfile, threading, subprocess
+from contextlib import contextmanager
 from pathlib import Path
 from wsgiref.simple_server import make_server, WSGIRequestHandler
 from storage_test import browser, demo, run, wait
+if not __debug__:
+    raise RuntimeError("Assertions required for disposable Cloud profiles")
+for setting in ("KIVO_MFA_KEY_FILE", "KIVO_FIRST_RUN", "KIVO_BACKUPS", "KIVO_BUILD_VERSION"):
+    os.environ.pop(setting, None)
 sys.path.insert(0, str(Path(sys.argv[1]).resolve()))
 import cloud
 
@@ -18,6 +23,31 @@ password="only a test password"
 ready="q('.sync-state').textContent==='In sync'"
 def cli(*args):
     return subprocess.check_output([sys.executable,cloud.__file__,*args],text=True).strip()
+
+@contextmanager
+def cloud_browser(name):
+    # Profile teardown alone leaves remembered test keys in the OS key store.
+    profile=root/name
+    assert profile.parent == root and not profile.exists()
+    with browser(profile) as js:
+        assert Path(js("return PathUtils.profileDir")).samefile(profile)
+        try:
+            yield js
+        finally:
+            run(js, """
+              const store=Cc["@mozilla.org/security/oskeystore;1"].getService(Ci.nsIOSKeyStore);
+              const branch=Services.prefs.getBranch("kivo.localSync.");
+              const labels=branch.getChildList("Kivo Sync ").filter(
+                key=>/^Kivo Sync [a-f0-9-]{36} [a-f0-9-]{36}$/.test(key));
+              for(const key of branch.getChildList("cloud."+encodeURIComponent("https://cloud.example.invalid/v1/"))){
+                const {label}=JSON.parse(branch.getStringPref(key));
+                if(/^Kivo Cloud [a-f0-9-]{36}$/.test(label))labels.push(label);
+              }
+              for(const label of labels){
+                if(await store.asyncSecretAvailable(label))await store.asyncDeleteSecret(label);
+                if(await store.asyncSecretAvailable(label))throw Error("Test key cleanup failed");
+              }
+            """)
 
 def init(js):
     js("""window.q=s=>document.querySelector(s);q('#sync-indicator').click();
@@ -144,7 +174,7 @@ def test(a,b,c):
     wait(c,ready)
     assert run(c,"const a=m.files.unique(JSON.parse(m.database.data))[0];return new TextDecoder().decode(await m.files.read(a))==='recovery payload'")
     print("PASS old key denied, reset, old password denied, attachment preserved")
-    with browser(root/"fresh") as fresh:
+    with cloud_browser("fresh") as fresh:
         init(fresh)
         fresh("clickText('Sign in to Kivo Cloud')")
         form(fresh,"member","new test password")
@@ -517,7 +547,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
     cloud.initialize()
     with make_server("127.0.0.1",0,cloud.app,handler_class=Quiet) as server:
         threading.Thread(target=server.serve_forever,daemon=True).start()
-        with browser(root/"a") as a,browser(root/"b") as b,browser(root/"c") as c:
+        with cloud_browser("a") as a,cloud_browser("b") as b,cloud_browser("c") as c:
             try:(test_install if "--install" in sys.argv else test_factors if "--factors" in sys.argv else test)(a,b,c)
             except Exception:
                 for js in a,b,c:print(js("return [m.folderSync.status,document.querySelector('#sync-review h2,#sync-password h2')?.textContent]"))

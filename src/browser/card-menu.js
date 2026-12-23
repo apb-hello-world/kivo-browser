@@ -3,6 +3,15 @@
   const m=window.CardFlows;
   const {el,action}=m;
   window.addEventListener("contextmenu",event=>{
+    if(event.altKey&&m.ready&&gBrowser.tabpanels.parentElement.contains(event.target)&&
+       !event.target.closest?.("#pins-sidebar,dialog,input,textarea,[contenteditable],#fly,#kivo-library")){
+      event.preventDefault();event.stopImmediatePropagation();
+      // macOS also sends contextmenu during a Control-click. Keep Option
+      // available for panning while the user releases the zoom modifier.
+      if(m.dragging() || (Services.appinfo.OS==="Darwin" && event.ctrlKey))return;
+      m.quickFlows(event);return;
+    }
+    if(event.target.closest?.(".cg-row,.cg-note,.cg-frame"))return;
     const sidebar=event.target.closest?.("#pins-sidebar");
     const overview=event.target.closest?.("#fly .flow > .label")?.parentElement;
     const heading=overview||event.target.closest?.(".side-flow-heading")?.querySelector(".side-flow");
@@ -158,7 +167,7 @@
       },settings),String(visits.length),true);
     }
     const glyphs={
-      float:"out","float-copy":"page",send:"send",fit:"expand",sleep:"clock",wake:"play",pin:"pin",library:"bookmark",note:"note",attach:"folder",
+      "new-group":"folder","card-group":"folder",float:"out","float-copy":"page",send:"send",fit:"expand",sleep:"clock",wake:"play",pin:"pin",library:"bookmark",note:"note",attach:"folder",
       connections:"route",move:"out",group:"grid",duplicate:"page",layout:"rows",settings:"settings",
       close:"x",delete:"trash",new:"plus",overview:"flow",canvas:"grid",save:"bookmark",default:"check",
       fold:"down",rename:"edit",pause:"pause",resume:"play",history:"reset",clear:"trash",import:"download",export:"out"
@@ -188,6 +197,8 @@
       });
     }
     function flowMenu(){
+      item("fit","Fit flow on canvas",()=>m.cardGroups.fitFlow(flow));
+      item("new-group","New group...",()=>m.cardGroups.editor(flow));
       item("float","Open flow in Float",()=>m.floatFlow(flow));
       el(box,"hr");
       const folded=heading.getAttribute("aria-expanded")==="false";
@@ -256,6 +267,7 @@
         form.onsubmit=e=>{e.preventDefault();apply(name.value.trim());};
         if(!group&&m.aliases.has(tab))item("reset-name","Use page title",()=>m.nameCard(tab,""));
       }),"",true);
+      item("card-group","Move to group...",()=>m.cardGroups.membership(tab,target));
       if(m.canFloatLive(tab))item("float","Open live in Float",()=>m.floatLive(tab));
       if(m.canFloatPage(tab))item("float-copy","Open independent copy in Float",()=>m.floatPage(tab));
       const whole=group && (tile || m.members(tab).every(t=>t.hasAttribute("pending")));

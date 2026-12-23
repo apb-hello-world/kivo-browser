@@ -1,5 +1,7 @@
 // Edges use SessionStore page IDs. Project onto split cards only for display.
 (() => {
+  const { reachablePorts, portAt } =
+    ChromeUtils.importESModule("chrome://browser/content/CanvasGeometry.sys.mjs");
   const m=window.CardFlows,{el,action,links,identity,representative:rep}=m;
   const prefs=Services.prefs, host=gBrowser.tabpanels.parentElement;
   const name=t=>m.group(t)?.name||t.label||"New card";
@@ -186,35 +188,49 @@
     const mid=(end[axis(!v)]+end[size(!v)]+other[axis(!v)])/2;
     return trace(line,a,b,[run(v,center(a,v)),run(!v,mid),run(v,center(b,v))]);
   }
-  function route(a,b,boxes,line){
-    const ax=a.x+a.w/2,ay=a.y+a.h/2,bx=b.x+b.w/2,by=b.y+b.h/2;
-    const obstacles=boxes.filter(p=>p!==a && p!==b);
+  const clearances=[18,10,5,2];
+  // A vertical channel can detour arbitrarily far left or right, but the
+  // whole path stays within the two cards' combined vertical span. The
+  // horizontal case is symmetric. Allow for the widest clearance we try.
+  function obstaclesInSpan(a,b,boxes,vertical){
+    const axis=vertical?"y":"x",size=vertical?"h":"w";
+    const low=Math.min(a[axis],b[axis])-clearances[0];
+    const high=Math.max(a[axis]+a[size],b[axis]+b[size])+clearances[0];
+    return boxes.filter(p=>p!==a && p!==b && p[axis]<=high && p[axis]+p[size]>=low);
+  }
+  function route(a,b,boxes,line,channels){
     if(viewState && line.bend) return trace(line,a,b,decode(line,a,b));
+    const ax=a.x+a.w/2,ay=a.y+a.h/2,bx=b.x+b.w/2,by=b.y+b.h/2;
     const verticalFirst=Math.abs(ay-by)>Math.abs(ax-bx);
+    const primary=obstaclesInSpan(a,b,boxes,verticalFirst);
+    let secondary;
 
     const blocked=(x,y,u,v,list,pad)=>list.some(p=>Math.min(x,u)<p.x+p.w+pad && Math.max(x,u)>p.x-pad &&
       Math.min(y,v)<p.y+p.h+pad && Math.max(y,v)>p.y-pad);
     // Prefer a wide channel. Relax clearance only for tightly packed cards.
-    for(const pad of [18,10,5,2]){
-      if(!blocked(ax,ay,bx,by,obstacles,pad)) return direct(line,a,b);
+    for(const pad of clearances){
+      if(!blocked(ax,ay,bx,by,primary,pad)) return direct(line,a,b);
       for(const vertical of [verticalFirst,!verticalFirst]){
-        const [x,y,u,v]=vertical?[ax,ay,bx,by]:[ay,ax,by,bx];
-        const size=vertical?"w":"h",axis=vertical?"x":"y",cross=vertical?"h":"w";
+        const obstacles=vertical===verticalFirst?primary:(secondary??=obstaclesInSpan(a,b,boxes,vertical));
+        const [x,u]=vertical?[ax,bx]:[ay,by];
+        const size=vertical?"w":"h",axis=vertical?"x":"y";
         const point=(i,j)=>vertical?[i,j]:[j,i];
-        const routes=
-          [...new Set(boxes.flatMap(r=>[r[axis]-pad,r[axis]+r[size]+pad]))]
-            .sort((l,r)=>Math.abs(l-x)+Math.abs(l-u)-Math.abs(r-x)-Math.abs(r-u));
-        // Slide the port along the edge if a neighbor blocks the midpoint.
-        function port(r,i,j,k){
-          for(const offset of [0,.25,-.25,.4,-.4]){
-            const p=j+offset*r[cross];
-            if(!blocked(...point(i,p),...point(k,p),obstacles,pad)) return p;
-          }
-          return null;
+        const starts=reachablePorts(a,vertical,obstacles,pad);
+        if(!starts.length) continue;
+        const ends=reachablePorts(b,vertical,obstacles,pad);
+        if(!ends.length) continue;
+        // Edges in this draw share the same obstacles. Keep the original
+        // candidate order for ties when sorting for each pair of endpoints.
+        const key=axis+pad;
+        let candidates=channels?.get(key);
+        if(!candidates){
+          candidates=[...new Set(boxes.flatMap(r=>[r[axis]-pad,r[axis]+r[size]+pad]))];
+          channels?.set(key,candidates);
         }
+        const routes=candidates.toSorted((l,r)=>Math.abs(l-x)+Math.abs(l-u)-Math.abs(r-x)-Math.abs(r-u));
         for(const k of routes){
           if(Math.abs(k-x)<a[size]/2+pad || Math.abs(k-u)<b[size]/2+pad) continue;
-          const start=port(a,x,y,k),end=port(b,u,v,k);
+          const start=portAt(starts,k),end=portAt(ends,k);
           if(start==null || end==null || blocked(...point(k,start),...point(k,end),obstacles,pad)) continue;
           return trace(line,a,b,[run(!vertical,start),run(vertical,k),run(!vertical,end)],Math.min(15,pad));
         }
@@ -222,8 +238,8 @@
     }
     return direct(line,a,b);
   }
-  function drawLine(line,a,b,boxes){
-    const d=route(a,b,boxes,line);
+  function drawLine(line,a,b,boxes,channels){
+    const d=route(a,b,boxes,line,channels);
     line.path.setAttribute("d",d);
     line.hit=new Path2D(d);
   }
@@ -496,8 +512,8 @@
     routeFrame=0;
     pendingMove=null;
     if (!lines.length) return;
-    const boxes=[...rects.values()];
-    for (const line of lines) drawLine(line,rects.get(line.e.from),rects.get(line.e.to),boxes);
+    const boxes=[...rects.values()],channels=new Map();
+    for (const line of lines) drawLine(line,rects.get(line.e.from),rects.get(line.e.to),boxes,channels);
   };
   m.drawLines=(entries,view)=>{
     if(adjust) finishBend(false);
@@ -508,9 +524,10 @@
       const z=view.zoom;
       rects.set(n,{x:(n.x-view.x)*z,y:(n.y-view.y)*z,w:n.w*z,h:n.h*z});
     }
+    m.cardGroups.projectLines(rects,view);
     paths.style.removeProperty("translate");
     const edges=prefs.getBoolPref("cardbrowser.showConnections",true)&&rects.size?
-      graph().edges.concat(view?m.noteEdges(graph()):[]).filter(e=>rects.has(e.from)&&rects.has(e.to)):[];
+      graph().edges.concat(view?m.noteEdges(graph()):[]).filter(e=>rects.has(e.from)&&rects.has(e.to)&&rects.get(e.from)!==rects.get(e.to)):[];
     if (edges.length!==lines.length || edges.some((e,i)=>e!==lines[i].e)) {
       paths.replaceChildren();
       lines=edges.map(e=>{
@@ -648,49 +665,125 @@
   const side=document.getElementById.bind(document);
   const collapsed=()=>m.activeSpace().folded??=[];
   const key=t=>identity(m.members(t)[0]);
-  let dragTab,drop,lastActive;
-  function clearDrop() {
-    if (drop) delete drop.dataset.drop;
-    drop=null;
+  let lastActive,drag;
+  // A page title can change between the press and the first five pixels
+  // of movement. Keep the original row mounted through that interval too.
+  m.draggingSidebar=()=>!!drag;
+  function visibleParent(card){
+    const parent=graph().parent.get(card);
+    return parent&&m.find(parent)===m.find(card)&&
+      m.cardGroups.groupOf(parent)===m.cardGroups.groupOf(card)?parent:null;
   }
-  function destination(row,flow,t=null) {
-    const zone=e=>{
-      if (!t) return "flow";
-      const r=row.getBoundingClientRect(),p=(e.clientY-r.top)/r.height;
-      return p<.27?"before":p>.73?"after":"child";
-    };
-    row.ondragover=e=>{
-      if (!dragTab || dragTab===t || !e.dataTransfer.types.includes("application/x-kivo-card")) return;
-      const kind=zone(e);
-      if (kind==="child" && graph().cycle(t,dragTab)) return;
-      e.preventDefault();e.dataTransfer.dropEffect="move";
-      clearDrop();drop=row;row.dataset.drop=kind;
-    };
-    row.ondragleave=clearDrop;
-    row.ondrop=e=>{
-      clearDrop();
-      const source=dragTab,kind=zone(e);
-      if (!source || source===t || !graph().cards.includes(source) || !e.dataTransfer.types.includes("application/x-kivo-card")) return;
-      e.preventDefault();e.stopPropagation();
-      dragTab=null;
-      if (kind==="child") {
-        if (!connect(t,source,true,false)) return;
-        expand(key(t));
-      } else if (t) {
-        const p=graph().parent.get(t);
-        if (p && !connect(p,source,true,false)) return;
-        if (!p) for(const page of m.members(source)) if (links.has(page)) delete links.get(page).parent;
+  function placeRow(source,t,kind){
+    const groups=m.cardGroups,group=groups.groupOf(t);
+    if(group&&kind!=="child")return groups.reorder(group,source,t,kind==="after");
+    const flow=m.find(t);
+    if(!flow||!m.flows.includes(flow))return;
+    if(kind==="child"){
+      if(!connect(t,source,true,false))return;
+      expand(key(t));
+    }else{
+      const index=flow.tabs.indexOf(m.members(t).at(-1))+1;
+      const before=kind==="before"?t:flow.tabs.slice(index).find(c=>!m.members(source).includes(c))??null;
+      if(groups.groupOf(source))return groups.toFlow(flow,[{t:source}],before);
+      const from=visibleParent(source),to=visibleParent(t);
+      if(from!==to){
+        if(to&&!connect(to,source,true,false))return;
+        if(!to)for(const page of m.members(source))if(links.has(page))delete links.get(page).parent;
       }
-      const index=t?flow.tabs.indexOf(m.members(t).at(-1))+1:0;
-      const before=kind==="before"?t:kind==="after"?flow.tabs.slice(index).find(c=>!m.members(source).includes(c)):null;
-      if (kind!=="child") {
-        m.insert(source,flow,before,false);
-        if (source===gBrowser.selectedTab) flow.last=source;
-      }
-      expand(flow.id);
-      commit();
-    };
+      m.freezeLayout(m.board());
+      m.insert(source,flow,before,false);
+      if(source===gBrowser.selectedTab)flow.last=source;
+    }
+    expand(flow.id);
+    commit();
   }
+  // Keep internal drag state in the browser window. No native transfer
+  // or user-provided drag payload is needed to move a sidebar item.
+  function previewRow(e){
+    const {source,box}=drag;
+    const groups=m.cardGroups;
+    cancelAnimationFrame(drag.frame);
+    drag.marker?.removeAttribute("data-drop");
+    drag.marker=null;
+    groups.drop(null);
+    const hit=document.elementFromPoint(e.clientX,e.clientY);
+    const list=hit?.closest("#pins-sidebar .side-list");
+    if(list&&e.type!=="pointerup"){
+      const r=list.getBoundingClientRect();
+      const step=e.clientY<r.top+18?-7:e.clientY>r.bottom-18?7:0;
+      if(step&&(step<0?list.scrollTop>0:list.scrollTop<list.scrollHeight-list.clientHeight)){
+        drag.frame=requestAnimationFrame(()=>{
+          list.scrollTop+=step;
+          previewRow(e);
+        });
+      }
+    }
+    const row=hit?.closest(".home-card,.cg-note");
+    const anchor=row?.cardTab||row?.noteItem;
+    if(anchor===source)return;
+    const folder=groups.groupOf(anchor);
+    if(!anchor||(folder&&groups.groupOf(source)!==folder)||(!folder&&!source.localName)){
+      groups.hover(e,[box]);
+      return;
+    }
+    const r=row.getBoundingClientRect();
+    const child=e.shiftKey&&source.localName&&anchor.localName;
+    if(child&&graph().cycle(anchor,source))return;
+    const kind=child?"child":e.clientY<r.top+r.height/2?"before":"after";
+    row.dataset.drop=kind;
+    Object.assign(drag,{marker:row,anchor,kind});
+  }
+  function finishRow(e){
+    if(!drag||(e.pointerId!=null&&e.pointerId!==drag.id))return;
+    const d=drag;
+    const apply=d.active&&e.type==="pointerup"&&d.link.isConnected&&
+      (d.source.localName?graph().cards.includes(d.source):m.noteBoxes().includes(d.source));
+    if(apply)previewRow(e);
+    drag=null;
+    if(!d.active){
+      if(d.link.hasPointerCapture(d.id))d.link.releasePointerCapture(d.id);
+      return;
+    }
+    cancelAnimationFrame(d.frame);
+    d.marker?.removeAttribute("data-drop");
+    d.link.removeAttribute("data-moving");
+    if(d.link.hasPointerCapture(d.id))d.link.releasePointerCapture(d.id);
+    if(apply&&d.marker)placeRow(d.source,d.anchor,d.kind);
+    else m.cardGroups.drop(apply?[d.box]:null,e);
+    m.refreshSidebar();
+  }
+  m.wireSidebarDrag=(link,source)=>{
+    link.draggable=false;
+    link.ondragstart=e=>e.preventDefault();
+    link.onpointerdown=e=>{
+      if(e.button||!e.isPrimary||drag)return;
+      link.suppressClick=false;
+      link.setPointerCapture(e.pointerId);
+      drag={link,source,id:e.pointerId,x:e.clientX,y:e.clientY};
+    };
+    link.onlostpointercapture=e=>{if(drag?.link===link)finishRow(e);};
+    link.addEventListener("click",e=>{
+      if(link.suppressClick&&e.detail){e.preventDefault();e.stopImmediatePropagation();}
+    },true);
+  };
+  window.addEventListener("pointermove",e=>{
+    const d=drag;
+    if(!d||d.id!==e.pointerId)return;
+    if(!d.active){
+      if(Math.hypot(e.clientX-d.x,e.clientY-d.y)<5)return;
+      if(!d.link.isConnected||!(e.buttons&1))return finishRow(e);
+      d.box=d.source.localName?m.board().find(b=>b.t===d.source):m.cardGroups.item(d.source);
+      if(!d.box)return finishRow(e);
+      d.active=d.link.suppressClick=true;
+      d.link.setAttribute("data-moving","");
+    }
+    previewRow(e);
+  },true);
+  for(const type of ["pointerup","pointercancel","deactivate"])window.addEventListener(type,finishRow,true);
+  window.addEventListener("keydown",e=>{
+    if(drag?.active&&e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();finishRow(e);}
+  },true);
   function expand(id) {
     const list=collapsed(),i=list.indexOf(id);
     if (i!==-1) list.splice(i,1);
@@ -719,7 +812,7 @@
     function card(t,parent,reference=null) {
       const f=m.find(t),id=key(t),bundle=m.group(t);
       // A pinned child has its own grid entry and its own branch at flow level.
-      const children=(g.children.get(t)||[]).filter(c=>!m.isPinned(c)),related=g.related.get(t)||[];
+      const children=(g.children.get(t)||[]).filter(c=>!m.isPinned(c)&&(m.find(c)!==m.find(t)||m.cardGroups.groupOf(c)===m.cardGroups.groupOf(t))),related=g.related.get(t)||[];
       const originOnly=!reference && m.isPinned(t);
       const expandable=!reference && (children.length||related.length||bundle);
       if (originOnly && !expandable) return;
@@ -743,7 +836,7 @@
         el(link,"span","From "+name(t));
         link.setAttribute("aria-label","From "+name(t));
       }
-      if (!reference) link.title+="\nDrag to a row center to set a parent, an edge to reorder, or a flow to move";
+      if (!reference) link.title+="\nDrag above or below a site to reorder · Shift-drag onto a site to make it the parent · Drag to a flow to move";
       link.setAttribute("aria-current",String(t===gBrowser.selectedTab));
       row.append(link);
       if (reference) {
@@ -759,14 +852,7 @@
           const incoming=el(link,"i","↙");
           incoming.title="Opened from "+name(origin)+" in "+m.find(origin).name;
         }
-        link.draggable=true;
-        link.ondragstart=e=>{
-          dragTab=t;
-          e.dataTransfer.setData("application/x-kivo-card","move");
-          e.dataTransfer.effectAllowed="move";
-        };
-        link.ondragend=()=>{dragTab=null;clearDrop();};
-        destination(row,f,t);
+        m.wireSidebarDrag(link,t);
       }
       const opts=action(row,"⋯",()=>openLinks(t,opts,reference),"tree-options");
       opts.title=reference?"Reference options":"Connections and branch actions";
@@ -820,29 +906,33 @@
       head.setAttribute("aria-expanded",String(!collapsed().includes(flow.id)));
       el(head,"span",flow.name);
       el(head,"small",tabs.filter(t=>!m.isPinned(t)).length);
-      destination(head,flow);
       const plus=action(heading,"",()=>{m.expandSideFlow(flow.id);m.newCard(flow);},"side-flow-add");
       plus.title="New card in "+flow.name;
       plus.setAttribute("aria-label",plus.title);
       if (collapsed().includes(flow.id)) continue;
-      for (const t of tabs) if (m.isPinned(t) || m.find(g.parent.get(t))!==flow) card(t,sidebar);
+      const root=(t,node)=>{
+        const from=g.parent.get(t);
+        if(m.isPinned(t)||m.find(from)!==flow||m.cardGroups.groupOf(from)!==m.cardGroups.groupOf(t))card(t,node);
+      };
+      m.cardGroups.sidebar(sidebar,flow,tabs,root);
+      for(const t of tabs)if(!m.cardGroups.groupOf(t))root(t,sidebar);
     }
     if (lastActive!==gBrowser.selectedTab) m.followCard();
   };
   m.followCard=()=>{
     const t=gBrowser.selectedTab,sidebar=side("pins-sidebar");
-    if (!t || !m.ready || sidebar.hidden || !m.flows.includes(m.find(t))) return;
+    if (!t || !m.ready || sidebar.hidden) return;
+    const flow=m.find(t);
+    if (!m.flows.includes(flow)) return;
     lastActive=t;
-    for (const h of sidebar.querySelectorAll(".side-flow")) h.toggleAttribute("data-active",h.flow===m.find(t));
+    const headings=Array.from(sidebar.querySelectorAll(".side-flow"));
+    for (const h of headings) h.toggleAttribute("data-active",h.flow===flow);
     if (m.isPinned(t) || !prefs.getBoolPref("cardbrowser.followCard",true) ||
-        !Array.from(sidebar.querySelectorAll(".side-flow")).some(h=>h.flow===m.find(t))) return;
+        !headings.some(h=>h.flow===flow)) return;
     const n=collapsed().length;
-    expand(m.find(t).id);
-    for (let p=graph().parent.get(t);p && m.find(p)===m.find(t);p=graph().parent.get(p)) expand(key(p));
+    expand(flow.id);
+    for (let p=graph().parent.get(t);p && m.find(p)===flow;p=graph().parent.get(p)) expand(key(p));
     if (n!==collapsed().length) {m.savePositions();m.refreshSidebar();}
     requestAnimationFrame(()=>sidebar.querySelector('.home-card [aria-current="true"]')?.scrollIntoView({block:"nearest"}));
   };
-  for (const type of ["dragend","drop","deactivate"]) window.addEventListener(type,()=>{dragTab=null;clearDrop();});
-  for (const event of ["TabBrowserDiscarded","SSTabRestored"])
-    gBrowser.tabContainer.addEventListener(event,()=>requestAnimationFrame(()=>m.refreshSidebar()));
 })();

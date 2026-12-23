@@ -1,47 +1,75 @@
-// Sweep publication and arrival orders through the actual pure merge code.
-// Integration coverage in sync_stress_test.py uses the encrypted folder.
-const fs=require("node:fs"),assert=require("node:assert/strict");
-const source=fs.readFileSync(require("node:path").join(__dirname,"../src/sync/kivo-sync.js"),"utf8");
-function part(from,to){
-  const start=source.indexOf(from),end=source.indexOf(to,start);
-  assert(start>=0 && end>start);
-  return source.slice(start,end);
+// Every draft must survive and converge to the same ID on every replica.
+// sync_stress_test.py covers the encrypted folder with actual browser profiles.
+const assert = require("node:assert/strict");
+
+function permutations(items) {
+  if (!items.length) return [[]];
+  return items.flatMap(item =>
+    permutations(items.filter(other => other !== item)).map(rest => [item, ...rest])
+  );
 }
-const merge=new Function("uuid","fail",part("const json=","const marker=")+
-  part("const covers=","const edit=")+part("function merge(","function duplicatePage(")+"return merge")(
-  /^[a-f0-9-]{36}$/,message=>{throw Error(message)});
-function permutations(items){
-  if(!items.length)return [[]];
-  return items.flatMap(x=>permutations(items.filter(y=>y!==x)).map(rest=>[x,...rest]));
+
+function draft(seed, writer) {
+  const id = "a".repeat(36);
+  return new Map([["note/" + id, {
+    writer,
+    clock: { [seed]: 1, [writer]: writer === seed ? 2 : 1 },
+    data: { id, x: 0, y: 0, title: "Note", body: writer[0] }
+  }]]);
 }
-let failures=0,count=0;
-for(const n of [3,4]){
-  const writers=Array.from({length:n},(_,i)=>String(i+1).repeat(36));
-  const orders=permutations(writers);
-  const key="note/"+"a".repeat(36);
-  const combine=(a,b)=>merge(a,b,null,new Set());
-  for(const seed of writers){
-    const draft=writer=>new Map([[key,{writer,clock:{[seed]:1,[writer]:writer===seed?2:1},
-      data:{id:key.slice(5),x:0,y:0,title:"Note",body:writer[0]}}]]);
-    for(const arrival of orders)for(const publish of orders){
-      const replicas=new Map(writers.map(w=>[w,draft(w)]));
-      const visible=new Map();
-      for(const w of publish){
-        for(const peer of arrival)if(visible.has(peer))combine(replicas.get(w),visible.get(peer));
-        visible.set(w,replicas.get(w));
-      }
-      for(const w of publish)for(const peer of arrival)combine(replicas.get(w),visible.get(peer));
-      const result=new Set();
-      let bad=false;
-      for(const map of replicas.values()){
-        const entries=[...map].map(([k,r])=>[k,r.data.body]).sort();
-        if(entries.map(e=>e[1]).sort().join("")!==writers.map(w=>w[0]).join(""))bad=true;
-        result.add(JSON.stringify(entries));
-      }
-      if(bad||result.size!==1)failures++;
-      count++;
+
+function checkSchedule(mergeRows, seed, writers, arrival, publish) {
+  const replicas = new Map(writers.map(writer => [writer, draft(seed, writer)]));
+  const visible = new Map();
+
+  function receive(writer) {
+    for (const peer of arrival) {
+      if (visible.has(peer)) mergeRows(replicas.get(writer), visible.get(peer), new Set());
     }
   }
+
+  // Each writer reads before publishing. Then everyone sees the whole set.
+  for (const writer of publish) {
+    receive(writer);
+    visible.set(writer, replicas.get(writer));
+  }
+  for (const writer of publish) receive(writer);
+
+  const expected = writers.map(writer => writer[0]).sort();
+  let first;
+  for (const replica of replicas.values()) {
+    const entries = [...replica].map(([key, row]) => [key, row.data.body]).sort();
+    assert.deepEqual(entries.map(([, body]) => body).sort(), expected, "Lost or duplicated draft");
+    if (first) assert.deepEqual(entries, first, "Different draft IDs across replicas");
+    first = entries;
+  }
 }
-console.log({count,failures});
-assert.equal(failures,0);
+
+async function main() {
+  const { mergeRows } = await import("../src/sync/SyncMerge.sys.mjs");
+  let count = 0;
+  for (const size of [3, 4]) {
+    const writers = Array.from({ length: size }, (_, i) => String(i + 1).repeat(36));
+    const orders = permutations(writers);
+    for (const seed of writers) {
+      for (const arrival of orders) {
+        for (const publish of orders) {
+          try {
+            checkSchedule(mergeRows, seed, writers, arrival, publish);
+          } catch (error) {
+            console.error({ seed, arrival, publish });
+            throw error;
+          }
+          count++;
+        }
+      }
+    }
+  }
+  assert.equal(count, 2412);
+  console.log("PASS", count, "merge schedules");
+}
+
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

@@ -193,6 +193,17 @@
   }
   m.confirmSync=confirmation;
   // Keep the label separate so hovering empty row space never highlights a control.
+  // Native select values can change without input events during Sync refresh
+  // and after a cancelled confirmation. Keep the width hint in sync too.
+  function measureSelection(field) {
+    field.parentElement.dataset.value = field.selectedOptions[0]?.textContent || "";
+  }
+
+  m.setDialogSelection = (field, value) => {
+    field.value = value;
+    measureSelection(field);
+  };
+
   m.dialogField=(parent,id,title,options)=>{
     const row=el(parent,"div",null,"dialog-field");
     el(row,"label",title).htmlFor=id;
@@ -207,7 +218,7 @@
       const path=document.createElementNS(svg.namespaceURI,"path");
       path.setAttribute("d","M6 9l6 6 6-6");
       svg.append(path);control.prepend(svg);
-      const resize=()=>control.dataset.value=field.selectedOptions[0]?.textContent||"";
+      const resize = () => measureSelection(field);
       field.addEventListener("input",resize);
       field.addEventListener("change",resize);
       queueMicrotask(resize);
@@ -393,10 +404,9 @@
     const take=id=>general.querySelector("#"+id);
     const startup=take("session-startup");
     general.prepend(startup);
-    const target=el(general,"label",null,"setting-line");
-    el(target,"span","Default flow for new cards");
-    const flowPicker=el(target,"select");
-    flowPicker.id="default-card-flow";
+    const flowPicker = m.dialogField(general, "default-card-flow", "Default flow for new cards", []);
+    const target = flowPicker.closest(".dialog-field");
+    target.classList.add("flow-destination");
     const hint=el(general,"small","External links use this destination when kept or opened directly, unless a routing rule matches.");
     const external=el(general,"label",null,"setting-line");
     el(external,"span","Open links from other apps in Kivo Float");
@@ -422,7 +432,7 @@
       for(const w of m.spaces) {
         for(const f of w.flows) el(flowPicker,"option",w.name+" / "+f.name).value=f.id;
       }
-      flowPicker.value=m.defaultFlow()?.id||"";
+      m.setDialogSelection(flowPicker, m.defaultFlow()?.id || "");
       flowPicker.disabled=PrivateBrowsingUtils.isWindowPrivate(window);
     }
     flowPicker.onchange=()=>{

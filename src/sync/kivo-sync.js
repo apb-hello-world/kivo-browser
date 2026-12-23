@@ -1,29 +1,15 @@
-// Preview 48.1, compatible with Preview 31 vaults. Each independent profile owns one encrypted replica. The folder
-// never contains a live SQLite database, Firefox session or plaintext manifest.
+// Each profile owns one encrypted replica. The folder never contains a
+// live SQLite database, Firefox session or plaintext manifest.
 (()=>{
   const m=window.CardFlows,db=m.database,{el,action}=m;
   const library=ChromeUtils.importESModule("chrome://browser/content/LibrarySync.sys.mjs");
   const id=()=>crypto.randomUUID(),uuid=/^[a-f0-9-]{36}$/;
   const encode=new TextEncoder(),decode=new TextDecoder("utf-8",{fatal:true});
   const json=JSON.stringify;
-  const canonical=v=>json(v,(_,x)=>x && typeof x==="object" && !Array.isArray(x)
-    ?Object.fromEntries(Object.keys(x).sort().map(k=>[k,x[k]])):x);
-  // Compare plain JSON without allocating sorted copies of every note and
-  // attachment descriptor. Missing optional properties serialize as undefined.
-  // Keep canonical encoding for deterministic ordering and decision tokens.
-  function same(a,b){
-    if(a===b)return true;
-    if(!a || !b || typeof a!=="object" || typeof b!=="object")return false;
-    if(Array.isArray(a)){
-      if(!Array.isArray(b)||a.length!==b.length)return false;
-      for(let i=0;i<a.length;i++)if(!same(a[i],b[i]))return false;
-      return true;
-    }
-    if(Array.isArray(b))return false;
-    for(const k of Object.keys(a))if(!same(a[k],Object.hasOwn(b,k)?b[k]:undefined))return false;
-    for(const k of Object.keys(b))if(!Object.hasOwn(a,k)&&b[k]!==undefined)return false;
-    return true;
-  }
+  const { canonical, same, mergeRows } =
+    ChromeUtils.importESModule("chrome://browser/content/SyncMerge.sys.mjs");
+  const { incomingHistories, publishedHistories } =
+    ChromeUtils.importESModule("chrome://browser/content/NoteHistory.sys.mjs");
   const marker="kivo-sync-31.vault";
   const signature=encode.encode("KIVOS31");
   const metaLimit=64*1024*1024;
@@ -38,12 +24,13 @@
   }
   const file=(folder,name)=>remote(folder)?folder+"/"+name:PathUtils.join(folder,name);
   const tagsByPath=new Map();
-  async function request(path,method="GET",body,optional=false,create=false){
+  async function request(path,method="GET",body,{optional=false,create=false,ifNoneMatch}={}){
     const endpoint=path.split("/").slice(0,5).join("/");
     if(!validEndpoint(endpoint)||path.includes(".."))fail("Invalid cloud path.");
     const headers={"X-Kivo-Storage":"1"};
     const token=await cloudToken(endpoint);
     if(token)headers.Authorization="Bearer "+token;
+    if(ifNoneMatch)headers["If-None-Match"]=ifNoneMatch;
     if(method==="PUT"){
       if(create)headers["If-None-Match"]="*";
       else{
@@ -57,26 +44,42 @@
         redirect:"error",referrerPolicy:"no-referrer",signal:AbortSignal.timeout(60000)});
     }catch{fail("Kivo Cloud is unreachable. Check your connection and the vault address.");}
     if(optional&&r.status===404)return null;
+    if(ifNoneMatch && r.status===304 && r.headers.get("ETag")===ifNoneMatch)return r;
     if(r.status===401)accessDenied(endpoint);
     if(r.status===507)fail("Cloud storage limit reached. Check your account quota before retrying.");
     if(r.status===412)fail("The cloud copy changed. Sync again before continuing.");
     if(!r.ok)fail("Kivo Cloud returned "+r.status+". Check access and available space.");
     return r;
   }
-  async function cloudBytes(path,limit){
-    const r=await request(path);
+  async function responseBytes(r,limit){
     const n=Number(r.headers.get("Content-Length"));
     if(!r.headers.has("Content-Length")||!Number.isSafeInteger(n)||n<0||n>limit||r.headers.has("Content-Encoding"))
       fail("Unexpected cloud object size.");
     const data=new Uint8Array(await r.arrayBuffer());
     if(data.length!==n)fail("Incomplete cloud object.");
-    if(r.headers.has("ETag"))tagsByPath.set(path,r.headers.get("ETag"));
     return data;
   }
-  async function listing(folder){
-    const rows=JSON.parse(decode.decode(await cloudBytes(folder+"/",8<<20)));
+  async function cloudBytes(path,limit,optional=false){
+    const r=await request(path,"GET",undefined,{optional});
+    if(!r)return null;
+    const data=await responseBytes(r,limit);
+    if(path.endsWith(".replica") || path.endsWith(".vault")){
+      if(r.headers.has("ETag"))tagsByPath.set(path,r.headers.get("ETag"));
+      else tagsByPath.delete(path);
+    }
+    return data;
+  }
+  async function listing(folder,session,conditional){
+    // Keep a single validated listing per unlocked session. Earlier servers
+    // omit the validator and always send a full listing.
+    const prior=conditional && session?.listing?.folder===folder ? session.listing : null;
+    const response=await request(folder+"/","GET",undefined,{ifNoneMatch:prior?.tag});
+    if(response.status===304)return prior.rows;
+    const rows=JSON.parse(decode.decode(await responseBytes(response,8<<20)));
     if(!Array.isArray(rows)||rows.some(([name,n,tag])=>!(/^[a-z0-9.-]+$/).test(name)||
         !Number.isSafeInteger(n)||!/^"[a-f0-9]{64}"$/.test(tag)))fail("Invalid cloud inventory.");
+    const tag=response.headers.get("ETag");
+    if(session)session.listing=/^"[a-f0-9]{64}"$/.test(tag)?{folder,tag,rows}:null;
     return rows;
   }
   async function namesIn(folder){
@@ -85,10 +88,10 @@
   }
   async function statOf(path){
     if(!remote(path))return IOUtils.stat(path);
-    const r=await request(path,"HEAD",undefined,true);
+    const r=await request(path,"HEAD",undefined,{optional:true});
     return r?{size:Number(r.headers.get("Content-Length")),tag:r.headers.get("ETag")}:{size:0};
   }
-  const exists=async path=>remote(path)?!!await request(path,"HEAD",undefined,true):IOUtils.exists(path);
+  const exists=async path=>remote(path)?!!await request(path,"HEAD",undefined,{optional:true}):IOUtils.exists(path);
   const discard=path=>remote(path)?request(path,"DELETE"):IOUtils.remove(path,{ignoreAbsent:true});
   // Device access and vault decryption are independent. Never sync either key.
   const credentialPref=url=>pref+"cloud."+encodeURIComponent(url);
@@ -263,7 +266,7 @@
     const original=db.data,source=s.folder;
     await db.applySync(original,original,json({...checkpoint(),folder:dest}));
     clearSecurityNotice();clearPairNotice();stopWatching();
-    Object.assign(s,{folder:dest,store,cache:new Map(),verified:new Set(),stable:null});
+    Object.assign(s,{folder:dest,store,cache:new Map(),verified:new Map(),stable:null});
     if(remote(source))await removeCredential(source);
     record("Storage switched · original retained");
     await pass(s);
@@ -279,6 +282,7 @@
   const fail=message=>{throw Object.assign(Error(message),{notice:message});};
   const retry="Workspace changed. Retrying on the next pass.";
   let session,busy=false,notice="",review,ui;
+  let extensionRevision=0;
   const windows=Services.appinfo.OS==="WINNT";
   const canRemember=windows||Services.appinfo.OS==="Darwin";
   const pref="kivo.localSync.";
@@ -331,7 +335,7 @@
     return bytes;
   }
   async function put(path,bytes,create=false){
-    if(remote(path))return request(path,"PUT",bytes,false,create);
+    if(remote(path))return request(path,"PUT",bytes,{create});
     const tmpPath=path+"."+id()+".tmp";
     try{
       await IOUtils.write(tmpPath,bytes,{flush:true});
@@ -516,7 +520,7 @@
     for(const e of state.history) if(!privateEvent(e)) records.set("event/"+(e.syncId||e.time+"-"+(e.token||e.title)),e);
     return {records,local,privateEvent,privateRoute,pages:pagesById,peers:[]};
   }
-  function materialize(state,rows,scope){
+  function materialize(state,rows,scope,original){
     const get=key=>rows.get(key)?.data;
     const spaces=new Map(),flows=new Map(),notes=[],bends=[],history=[];
     const sort=(key,list)=>{
@@ -545,17 +549,12 @@
       notes:notes.concat(state.notes.filter(n=>scope.local.has(n.space))),
       history:history.concat(state.history.filter(scope.privateEvent)).sort((a,b)=>b.time-a.time).slice(0,150),
       bends:bends.concat(state.bends.filter(scope.privateRoute))};
-    db.validateSync(json(result));
-    return result;
-  }
-  const covers=(a,b)=>Object.entries(b).every(([k,n])=>(a[k]||0)>=n);
-  function union(a,b){
-    const result={...a};
-    for(const [k,n] of Object.entries(b)){
-      if(!uuid.test(k)||!Number.isSafeInteger(n)||n<1) fail("Invalid sync revision.");
-      result[k]=Math.max(result[k]||0,n);
-    }
-    return result;
+    // Keep the exact validated workspace string for an unchanged merge.
+    // For a changed one, commit the same bytes that passed validation.
+    if(same(result,state))return {state,raw:original};
+    const raw=json(result);
+    db.validateWorkspace(raw);
+    return {state:result,raw};
   }
   const edit=(old,data,device)=>{
     const clock={...old?.clock};
@@ -618,49 +617,20 @@
     rows.set(key,copy);
     return true;
   }
-  function merge(rows,other,device,conflicts){
-    for(const [k,incoming] of other){
-      const own=rows.get(k);
-      const clock=union(own?.clock||{},incoming.clock);
-      if(!own || !covers(own.clock,incoming.clock) && covers(incoming.clock,own.clock)){
-        rows.set(k,incoming);continue;
+  function merge(rows, other, device, conflicts) {
+    mergeRows(rows, other, conflicts, (key, own, incoming, clock) => {
+      const item = own.data?.item || own.data || incoming.data?.item || incoming.data;
+      const label = item.title || item.name || "item";
+      const choice = decision(key, own, incoming,
+        `Both profiles changed “${label}”. Which version should sync?`);
+      if (choice === "both" && key.startsWith("page/") && own.data && incoming.data) {
+        duplicatePage(rows, incoming.data, device);
       }
-      if(covers(own.clock,incoming.clock) && !covers(incoming.clock,own.clock)) continue;
-      if(same(own.data,incoming.data)){rows.set(k,{...own,clock});continue;}
-      // Both changed. Preserve two drafts with a stable ID even if both devices
-      // discover the conflict before seeing the other's reconciliation.
-      const note=k.startsWith("note/") && own.data && incoming.data;
-      // An intermediate merge changes the clock, not the winning draft.
-      // Rank only the payload for notes so every merge order picks the same
-      // original. A third writer must never reuse a sibling's copy ID.
-      const rank=r=>canonical(note?r.data:r);
-      const [first,last]=rank(own)<rank(incoming)?[own,incoming]:[incoming,own];
-      if(note){
-        const n=last.data;
-        const newer=Object.entries(last.clock).sort().find(([d,v])=>v>(first.clock[d]||0));
-        if(!newer) fail("Duplicate profile identity. Connect a fresh profile.");
-        const suffix=uuid.test(last.writer)&&Object.hasOwn(last.clock,last.writer)
-          ?[last.writer,last.clock[last.writer]]:newer;
-        const copyId=n.id.slice(0,36)+"-"+suffix.join("-");
-        if(!rows.has("note/"+copyId)) rows.set("note/"+copyId,{...last,clock,conflictOf:k,displaced:true,data:{...n,id:copyId,
-          title:(n.title||"Untitled note")+" (conflict copy)",x:n.x+32,y:n.y+32}});
-        conflicts.add(copyId);
-        rows.set(k,{...first,clock});
-      }else if(k.startsWith("order/") || k.startsWith("event/") || k.startsWith("bend/")){
-        rows.set(k,{...first,clock});
-      }else{
-        const item=own.data?.item||own.data||incoming.data?.item||incoming.data;
-        const label=item.title||item.name||"item";
-        const choice=decision(k,own,incoming,"Both profiles changed “"+label+"”. Which version should sync?");
-        if(choice==="both" && k.startsWith("page/") && own.data && incoming.data){
-          duplicatePage(rows,incoming.data,device);
-        }
-        if(choice==="both"&&k.startsWith("place/")&&own.data?.url&&incoming.data?.url){
-          rows.set("place/"+library.newGuid(),edit(null,incoming.data,device));
-        }
-        rows.set(k,edit({clock},choice?own.data:incoming.data,device));
+      if (choice === "both" && key.startsWith("place/") && own.data?.url && incoming.data?.url) {
+        rows.set("place/" + library.newGuid(), edit(null, incoming.data, device));
       }
-    }
+      return edit({ clock }, choice ? own.data : incoming.data, device);
+    });
   }
 
   function duplicatePage(rows,data,device){
@@ -695,35 +665,43 @@
       if(!rows.get("space/"+w.id)?.data) rows.set("space/"+w.id,edit(rows.get("space/"+w.id),space,device));
     }
   }
-  async function attachments(s,rows){
+  async function attachments(s,rows,listed,checkLocal){
     const known=new Map();
-    const referenced=new Set();
+    const referenced=new Map();
     for(const {data,blob} of rows.values()) if(data?.asset && blob) known.set(data.asset.hash,blob);
     const total=[...rows.values()].filter(r=>r.data?.asset).length;
     let index=0;
     for(const [k,r] of rows){
       if(!k.startsWith("note/") || !r.data?.asset) continue;
       const a=r.data.asset;
+      m.files.validateAsset(a);
       r.blob??=known.get(a.hash)||id();
       if(!uuid.test(r.blob)) fail("Invalid attachment identifier.");
       const name=r.blob+".asset",path=file(s.store,name);
       index++;
-      referenced.add(name);
-      if(!s.verified.has(name)){
-        const present=await exists(path);
+      const cached=s.verified.get(name);
+      if(cached && (cached.hash!==a.hash || cached.size!==a.size+28))fail("Attachment verification failed.");
+      if(!cached || (checkLocal && !referenced.has(name) && !await m.files.verifiedLocal(a))){
+        const present=listed ? listed.has(name) : await exists(path);
         progress=(present?"Checking file ":"Uploading file ")+index+" of "+total;
         render();
+        let tag;
         if(present){
-          const bytes=await crypt(s.key,s.vault+"/"+name,await read(path,m.files.limit+28),false);
-          if(await m.files.store(bytes,a.hash)!==a.hash) fail("Attachment verification failed.");
+          const encrypted=await read(path,a.size+28);
+          if(encrypted.length!==a.size+28)fail("Attachment verification failed.");
+          const bytes=await crypt(s.key,s.vault+"/"+name,encrypted,false);
+          await m.files.store(bytes,a.hash);
+          tag=listed?.get(name)?.tag;
         }else{
           let bytes;
           try{bytes=await m.files.read(a);}catch{fail("An attachment is missing. Let the other profile finish uploading, then retry.");}
           await verifyFolder(s);
-          await put(path,await crypt(s.key,s.vault+"/"+name,bytes,true),true);
+          const response=await put(path,await crypt(s.key,s.vault+"/"+name,bytes,true),true);
+          tag=response?.headers.get("ETag");
         }
-        s.verified.add(name);
+        s.verified.set(name,{hash:a.hash,tag,size:a.size+28});
       }
+      referenced.set(name,s.verified.get(name));
       known.set(a.hash,r.blob);
     }
     s.verified=referenced;
@@ -756,22 +734,24 @@
     const header=await IOUtils.read(path,{maxBytes:12});
     return stat.lastModified+"/"+stat.size+"/"+header.join(".");
   }
-  async function inventory(folder){
-    const rows=remote(folder)?await listing(folder):null;
+  async function inventory(folder,session,conditional=false){
+    const rows=remote(folder)?await listing(folder,session,conditional):null;
     const entries=rows?rows.map(r=>r[0]):await namesIn(folder);
     const names=entries.filter(n=>/^[a-f0-9-]{36}\.replica$/.test(n)).sort();
     const valid=new Set(names);
     if(entries.some(n=>/\.replica\b/i.test(n) && !/\.tmp$/i.test(n) && !valid.has(n)))
       fail("Unexpected replica copy found. Keep both files and review the folder before syncing.");
-    const listed=new Map(rows?.map(([name,size,tag])=>[name,{size,tag}])||[]);
+    const listed=rows ? new Map(rows.map(([name,size,tag])=>[name,{size,tag}])) : null;
     const stats=rows?names.map(n=>listed.get(n)):await Promise.all(names.map(name=>statOf(file(folder,name))));
     const tags=await Promise.all(names.map((name,i)=>replicaTag(file(folder,name),stats[i])));
-    return {names,stats,tags,entries:new Set(entries)};
+    return {names,stats,tags,entries:new Set(entries),listed};
   }
   async function verifyFolder(s){
     const path=file(s.folder,marker);
-    if(!await exists(path)) fail("Sync folder unavailable. Reconnect the drive or restore the folder. Local changes are safe.");
-    if(!same([...await read(path,headerLimit)],[...s.header])) fail("Vault changed. Pause and lock, then pair again or enter the new passphrase.");
+    const bytes=remote(path) ? await cloudBytes(path,headerLimit,true) :
+      await exists(path) ? await read(path,headerLimit) : null;
+    if(!bytes) fail("Sync folder unavailable. Reconnect the drive or restore the folder. Local changes are safe.");
+    if(!same([...bytes],[...s.header])) fail("Vault changed. Pause and lock, then pair again or enter the new passphrase.");
   }
   async function reviewLibrary(local,remote,joining,guided){
     const {aliases,duplicates}=joining?library.matches(local,remote):{aliases:[],duplicates:[]};
@@ -943,58 +923,140 @@
       fail("Unsupported link delivery data.");
     return {outgoing,receipts};
   }
-  async function pass(s,approve,automatic=false,resolution=null,enableLibrary=false,approval=null){
-    const {store:folder,key,vault}=s;
+  // Optional replica field. Older devices can continue syncing live notes.
+  async function readReplica(s, name, tag) {
+    let data;
+    try {
+      const encrypted = await read(file(s.store, name), metaLimit);
+      const bytes = await crypt(s.key, s.vault + "/" + name, encrypted, false);
+      data = JSON.parse(decode.decode(bytes));
+    } catch {
+      fail("A profile file could not be verified. Wait for the folder to finish updating or restore a known good copy.");
+    }
+    if (data.version !== 1 || data.device + ".replica" !== name || !Array.isArray(data.rows)) {
+      fail("Unsupported sync data. No changes applied.");
+    }
+    return {
+      tag,
+      histories: data.histories,
+      retired: !!data.retired,
+      mail: readMail(data),
+      last: data.lastSync,
+      library: data.library,
+      preferences: data.preferences,
+      extensions: data.extensions,
+      icons: data.icons,
+      rows: data.rows,
+      legacy: !data.visits,
+      visits: readVisits(data),
+      platform: typeof data.platform === "string" ? data.platform.slice(0, 24) : "",
+      label: typeof data.label === "string" ? data.label.slice(0, 40) : ""
+    };
+  }
+
+  async function loadReplicas(s, device, { names, tags, stats }, fullCheck) {
+    const replicas = [];
+    const peers = [];
+    let own;
+    for (const [i, name] of names.entries()) {
+      let cached = s.cache.get(name);
+      if (fullCheck || !cached || cached.tag !== tags[i]) {
+        cached = await readReplica(s, name, tags[i]);
+        s.cache.set(name, cached);
+      }
+      // Retired profiles still participate in merging, but cannot receive mail.
+      replicas.push(cached);
+      if (name === device + ".replica") {
+        own = cached;
+      } else if (!cached.retired) {
+        peers.push({
+          device: name.slice(0, -8),
+          mail: cached.mail,
+          last: cached.last,
+          platform: cached.platform,
+          visits: cached.visits,
+          name: cached.label || "Profile " + name.slice(0, 6),
+          time: stats[i].lastModified ?? cached.last
+        });
+      }
+    }
+    return { replicas, peers, own };
+  }
+
+  function needsPublication(own, payload) {
+    if (!own || own.retired || own.legacy) return true;
+    if (!Number.isSafeInteger(own.last) || payload.lastSync - own.last >= 300_000) return true;
+    if (own.label !== payload.label || own.platform !== payload.platform) return true;
+    if (!same(payload.histories || [], own.histories || [])) return true;
+    for (const key of ["mail", "library", "preferences", "extensions", "icons", "rows"]) {
+      if (!same(payload[key], own[key])) return true;
+    }
+    return !same(payload.visits, [...own.visits]);
+  }
+
+  async function publishReplica(s, device, own, bytes) {
+    const target = device + ".replica";
+    const encrypted = await crypt(s.key, s.vault + "/" + target, bytes, true);
+    await verifyFolder(s);
+    const path = file(s.store, target);
+    if (own) {
+      // Cloud enforces If-Match atomically. Use the exact tag from the read.
+      const tag = remote(path) ? tagsByPath.get(path) : await replicaTag(path, await statOf(path));
+      if (tag !== own.tag) fail("This profile changed elsewhere. Retry sync.");
+    }
+    await put(path, encrypted, !own);
+    s.cache.delete(target);
+  }
+
+  // A first connection asks for a decision. Library retries may reuse an
+  // existing decision only while the reviewed inputs still match.
+  async function pass(s, {
+    reviewConnection,
+    automatic = false,
+    resolution = null,
+    libraryApproval = null
+  } = {}) {
+    const enableLibrary = libraryApproval !== null;
+    const { store: folder, vault } = s;
     await verifyFolder(s);
     await db.flush();
     const prior=checkpoint();
     if(prior && prior.vault!==vault) fail("Disconnect the current folder before joining another one.");
     const original=db.data;
     const device=prior?.device||s.device;
-    const {names,stats,tags,entries}=await inventory(folder);
+    const fullCheck=!automatic || !s.checkedAt || Date.now()-s.checkedAt>=300000;
+    const inventoryBefore = await inventory(folder,s,!fullCheck);
+    const { names, tags, entries, listed } = inventoryBefore;
     if(s.started)checkRequests(s,entries).catch(()=>{});
     if(s.required.some(n=>!entries.has(n)))fail("Waiting for all rotated profiles to arrive.");
     const label=deviceName(device);
     const options=m.syncOptions;
     const enabled=options.enabled();
-    const extensions=await options.inventory().catch(()=>undefined);
     const share=enableLibrary||options.booksEnabled()&&!!prior?.library;
     if(enableLibrary&&(!prior||options.fxBooks()))fail("Unlock sync and turn off Firefox bookmark sync first.");
-    const profileTag=json([s.mail.revision,enabled,extensions,share?library.revision:null]);
-    // A file can be replaced in place without changing the directory entry.
-    // Bound trust in cached bytes even during a long uninterrupted session.
-    const fullCheck=!automatic || !s.checkedAt || Date.now()-s.checkedAt>=300000;
-    if(fullCheck)s.verified.clear();
-    for(const name of s.verified) if(!entries.has(name)) s.verified.delete(name);
+    // An unchanged poll can skip AddonManager. Capture the revision before
+    // awaiting inventory so changes during this pass invalidate the next one.
+    const profileTag=json([db.historyGeneration,s.mail.revision,enabled,extensionRevision,share?library.revision:null]);
+    // Cloud assets are immutable. Reuse verified copies only within this
+    // session while their ciphertext tag and size match. Manual checks still
+    // read every remote object. Folder storage has no reliable change tags.
+    if(!automatic || (fullCheck && !listed))s.verified.clear();
+    for(const [name,asset] of s.verified){
+      const current=listed?.get(name);
+      if(!entries.has(name) || (listed && (!asset.tag || asset.tag!==current.tag || asset.size!==current.size)))
+        s.verified.delete(name);
+    }
     if(!fullCheck && Date.now()-s.published<300000 && s.profileTag===profileTag && s.stable===original && s.label===label && s.verified.size===s.assets &&
         s.cache.size===names.length && names.every((n,i)=>s.cache.get(n)?.tag===tags[i])){
       s.last=Date.now();
       return;
     }
     s.stable=null;
+    const extensions=await options.inventory().catch(()=>undefined);
     const local=share?await library.captureLibrary():null;
     const state=JSON.parse(original),scope=project(state);
-    const replicas=[];
-    const copies=new Set();
-    let own;
-    const peers=[];
-    for(const [i,name] of names.entries()){
-      const path=file(folder,name),tag=tags[i];
-      let cached=s.cache.get(name);
-      if(fullCheck || !cached || cached.tag!==tag){
-        let data;
-        try{data=JSON.parse(decode.decode(await crypt(key,vault+"/"+name,await read(path,metaLimit),false)));}
-        catch{fail("A profile file could not be verified. Wait for the folder to finish updating or restore a known good copy.");}
-        if(data.version!==1 || data.device+".replica"!==name || !Array.isArray(data.rows))
-          fail("Unsupported sync data. No changes applied.");
-        cached={tag,retired:!!data.retired,mail:readMail(data),last:data.lastSync,library:data.library,preferences:data.preferences,extensions:data.extensions,icons:data.icons,rows:data.rows,legacy:!data.visits,visits:readVisits(data),
-          platform:typeof data.platform==="string"?data.platform.slice(0,24):"",label:typeof data.label==="string"?data.label.slice(0,40):""};
-        s.cache.set(name,cached);
-      }
-      if(name===device+".replica") own=cached;
-      else if(!cached.retired)peers.push({device:name.slice(0,-8),mail:cached.mail,last:cached.last,platform:cached.platform,visits:cached.visits,name:cached.label||"Profile "+name.slice(0,6),time:stats[i].lastModified??cached.last});
-      replicas.push(cached);
-    }
+    const { replicas, peers, own } = await loadReplicas(s, device, inventoryBefore, fullCheck);
+    const copies = new Set();
     scope.peers=peers.filter(p=>!s.mail.hidden.includes(p.device));
     const preferences=options.preferences(state,prior,replicas,device);
     scope.icons=new Map();
@@ -1020,13 +1082,13 @@
     }
     const resolved=resolution && resolveDraft(rows,device,resolution);
     guard(state,rows,device);
-    let next=materialize(state,rows,scope);
+    let next=materialize(state,rows,scope,original);
     if(!prior){
-      const start=approve && await approve(summary(state),summary(next),peers);
+      const start = await reviewConnection?.(summary(state), summary(next.state), peers);
       if(!start) fail("Connection canceled. Your workspace has not changed.");
       if(typeof start==="string"){
         scope.start=start;
-        next=materialize(state,rows,scope);
+        next=materialize(state,rows,scope,original);
       }
       await db.snapshot();
     }
@@ -1034,28 +1096,27 @@
     if(resolved) await db.snapshot();
     let plan;
     if(share){
-      try{plan=await planLibrary(local,prior.library,replicas,device,enableLibrary,approval);}
+      try{plan=await planLibrary(local, prior.library, replicas, device, enableLibrary, libraryApproval);}
       catch(error){
         if(review&&enableLibrary)review.enableLibrary=true;
         throw error;
       }
     }
     if(enableLibrary)await db.snapshot();
-    await attachments(s,rows);
+    await attachments(s,rows,listed,fullCheck && automatic && !!listed);
     progress="Finishing sync…";
     await verifyFolder(s);
-    const latest=await inventory(folder);
+    const latest=await inventory(folder,s,!fullCheck);
     if(!same(names,latest.names) || !same(tags,latest.tags)){
-      if(approval && approval.retries>0 && session===s && !window.closed && original===db.data){
-        approval.retries--;
-        return pass(s,null,false,null,true,approval);
+      if (libraryApproval?.retries > 0 && session === s && !window.closed && original === db.data) {
+        libraryApproval.retries--;
+        return pass(s, { libraryApproval });
       }
       fail("Another profile updated the folder. Retrying shortly.");
     }
     if(original!==db.data || window.closed) fail(retry);
     guard(state,rows,device);
     const list=[...rows].sort(([a],[b])=>a.localeCompare(b));
-    const target=device+".replica";
     const visits=[];
     for(const [key,p] of scope.pages){
       const v=visit(p);
@@ -1066,15 +1127,30 @@
     const books=plan?.checkpoint.rows;
     const mail=await exchange(s,peers);
     const lastSync=Date.now();
-    const update=!own || own.retired || !Number.isSafeInteger(own.last) || lastSync-own.last>=300000 ||
-      !same(mail,own.mail)||!same(books,own?.library)||!same(preferences,own?.preferences)||!same(published,own?.extensions)||!same(iconList,own?.icons)||!same(list,own?.rows)||own?.label!==label||own?.legacy||
-      own?.platform!==platform||!same(visits,[...own.visits]);
-    const bytes=update?encode.encode(json({version:1,device,label,platform,lastSync,mail,visits,preferences,extensions:published,icons:iconList,library:books,rows:list})):null;
-    if(bytes && bytes.length+28>metaLimit) fail("Workspace exceeds the metadata limit. Sync paused.");
-    const nextState=same(next,state)?original:json(next);
-    const saved=json({folder:s.folder,vault,epoch:s.epoch,generation:hex(s.header.slice(7,23)),device,navigation:34,preferences,library:plan?.checkpoint??prior?.library,rows:list});
-    const allowed=()=>!window.closed&&same(enabled,options.enabled())&&original===db.data;
-    if(!allowed())fail(retry);
+    const payload = {
+      version: 1, device, label, platform, lastSync, mail, visits, preferences,
+      extensions: published, icons: iconList, library: books, rows: list
+    };
+    // Reserve space for the history field and encryption overhead. The
+    // final serialized length below remains authoritative.
+    const room = metaLimit - 64 - encode.encode(json(payload)).length;
+    const incoming = incomingHistories(rows, replicas);
+    const merged = await db.syncHistories(incoming);
+    const histories = publishedHistories(rows, merged, room);
+    if (histories.length) payload.histories = histories;
+    const update = needsPublication(own, payload);
+    const bytes = update ? encode.encode(json(payload)) : null;
+    if (bytes && bytes.length + 28 > metaLimit) {
+      fail("Workspace exceeds the metadata limit. Sync paused.");
+    }
+
+    const nextState = next.raw;
+    const saved = json({
+      folder: s.folder, vault, epoch: s.epoch, generation: hex(s.header.slice(7, 23)),
+      device, navigation: 34, preferences, library: plan?.checkpoint ?? prior?.library, rows: list
+    });
+    const allowed = () => !window.closed && same(enabled, options.enabled()) && original === db.data;
+    if (!allowed()) fail(retry);
     if(plan&&(plan.changed||enableLibrary)){
       for(const w of Services.wm.getEnumerator("navigator:browser")){
         if(w.document.querySelector("#library-form[open]"))fail("Finish editing your Library before syncing.");
@@ -1083,34 +1159,41 @@
       if(plan.changed)await library.applyLibrary(local,plan.after,allowed);
       if(!allowed())fail(retry);
     }
-    if(saved!==db.syncState || original!==nextState) await db.applySync(original,nextState,saved);
-    if(enableLibrary)prefs.setStringPref(pref+"library","kivo");
-    options.apply(state.settings,preferences);
-    if(update){
-      const encrypted=await crypt(key,vault+"/"+target,bytes,true);
-      await verifyFolder(s);
-      const path=file(folder,target);
-      if(own && await replicaTag(path,await statOf(path))!==own.tag)
-        fail("This profile changed elsewhere. Retry sync.");
-      await put(path,encrypted,!own);
-      s.cache.delete(target);
+    // Persist the local checkpoint before publishing. An interrupted
+    // upload must be retryable without replaying an accepted merge.
+    if (saved !== db.syncState || original !== nextState) {
+      await db.applySync(original, nextState, saved);
     }
+    if (incoming.size) await db.importHistories(incoming);
+    if (enableLibrary) prefs.setStringPref(pref + "library", "kivo");
+    options.apply(state.settings, preferences);
+    if (update) await publishReplica(s, device, own, bytes);
     await options.scan(replicas.filter(r=>r!==own)).catch(()=>{});
     if(fullCheck)s.checkedAt=lastSync;
     s.published=update?lastSync:own.last;
-    s.profileTag=profileTag;
+    // Retry a failed inventory even when nothing else changes.
+    s.profileTag=extensions===undefined?null:profileTag;
     s.stable=nextState;
     s.last=Date.now();
     s.assets=s.verified.size;
-    s.label=label;s.peers=peers;
+    s.label = label;
+    s.peers = peers;
     const files=new Map(list.filter(([,r])=>r.data?.asset).map(([,r])=>[r.blob,r.data.asset.size]));
     s.size=[...files.values()].reduce((sum,n)=>sum+Number(n||0),0);
-    if(update || original!==nextState || !s.started) record(copies.size?"Conflict copies saved":update?"Changes shared":"Profiles checked");
-    if(!s.started)Services.obs.notifyObservers(null,"kivo-handoff-changed");
-    s.started=true;watch(s);
-    if(resolved){resolution.applied=true;record("Conflict resolved");}
-    if(resolution && !resolved) notice="These versions changed. Review the latest copies before choosing again.";
-    choices.clear();review=null;
+    if (update || original !== nextState || !s.started) {
+      record(copies.size ? "Conflict copies saved" : update ? "Changes shared" : "Profiles checked");
+    }
+    if (!s.started) Services.obs.notifyObservers(null, "kivo-handoff-changed");
+    s.started = true;
+    watch(s);
+    if (resolved) {
+      resolution.applied = true;
+      record("Conflict resolved");
+    } else if (resolution) {
+      notice = "These versions changed. Review the latest copies before choosing again.";
+    }
+    choices.clear();
+    review = null;
   }
   const paused=()=>prefs.getBoolPref(pref+"paused",false);
   const other=()=>db.syncOwner && db.syncOwner!==window;
@@ -1374,12 +1457,12 @@
         if(checkpoint() && unlocked.vault!==checkpoint().vault) fail("Different vault found. Restore the original sync folder.");
         if(window.closed) fail(retry);
         if(!resuming && !secret && remembered()) await forget();
-        session={...unlocked,device:checkpoint()?.device||id(),cache:new Map(),verified:new Set()};
+        session={...unlocked,device:checkpoint()?.device||id(),cache:new Map(),verified:new Map()};
         session.mail=await mailbox(session.vault,session.device);
         // A reconnect has no checkpoint yet. Keep this unlock and device ID
         // alive while reviewing differences, then rebuild against fresh inputs.
         for(;;){
-          try{await pass(session,merge);break;}
+          try{await pass(session, { reviewConnection: merge });break;}
           catch(error){
             if(checkpoint() || !review || !merge)throw error;
             const pending=review;
@@ -1404,12 +1487,16 @@
     return ok;
   }
   let backgroundPass;
-  async function sync(){
+  // A quiet check can start just before a conflict dialog opens. Wait for
+  // that pass, then resolveDraft checks both versions against fresh rows.
+  async function manualPass(resolution){
     const current=session;
     if(backgroundPass)await backgroundPass;
-    if(current)current.roleChecked=0;
-    return !!current && current===session && !review && job(()=>pass(current));
+    if(!current || current!==session || review || window.closed)return false;
+    if(!resolution)current.roleChecked=0;
+    return job(()=>pass(current,{resolution}));
   }
+  function sync(){return manualPass(null);}
   function pause(){
     if(busy || other()) return;
     lockSession();
@@ -1438,7 +1525,7 @@
   function tick(){
     if(!m.storageReady || busy || review || document.querySelector(".sync-compare[open]") || Date.now()<nextRetry) return;
     if(other()){render();return;}
-    if(session) backgroundPass=job(async()=>{await pass(session,null,true);await backups.daily(session);},true).finally(()=>{backgroundPass=null;});
+    if(session) backgroundPass=job(async()=>{await pass(session, { automatic: true });await backups.daily(session);},true).finally(()=>{backgroundPass=null;});
     else if(remembered() && !paused()) resume();
     else render();
   }
@@ -1452,7 +1539,7 @@
       box.received=box.received.filter(v=>v.id!==x.id||v.from!==x.from);
       await saveMailbox(box);
     },
-    enableLibrary:(guided=false)=>job(()=>pass(session,null,false,null,true,{guided,retries:2})),
+    enableLibrary:(guided=false)=>job(()=>pass(session, { libraryApproval: { guided, retries: 2 } })),
     destinations(key){
       if(other()) return db.syncOwner.CardFlows?.folderSync?.destinations(key)||[];
       return destinations(visiblePeers(session),key);
@@ -1519,7 +1606,21 @@
   for(const [topic,fn] of observers)Services.obs.addObserver(fn,topic);
   window.addEventListener("activate",foreground);
   const {AddonManager}=ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
-  const addons={onInstalled:edited,onEnabled:edited,onDisabled:edited,onUninstalled:edited};
+  function extensionChanged(addon){
+    if(addon.type!=="extension" || !session || !m.syncOptions.extensionsEnabled())return;
+    // Removing a disabled extension changes what can be offered for review
+    // even though the list of enabled IDs stays the same.
+    extensionRevision++;
+    schedule();
+  }
+  const addons={
+    onInstalled:extensionChanged,onEnabled:extensionChanged,
+    onDisabled:extensionChanged,onUninstalled:extensionChanged,
+    onPropertyChanged(addon,properties){
+      if(properties.some(p=>["appDisabled","userDisabled","isSyncable","signedState"].includes(p)))
+        extensionChanged(addon);
+    }
+  };
   AddonManager.addAddonListener(addons);
   const poll=setInterval(()=>{if(!deadline)tick();},10000);
   window.addEventListener("unload",()=>{
@@ -1531,220 +1632,26 @@
     if(db.syncOwner===window) db.syncOwner=null;
     session=null;
   },{once:true});
-  function compareDialog(title,versions,joining=false){
-    const dialog=el(document.documentElement,"dialog",null,"sync-compare");
-    dialog.id="sync-review";
-    dialog.setAttribute("aria-labelledby","sync-review-title");
-    el(dialog,"h2",title).id="sync-review-title";
-    const explanation=el(dialog,"p");
-    const columns=el(dialog,"div",null,"versions");
-    for(const [label,name,details,body] of versions){
-      const column=el(columns,"section");
-      el(column,"span",label);
-      el(column,"strong",name);
-      if(details) el(column,"div",details);
-      if(body){
-        const text=el(column,"pre",body);
-        text.tabIndex=0;
-      }
+  // Keep the dialogs independent of replica storage. Check the current
+  // review at submission time because a newer edit can supersede it.
+  const { reviewDraft, reviewChange, reviewMerge } = m.createSyncReview({
+    checkpoint, copyVersion, confirmation, size, time,
+    busy: () => busy && !backgroundPass,
+    notice: () => notice,
+    writerName(writer) {
+      if (!writer) return "";
+      if (writer === checkpoint().device) return deviceName(writer);
+      return session.peers?.find(peer => peer.device === writer)?.name || "";
+    },
+    async applyDraft(resolution) {
+      const ok = await manualPass(resolution);
+      return ok && !!resolution.applied;
+    },
+    applyChange(current, value) {
+      if (review === current) resolve(value);
     }
-    const options=el(dialog,"div",null,"decisions");
-    const hint=el(dialog,"p",null,"decision-hint");
-    hint.setAttribute("aria-live","polite");
-    const footer=el(dialog,"footer");
-    const cancel=action(footer,"Cancel",()=>dialog.close());
-    let choice;
-    const apply=action(footer,joining?"Continue":"Apply to all profiles",async()=>{
-      if(!choice || (busy && !joining)) return;
-      apply.disabled=cancel.disabled=true;
-      dialog.oncancel=e=>e.preventDefault();
-      for(const control of dialog.querySelectorAll(".decisions button, input, textarea")) control.disabled=true;
-      const success=await choice();
-      if(success!==false){dialog.close();return;}
-      dialog.oncancel=null;
-      cancel.disabled=false;
-      cancel.textContent="Close";
-      for(const field of dialog.querySelectorAll("input, textarea")){
-        field.disabled=false;
-        field.readOnly=true;
-      }
-      hint.textContent=(notice||"Review the latest versions before trying again.")+
-        (dialog.querySelector(".merge-fields:not([hidden])")?" Copy your draft before closing.":"");
-      hint.scrollIntoView({block:"nearest"});
-    },"primary");
-    apply.disabled=true;
-    dialog.onclose=()=>dialog.remove();
-    function option(label,description,fn,select){
-      const button=action(options,label,()=>{
-        for(const b of options.children) b.setAttribute("aria-pressed",String(b===button));
-        hint.textContent=description;
-        choice=fn;
-        apply.disabled=false;
-        select?.();
-      });
-      button.setAttribute("aria-pressed","false");
-    }
-    return {dialog,explanation,hint,option,show(){
-      dialog.showModal();
-      cancel.focus({preventScroll:true});
-    }};
-  }
-  function showNoteChanges(view,a,b){
-    const columns=view.dialog.querySelectorAll(".versions section");
-    const summary=[];
-    for(const [field,selector] of [["title","strong"],["body","pre"]]){
-      const nodes=Array.from(columns,col=>col.querySelector(selector));
-      if(m.highlightNoteChanges(nodes,a[field]||"",b[field]||""))
-        summary.push(field==="title"?"title":"text");
-    }
-    const details=[];
-    for(const [label,keys] of [["position",["x","y"]],["size",["w","h"]],["flow",["flow"]],
-      ["workspace",["space"]],["icon",["icon"]],["Trash status",["archived"]]]){
-      if(keys.some(k=>a[k]!==b[k]))details.push(label);
-    }
-    view.explanation.textContent=(summary.length?
-      "Highlights show differences in the "+summary.join(" and ")+".":"The title and text are identical.")+
-      (details.length?" Different card details include "+details.join(", ")+".":"")+" Both copies are saved.";
-    const marks=[...view.dialog.querySelectorAll("pre mark")];
-    if(!marks.length)return;
-    const button=action(view.dialog,"Show first change",()=>{
-      const target=marks[index];
-      target.scrollIntoView({block:"center"});
-      for(const mark of marks)mark.classList.toggle("focused",mark===target);
-      button.textContent="Next highlight · "+(index+1)+" of "+marks.length;
-      index=(index+1)%marks.length;
-    },"note-next");
-    let index=0;
-    view.explanation.after(button);
-  }
-  function reviewDraft(pair){
-    const a=pair.a.data,b=copyVersion(pair.b);
-    function source(row){
-      if(!row.writer) return "";
-      return row.writer===checkpoint().device?deviceName(row.writer):
-        session.peers?.find(p=>p.device===row.writer)?.name||"";
-    }
-    const map=new Map(checkpoint().rows);
-    const version=(label,n)=>{
-      const where=[map.get("space/"+n.space)?.data?.name,map.get("flow/"+n.flow)?.data?.item?.name,
-        n.archived?"In Trash":"",n.asset?size(n.asset.size):"", "Position "+n.x+", "+n.y].filter(Boolean);
-      const profile=source(n===a?pair.a:pair.b);
-      return [[label,profile].filter(Boolean).join(" · "),n.title||"Untitled",where.join(" · "),
-        n.asset?n.asset.name:n.body||"(Empty note)"];
-    };
-    const view=compareDialog(a.asset?"Review file conflict":"Review note conflict",
-      [version("Version A",a),version("Version B",b)]);
-    view.explanation.textContent="Both copies are saved. Choose what to sync across your profiles.";
-    if(!a.asset&&!b.asset)showNoteChanges(view,a,b);
-    const editor=el(view.dialog,"div",null,"merge-fields");
-    view.hint.before(editor);
-    editor.hidden=true;
-    let title,body;
-    function add(label,description,mode){
-      view.option(label,description,()=>{
-        const resolution={pair,mode,title:title?.value,body:body?.value};
-        return job(()=>pass(session,null,false,resolution)).then(ok=>ok && !!resolution.applied);
-      },()=>{
-        editor.hidden=mode!=="merge";
-        if(!editor.hidden) body.focus();
-      });
-    }
-    add("Keep A","Version B will move to Trash.","original");
-    add("Keep B","Version B takes A’s place, keeping its links. The previous content of A moves to Trash.","copy");
-    add("Keep both","Keep two independent items and clear this conflict.","both");
-    if(!a.asset && !b.asset){
-      title=el(el(editor,"label","Merged title"),"input");
-      title.value=a.title||b.title;
-      body=el(el(editor,"label","Merged note"),"textarea");
-      body.value=a.body===b.body?a.body:[a.body,b.body].filter(Boolean).join("\n\n");
-      add("Merge","Edit the combined text above. Kivo saves a snapshot, replaces A with your merge and moves B to Trash.","merge");
-    }
-    view.show();
-  }
-  function reviewChange(current,complete){
-    const live=current.key.startsWith("live/");
-    const left=live?current.a:current.a.data,right=current.b?.data;
-    const page=live || current.key.startsWith("page/");
-    const describe=(label,value)=>{
-      if(!value) return [label,page?"Closed":"Deleted"];
-      const item=value.item||value;
-      const parent=checkpoint()?.rows.find(([k])=>k==="flow/"+value.parent)?.[1].data?.item?.name;
-      const details=[parent,item.pin?"Pinned":"",item.accent,item.layout,
-        item.xy?"Position "+item.xy.x+", "+item.xy.y:"",
-        item.width||item.height?(item.width||"Auto")+" × "+(item.height||"Auto"):""].filter(Boolean);
-      if(current.key.startsWith("place/")){
-        details.push(item.tags,item.note,item.later?"Read later":"",item.read?"Read":"Unread");
-      }
-      return [label,item.title||item.name||"Untitled",details.filter(Boolean).join(" · "),item.url||item.body];
-    };
-    const view=compareDialog(live?"Protect an open card":"Review changes",
-      [describe("This profile",left),describe("Other profile",right)],!!complete);
-    let answer;
-    if(complete)view.dialog.addEventListener("close",()=>complete(answer),{once:true});
-    view.explanation.textContent=current.message+(complete?" Confirm your choices in the final merge review.":"");
-    function add(label,hint,value){
-      view.option(label,hint,()=>{
-        if(complete)answer=value;
-        else if(review===current)resolve(value);
-      });
-    }
-    add("Keep this version","Use this profile’s version everywhere.",true);
-    add(right?"Use other version":page?"Accept closure":"Accept deletion",
-      "Apply the other profile’s change here.",false);
-    if(page && left && right) add("Keep both","Add the other page as a separate unpinned card.","both");
-    if(current.key.startsWith("place/")&&left?.url&&right?.url)
-      add("Keep both","Keep both bookmarks and their notes as separate entries.","both");
-    view.show();
-  }
-  async function reviewMerge(before,after,peers,include){
-    let start="latest";
-    const approved=await confirmation("Review Kivo Sync","Merge and sync",dialog=>{
-      const ids=new Set(before.map(w=>w.id));
-      const added=after.filter(w=>!ids.has(w.id));
-      el(dialog,"p",added.length?"New workspaces will appear in the workspace switcher. Your current view stays open.":"Share these workspaces with devices connected to this vault.");
-      const list=el(dialog,"div");
-      list.className="sync-list";
-      for(const w of after){
-        const row=el(list,"div");
-        el(row,"strong",w.name);
-        el(row,"span",ids.has(w.id)?"This profile":"From vault");
-        el(row,"div",w.pages+(w.pages===1?" page":" pages")+" · "+w.items+" notes and files");
-      }
-      if(new Set(after.map(w=>w.name)).size<after.length)
-        el(dialog,"p","Workspaces with the same name stay separate. You can rename them in the workspace switcher.");
-      if(peers.length){
-        const options=el(dialog,"details",null,"sync-start-options");
-        const current=el(options,"summary","Open each card at its latest page");
-        const field=el(options,"fieldset",null,"starting-pages");
-        el(field,"legend","Starting pages");
-        function option(value,name,detail){
-          const label=el(field,"label");
-          const radio=el(label,"input");
-          radio.type="radio";radio.name="start";radio.value=value;radio.checked=start===value;
-          radio.onchange=()=>{if(radio.checked){start=value;current.textContent="Starting pages · "+name;}};
-          const text=el(label,"div");
-          el(text,"strong",name);el(text,"div",detail);
-        }
-        option("latest","Most recent per card","Use the latest visit across all profiles.");
-        for(const peer of peers)
-          option(peer.device,peer.name,[peer.platform,"Synced "+time(peer.time)].filter(Boolean).join(" · "));
-        option("home","Saved home pages","Start each new card at its home address.");
-        el(options,"p","One-time choice for imported cards. Missing destinations use the latest visit, then home. Your open pages stay here.");
-      }
-      if(include && m.syncOptions.canIncludeAll()){
-        const label=el(dialog,"label",null,"remember-device");
-        const box=m.checkbox(label);
-        label.append("Also sync Kivo settings, Library and extensions");
-        box.checked=true;
-        include(true);
-        box.onchange=()=>include(box.checked);
-        el(dialog,"small","Identical bookmarks are combined. You can review differences and choose extensions before installation. Sign-ins stay local.");
-      }
-      if(m.syncOptions.enabled()[0]) el(dialog,"p","Kivo settings are shared. Existing shared preferences take priority on this device.");
-      el(dialog,"p","Attachments, Trash and Card History are included. Edits and closures sync both ways.");
-    });
-    return approved && start;
-  }
+  });
+
   // A recovery key is a paper copy of this generation's key. Never put
   // the formatted value in sync state, activity, or the shared directory.
   async function accessBytes(s,steps){
@@ -2079,7 +1986,7 @@
         await updateAccount(raw,hex(header));
       }else await put(file(s.folder,marker),header);
       stopWatching();
-      Object.assign(s,info,{key,header,store,verified:new Set(),cache:new Map(),stable:null,peers:[]});
+      Object.assign(s,info,{key,header,store,verified:new Map(),cache:new Map(),stable:null,peers:[]});
       if(remembered())await remember(raw);
       await pass(s);
       record("Key rotated · pair remaining devices again");
@@ -2404,7 +2311,7 @@
     ui.providerHint=providerHint;
     m.syncOptions.setup(providers,confirmation,sync,()=>!!session && !other() && !window.closed);
     const about=group(section,"What gets shared");
-    el(about,"small","Workspaces, flows, cards, pins, connections, notes, files, Trash and Card History. Saved website icons can appear without waking cards. Recovery copies and sign-ins stay here.");
+    el(about,"small","Workspaces, flows, cards, pins, connections, notes and recent versions, files, Trash and Card History. Saved website icons can appear without waking cards. Recovery copies and sign-ins stay here.");
     el(about,"small","Browsing stays independent. Each profile shares its latest eligible web address per card. Right-click a card and choose Continue from to switch destinations.");
     el(about,"small","Syncs after edits and checks every 10 seconds while unlocked. All attachments download in full. Deleted files can still occupy encrypted storage.");
     document.getElementById("card-options").addEventListener("beforetoggle",render);

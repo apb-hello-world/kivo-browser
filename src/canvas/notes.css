@@ -21,8 +21,17 @@
   border-radius:var(--note-radius);position:absolute;display:flex;flex-direction:column;pointer-events:auto;}
 #canvas-notes [data-overview] .canvas-note :is(.note-markdown,footer,header button) {display:none;}
 #canvas-notes [data-overview] .canvas-note header {flex:1;justify-content:center;min-width:0;}
-#canvas-notes [data-overview] .canvas-note strong {font-size:var(--note-title-size);text-align:center;white-space:normal;
+#canvas-notes [data-overview] .canvas-note header strong {font-size:var(--note-title-size);text-align:center;white-space:normal;
   overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;}
+/* Read-only overview uses the same formatted content as the open note. */
+#canvas-notes [data-overview] .canvas-note[data-excerpt] > .note-markdown {
+  display:block;zoom:var(--media-scale);min-height:0;padding:7px 10px;overflow:hidden;pointer-events:none;
+  font:12px/1.4 system-ui;mask-image:linear-gradient(black 60%,transparent);}
+#canvas-notes [data-overview] .canvas-note[data-excerpt] > header {
+  order:1;flex:none;flex-direction:row;zoom:var(--media-scale);padding:5px 8px 8px;
+  background:transparent;gap:6px;font-size:12px;}
+#canvas-notes [data-overview] .canvas-note[data-excerpt] header strong {
+  display:block;flex:1;font-size:12px;text-align:left;white-space:nowrap;}
 .canvas-note[data-current] {--note-stroke:var(--note-focus);border-color:var(--card-accent);z-index:1;}
 :is(.canvas-note,#note-editor) header {display:flex;align-items:center;gap:10px;padding:10px 14px;background:#202d43;}
 .canvas-note header {cursor:grab;touch-action:none;}
@@ -91,13 +100,15 @@
 #note-editor textarea {resize:none;background:#0e1625;border:0;border-right:1px solid #ffffff15;color:#dbe7fa;min-width:0;
   font:14px/1.65 Consolas,monospace;padding:20px;outline-offset:-2px;overflow-wrap:anywhere;scrollbar-width:thin;}
 .note-markdown {padding:14px 18px;flex:1;min-width:0;overflow:auto;scrollbar-width:thin;overflow-wrap:anywhere;user-select:text;-moz-user-select:text;}
-.note-markdown :is(h1,h2,h3,p,pre,ul,ol,blockquote) {margin:0 0 8px;}
+/* Keep the space between lines inside selectable boxes. In Gecko a gap
+   between margins can move the selection endpoint to the container edge. */
+.note-markdown :is(h1,h2,h3,p,pre,ul,ol,blockquote) {margin:0;padding-bottom:8px;}
 .note-markdown h1 {font-size:1.45em;}
 .note-markdown h2 {font-size:1.25em;}
 .note-markdown h3 {font-size:1.08em;}
 .note-markdown p {white-space:pre-wrap;}
 .note-markdown :is(pre,code) {background:#0c1321;border-radius:5px;padding:2px 5px;white-space:pre-wrap;}
-.note-markdown pre {padding:10px;}
+.note-markdown pre {padding:10px;border-bottom:8px solid transparent;background-clip:padding-box;}
 .note-markdown blockquote {border-left:3px solid var(--card-accent);color:#bacedf;padding-left:10px;}
 .note-markdown :is(ul,ol) {padding-left:22px;}
 .note-markdown .task {list-style:none;margin-left:-20px;padding-left:23px;}
@@ -168,27 +179,49 @@
 
 /* Managed canvas files */
 .canvas-file {cursor:grab;touch-action:none;}
-#canvas-notes .canvas-file:is([data-kind=image],[data-kind=video]) {
-  border:0;outline:var(--note-border) solid #43536e;outline-offset:calc(-1 * var(--note-border));
-}
-#canvas-notes .canvas-file[data-plain] {outline:none;}
-#canvas-notes .canvas-file:is([data-kind=image],[data-kind=video])[data-current] {
-  outline:var(--note-focus) solid var(--card-accent);outline-offset:calc(-1 * var(--note-focus));
+/* One inset stroke above the content. A negative outline can disappear
+   behind transformed video and rounds independently at fractional zoom. */
+#canvas-notes .canvas-file {border-width:0;}
+#canvas-notes .canvas-file:not([data-full]):is(:not([data-plain]),[data-current],:hover)::after {
+  content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;
+  border:var(--note-stroke) solid;border-color:inherit;
 }
 #canvas-notes [data-overview] .canvas-file:is([data-kind=image],[data-kind=video]) header {flex:none;}
 #canvas-notes [data-overview] .canvas-file:is([data-kind=image],[data-kind=video]) header strong {
   display:block;font-size:16px;text-align:left;white-space:nowrap;
 }
-#canvas-notes .canvas-file[data-plain] header {display:none;}
+#canvas-notes [data-overview] .canvas-note:not(.canvas-file) {cursor:grab;touch-action:none;user-select:none;}
+/* Keep the media in place while revealing controls over its top edge. */
+#canvas-notes .canvas-file[data-plain] header {
+  position:absolute;inset:0 0 auto;z-index:1;opacity:0;overflow:hidden;
+  height:var(--file-bar,44px);padding:0 4%;background:#10182bee;
+}
+#canvas-notes .canvas-file[data-plain] header:is(:hover,:focus-within) {opacity:1;}
+#canvas-notes .canvas-file[data-plain] .note-grip {z-index:2;}
+#canvas-notes .canvas-file[data-plain]:not([data-file-tools],[data-full]) header {display:none;}
+#canvas-notes .canvas-file[data-file-tools]:is([data-kind=image],[data-kind=video]) header button {
+  display:inline-flex;align-items:center;justify-content:center;flex:none;
+}
+#canvas-notes .canvas-file:not([data-file-tools],[data-full]) .file-frame-toggle {display:none;}
+.file-frame-toggle svg {width:1.15em;height:1.15em;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;}
 #canvas-notes .canvas-file[data-plain]:not(:hover,[data-current]) .note-grip {display:none;}
 .canvas-file header {height:44px;box-sizing:border-box;flex:none;}
-.canvas-file[data-plain] {background:none;box-shadow:none;border-color:transparent;border-radius:0;}
+.canvas-file[data-plain] {--note-radius:0px;background:none;box-shadow:none;border-color:transparent;border-radius:0;}
 .canvas-file[data-plain]:is(:hover,[data-current]) {border-color:var(--card-accent);}
 .file-content,.file-dialog section {position:relative;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;min-height:0;flex:1;}
 .file-content img {width:100%;height:100%;object-fit:contain;min-height:0;pointer-events:none;}
 .file-content audio {max-width:90%;}
 #canvas-notes .canvas-file:has(.file-play,.playback) {overflow:visible;}
-.canvas-file:has(.file-play,.playback) header {border-radius:inherit;border-bottom-left-radius:0;border-bottom-right-radius:0;}
+/* Controls can overflow the video. Clip just the painted header to the
+   same arc as the outer edge. Media fits the remaining space. */
+#canvas-notes .canvas-file:is([data-kind=image],[data-kind=video]):not([data-plain],[data-full]) header {
+  height:var(--file-bar);padding:0 min(12%,max(14px,var(--note-radius)));
+  border-radius:var(--note-radius) var(--note-radius) 0 0;overflow:hidden;
+}
+#canvas-notes .canvas-file:is([data-kind=image],[data-kind=video]):not([data-full]) header strong {font-size:var(--file-label);}
+#canvas-notes .canvas-file:is([data-kind=image],[data-kind=video]):not([data-full]) header button {
+  font-size:var(--file-label);padding:0 .4em;height:80%;
+}
 .canvas-file .file-content {border-radius:inherit;}
 .canvas-file .file-content :is(img,video) {border-radius:inherit;}
 .canvas-file:not([data-plain]) .file-content {border-top-left-radius:0;border-top-right-radius:0;}
@@ -196,6 +229,7 @@
   position:absolute;display:grid;place-items:center;padding:0;border-radius:50%;width:32px;height:32px;
   transform:scale(var(--media-scale));background:#10182bef;box-shadow:0 0 0 1px #ffffff60,0 2px 8px #0006;
 }
+#canvas-notes .canvas-file[data-small-media]:not([data-full]) .file-play {display:none;}
 #canvas-notes .canvas-file .file-play:hover {background:#10182b;color:var(--card-text);}
 .file-play svg {display:block;fill:currentColor;width:19px;margin:auto;}
 .file-content video {width:100%;height:100%;min-height:0;object-fit:contain;cursor:pointer;}
@@ -277,10 +311,14 @@
 #pins-sidebar .file-thumb .file-symbol small {display:none;}
 .file-thumb .file-symbol svg {width:22px;}
 
-#canvas-notes [data-overview] .canvas-note:not(.canvas-file) header {flex-direction:column;gap:.35em;font-size:var(--note-title-size);}
-#canvas-notes [data-overview] .canvas-note:not(.canvas-file) strong {flex:none;max-width:100%;}
+#canvas-notes [data-overview] .canvas-note:not(.canvas-file,[data-excerpt]) header {flex-direction:column;gap:.25em;min-height:0;line-height:1.2;font-size:var(--note-title-size);}
+#canvas-notes [data-overview] .canvas-note:not(.canvas-file,[data-excerpt]) header strong {flex:none;max-width:100%;}
 #canvas-notes .canvas-note header .note-icon {color:var(--card-text);width:1.25em;height:1.25em;}
 #canvas-notes [data-overview] .canvas-note header .note-icon {width:1.45em;height:1.45em;}
+#canvas-notes [data-overview] .canvas-note[data-short]:not(.canvas-file,[data-excerpt]) header strong {-webkit-line-clamp:1;}
+#canvas-notes [data-overview] .canvas-note[data-tiny]:not(.canvas-file,[data-excerpt]) header strong {display:none;}
+#canvas-notes [data-overview] .canvas-note[data-short][data-excerpt] > header {padding:1px 4px;gap:3px;font-size:10px;}
+#canvas-notes [data-overview] .canvas-note[data-short][data-excerpt] .note-markdown {padding:1px 4px;}
 #canvas-notes [data-map] .canvas-note:not([data-plain]) {
   --note-radius:calc((var(--card-radius) + var(--card-inset)) * var(--media-scale));
 }
@@ -293,3 +331,13 @@
 #note-editor .note-tool:is([aria-expanded=true],[aria-pressed=true]) {color:var(--card-text);background:color-mix(in srgb,var(--card-accent) 15%,transparent);}
 #note-editor .note-palette:not([hidden]) {position:absolute;z-index:3;top:51px;left:12px;display:grid;grid-template-columns:repeat(4,34px);
   gap:5px;padding:8px;background:#101a2b;border:1px solid #43536e;border-radius:12px;box-shadow:0 10px 28px #0006;}
+
+.file-choice {width:min(390px,84vw);border:1px solid #43536e;border-radius:16px;background:#151f32;color:#edf3ff;padding:22px;font:14px system-ui;}
+.file-choice::backdrop {background:#060c19ad;}
+.file-choice strong {font-size:17px;overflow-wrap:anywhere;}
+.file-choice p {color:#bdc9df;margin:6px 0 17px;}
+.file-choice button {display:block;text-align:left;cursor:pointer;background:#202e46;border:1px solid #ffffff18;color:inherit;
+  font:600 14px system-ui;padding:11px 13px;border-radius:10px;width:100%;margin-top:7px;}
+.file-choice button:hover,.file-choice button:focus-visible {background:#293b55;border-color:var(--card-accent,#77ecda);}
+.file-choice small {display:block;color:#c4d1e4;font:12px/1.45 system-ui;margin-top:3px;}
+.file-choice .cancel {width:auto;margin:14px 0 0 auto;padding:8px 14px;}

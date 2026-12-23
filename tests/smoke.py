@@ -665,23 +665,24 @@ def test(profile, process, restore=False):
                     pointer(start,down,start|dict(x=start["x"]+85),up)
                     assert run("return q('#pins-sidebar').offsetWidth===400")
                     print("PASS sidebar resize")
-                    run("""window.dragTest=(a,b,ratio=.5)=>{
-                      const data=new window.DataTransfer();
-                      const source=d.querySelectorAll('.home-card .side-link')[a];
-                      const dest=typeof b==='string'?q(b):d.querySelectorAll('.home-card')[b];
-                      const r=dest.getBoundingClientRect();
-                      for (const event of ['dragstart','dragover','drop']) {
-                        (event==='dragstart'?source:dest).dispatchEvent(new window.DragEvent(event,{
-                          bubbles:true,cancelable:true,dataTransfer:data,clientX:r.x+40,clientY:r.y+r.height*ratio
-                        }));
-                      }
-                    };window.dragTest(2,0)""")
+                    from sidebar_drag import drag_row
+                    def drag_tree(source, target, ratio=.5, shift=False):
+                        points=run("""const row=i=>d.querySelectorAll('.home-card')[i];
+                        const point=(node,ratio)=>{
+                          const r=node.getBoundingClientRect();
+                          return {x:Math.round(r.left+40),y:Math.round(r.top+r.height*ratio)};
+                        };
+                        const target="""+json.dumps(target)+""";
+                        return [point(row("""+str(source)+""").querySelector('.side-link'),.5),
+                          point(typeof target==="string"?q(target):row(target),"""+str(ratio)+""")]""")
+                        drag_row(call,*points,shift=shift)
+                    drag_tree(2,0,shift=True)
                     time.sleep(.25)
                     assert run("return m.graph().parent.get(m.flows[0].tabs[2])===m.flows[0].tabs[0]")
-                    run("window.dragTest(1,2,.1)")
+                    drag_tree(1,2,.1)
                     time.sleep(.25)
                     assert run("return m.graph().parent.size===0")
-                    run("window.dragTest(2,'.side-flow-heading:nth-last-child(2 of .side-flow-heading) .side-flow')")
+                    drag_tree(2,".side-flow-heading:nth-last-child(2 of .side-flow-heading) .side-flow")
                     time.sleep(.25)
                     assert run("return m.flows[0].tabs.length===3")
                     print("PASS sidebar drag handlers for reparent, reorder and move")
@@ -1735,7 +1736,8 @@ def test(profile, process, restore=False):
         if restore:
             run("q('#card-settings').click()")
             assert run("return q('#sleep-delay [aria-pressed=true]').value==='5' && !q('#space-pan')")
-            print("PASS sleep delay and no Space control after browser restart")
+            assert run("return q('#keep-pinned-awake').checked && m.keepPinnedAwake()")
+            print("PASS sleep delay, pinned preference and no Space control after browser restart")
             call("Marionette:Quit",flags=["eForceQuit"])
             return
         def palette():
@@ -1795,7 +1797,7 @@ def test(profile, process, restore=False):
         assert results()[0][0]=="Command"
         press("Enter")
         time.sleep(.3)
-        assert run("return m.isPinned(t)")
+        assert run("window.savedPin=t;return m.isPinned(t)")
         press("F8")
         time.sleep(.5)
         palette()
@@ -1839,9 +1841,10 @@ def test(profile, process, restore=False):
         press("Enter")
         time.sleep(2)
         slept=run("""return [q('#sleep-result').textContent,m.members(window.testTarget).every(x=>x.hasAttribute('pending')&&!x.linkedPanel),
-          b.visibleTabs.filter(x=>x.hasAttribute('pending')).length,b.visibleTabs.some(x=>m.isPinned(x)&&!x.linkedPanel)]""")
+          b.visibleTabs.filter(x=>x.hasAttribute('pending')).length,
+          m.isPinned(window.savedPin)&&window.savedPin.hasAttribute('pending')&&!window.savedPin.linkedPanel]""")
         print("sleep",ascii(slept))
-        assert slept[1] and not slept[3] and slept[2]>2
+        assert slept[1] and slept[3] and slept[2]>2
         palette()
         type_query("project notes")
         press("\ue004")
@@ -1874,14 +1877,24 @@ def test(profile, process, restore=False):
         time.sleep(1)
         assert run("return t===window.pane && m.members(t).every(x=>m.mounted(x))")
         print("PASS sleep one group pane and wake it")
-        run("""b.tabpanels.parentElement.dispatchEvent(new window.WheelEvent('wheel',{altKey:true,deltaY:450,clientX:600,clientY:320,bubbles:true,cancelable:true}))""")
-        time.sleep(.6)
+        def zoom_to_neighbors():
+            # The first wheel step exits a fitted page. The next one zooms
+            # the canvas to about 45%, where neighboring pages stay live.
+            if run("return m.isFitted(t)"):
+                run("m.toggleFit()")
+                time.sleep(.35)
+            run("""b.tabpanels.parentElement.dispatchEvent(new window.WheelEvent('wheel',
+              {altKey:true,deltaY:900,clientX:600,clientY:320,bubbles:true,cancelable:true}))""")
+            time.sleep(.5)
+            zoom=run("return m.camera().zoom")
+            assert .35 <= zoom < .5, zoom
+        zoom_to_neighbors()
         shot("sleep-check")
         print("sleepers",run("return [d.querySelectorAll('.sleep-card').length,b.visibleTabs.filter(x=>x.hasAttribute('pending')).length]"))
-        assert run("return !!q('.sleep-card') && b.visibleTabs.filter(x=>x.hasAttribute('pending')).length===10")
+        assert run("return !!q('.sleep-card') && b.visibleTabs.filter(x=>x.hasAttribute('pending')).length") == slept[2]-2
         run("window.waking=q('.sleep-card').cardTab;q('.sleep-card').click()")
         time.sleep(.8)
-        assert run("return t===window.waking && m.mounted(t) && b.visibleTabs.filter(x=>x.hasAttribute('pending')).length===9")
+        assert run("return t===window.waking && m.mounted(t) && b.visibleTabs.filter(x=>x.hasAttribute('pending')).length") == slept[2]-3
         print("PASS Alt zoom, passive sleepers and click to wake")
         def hover(expr):
             x,y=run("const node="+expr+";node.scrollIntoView({block:'nearest'});const r=node.getBoundingClientRect();return [Math.floor(r.x+r.width/2),Math.floor(r.y+r.height/2)]")
@@ -1894,8 +1907,7 @@ def test(profile, process, restore=False):
                 dict(type=k,value=v) for k,vs in [("keyDown",["\ue00a","\ue008","z"]),("keyUp",["z","\ue008","\ue00a"])] for v in vs])])
             time.sleep(.85)
         run("window.single=t;b.selectedBrowser.focus();m.togglePin(t)")
-        run("""b.tabpanels.parentElement.dispatchEvent(new window.WheelEvent('wheel',{altKey:true,deltaY:450,clientX:600,clientY:320,bubbles:true,cancelable:true}))""")
-        time.sleep(.5)
+        zoom_to_neighbors()
         hover("[...d.querySelectorAll('.sleep-card')].find(n=>{const r=n.getBoundingClientRect();return r.x+r.width/2>0 && r.x+r.width/2<window.innerWidth && r.y+r.height/2>60 && r.y+r.height/2<window.innerHeight})")
         run("window.hoverTarget=m.hoveredCard()")
         toggle()
@@ -1955,6 +1967,9 @@ def test(profile, process, restore=False):
         type_query("a b")
         assert run("return q('#palette-query').value==='a b'")
         print("PASS Fly Mode sleep indicator and Space typing")
+        press("Escape")
+        run("q('#card-settings').click();q('#keep-pinned-awake').click()")
+        assert run("return m.keepPinnedAwake()")
         call("Marionette:Quit",flags=["eForceQuit"])
         return
     if "--spaces" in sys.argv:

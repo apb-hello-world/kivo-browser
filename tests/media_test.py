@@ -42,6 +42,22 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
           return [img.naturalWidth,[...ctx.getImageData(0,0,1,1).data]];
         })""")
         print(colors)
+        for width,visible in [(400,False),(1800,True)]:
+            js(f"""const n=m.noteBoxes()[4];window.origMedia??=[n.w,n.h];
+                n.w={width};n.h=Math.round(n.w/n.asset.ratio)+44;
+                m.restoreCamera({{x:n.x-50,y:n.y-50,zoom:.1}});m.redrawBoard()""")
+            time.sleep(.35)
+            assert js("return !!document.querySelectorAll('.canvas-file')[4].querySelector('.file-play').getClientRects().length")==visible
+        js("const n=m.noteBoxes()[4];[n.w,n.h]=window.origMedia;m.redrawBoard()")
+        print("PASS play target follows card size at fixed zoom")
+        for zoom in [.25,.5,1]:
+            js(f"""const n=m.noteBoxes()[4];m.restoreCamera({{x:n.x-50,y:n.y-50,zoom:{zoom}}})""")
+            time.sleep(.3)
+            assert js("""const file=document.querySelectorAll('.canvas-file')[4],head=file.querySelector('header');
+              const r=head.getBoundingClientRect(),body=file.querySelector('.file-content').getBoundingClientRect();
+              const size=parseFloat(getComputedStyle(head.querySelector('strong')).fontSize)*m.camera().zoom;
+              return Math.abs(r.bottom-body.top)<1 && Math.abs(r.left-file.getBoundingClientRect().left)<1 &&
+                size>=Math.min(11,r.height*.5) && getComputedStyle(head).borderTopLeftRadius===getComputedStyle(file).borderTopLeftRadius"""),zoom
         js("m.files.commands(m.noteBoxes()[1]).find(([label])=>label==='Hide frame')[1]()")
         wait(js,"!!document.querySelector('.canvas-file[data-kind=video][data-plain]')")
         assert colors[0][1][0]>200 and colors[0][1][1]<50 and colors[1][1][1]>100 and colors[2]=='blob:'
@@ -59,9 +75,15 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
             js(f"""const n=m.noteBoxes()[{idx}],deck=window.gBrowser.tabpanels;
                 m.restoreCamera({{x:n.x+n.w/2-deck.clientWidth*10,y:n.y+n.h/2-deck.clientHeight*10,zoom:.05}})""")
             time.sleep(.4)
+            assert js(f"return !document.querySelectorAll('.canvas-file')[{idx}].querySelector('.file-play').getClientRects().length")
+            js(f"""const n=m.noteBoxes()[{idx}];m.restoreCamera({{x:n.x-30,y:n.y-30,zoom:1}})""")
+            time.sleep(.4)
             assert js(f"return Math.abs(document.querySelectorAll('.canvas-file')[{idx}].querySelector('.file-play').getBoundingClientRect().width-32)<1")
             js(f"document.querySelectorAll('.canvas-file')[{idx}].querySelector('.file-play').click()")
             time.sleep(.7)
+            js(f"""const n=m.noteBoxes()[{idx}],d=window.gBrowser.tabpanels;
+                m.restoreCamera({{x:n.x+n.w/2-d.clientWidth*10,y:n.y+n.h/2-d.clientHeight*10,zoom:.05}})""")
+            time.sleep(.4)
             assert js(f"""const f=document.querySelectorAll('.canvas-file')[{idx}];
               const r=f.querySelector('.file-player').getBoundingClientRect(),b=f.querySelector('.playback').getBoundingClientRect();
               return Math.abs(b.x+b.width/2-r.x-r.width/2)<1 && Math.abs(b.top-r.bottom)<1""")
@@ -106,6 +128,14 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
                 (r.width<b.width?Math.abs(b.top-r.bottom)<1:b.top>=r.top && b.bottom<r.bottom)""")
         js("const v=document.querySelector('.canvas-file video');v.loop=true;v.play()")
         wait(js,"!document.querySelector('.canvas-file video').paused")
+        js("""window.playQA=document.querySelector('.canvas-file video');
+            window.toggleQA=playQA.closest('article').querySelector('.file-frame-toggle');
+            toggleQA.click()""")
+        wait(js,"toggleQA.title==='Show frame'&&playQA.closest('article')?.hasAttribute('data-plain')")
+        js("toggleQA.click()")
+        wait(js,"toggleQA.title==='Hide frame'&&!playQA.closest('article').hasAttribute('data-plain')")
+        assert js("return playQA.isConnected&&!playQA.paused")
+        print("PASS frame toggle keeps live playback")
         js("m.openOverview()")
         wait(js,"!!document.querySelector('#fly') && document.querySelector('.canvas-file video').paused")
         assert js("return document.querySelector('.canvas-file img.file-player + .playback button').textContent==='Play'")

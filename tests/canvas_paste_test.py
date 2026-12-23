@@ -1,8 +1,7 @@
 """Test the isolated headless clipboard, Mac menu commands and toolbar shift."""
-from storage_test import demo,browser
+from storage_test import demo,browser,run,wait
 from pathlib import Path
 import tempfile,time,sys
-if sys.platform=="darwin":demo.EXE=demo.ROOT/'Kivo.app/Contents/MacOS/Kivo'
 demo.SITES=['https://example.invalid/one']
 demo.PREFS+='user_pref("cardbrowser.firstFlight.v1",true);\n'
 with tempfile.TemporaryDirectory(dir=demo.ROOT) as t,browser(Path(t)/'test') as js:
@@ -50,3 +49,54 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT) as t,browser(Path(t)/'test') as 
     time.sleep(1)
     print('PASTE',js("return [document.querySelectorAll('.canvas-file').length,Services.console.getMessageArray().filter(x=>/files.js|library.js/.test(x.message)).slice(-2).map(x=>x.message.slice(0,200))]"))
     assert js("return document.querySelectorAll('.canvas-file').length===1")
+    js("""const tile=document.querySelector('.canvas-file');
+        tile.dispatchEvent(new window.MouseEvent('contextmenu',{bubbles:true,cancelable:true}));""")
+    wait(js,"document.querySelector('#canvas-menu:popover-open')")
+    assert js("""const menu=document.querySelector('#canvas-menu');
+        const copy=[...menu.querySelectorAll('button')].some(b=>b.textContent==='Copy image');
+        menu.hidePopover();
+        return copy && !m.files.canCopyImage({asset:{name:'movie.mp4'}})""")
+    assert run(js,"""
+        const src='<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="80"><rect width="100%" height="100%" fill="red"/></svg>';
+        const [item]=await m.files.add([new window.File([src],'Artwork.svg')]);
+        const copy=async n=>{
+            await m.files.commands(n).find(([name])=>name==='Copy image')[1]();
+            const tr=Cc['@mozilla.org/widget/transferable;1'].createInstance(Ci.nsITransferable);
+            tr.init(null);tr.addDataFlavor('image/png');
+            Services.clipboard.getData(tr,Ci.nsIClipboard.kGlobalClipboard,window.browsingContext.currentWindowContext);
+            const result={};
+            tr.getTransferData('image/png',result);
+            const bin=Cc['@mozilla.org/binaryinputstream;1'].createInstance(Ci.nsIBinaryInputStream);
+            bin.setInputStream(result.value.QueryInterface(Ci.nsIInputStream));
+            const header=new ArrayBuffer(24);
+            bin.readArrayBuffer(24,header);
+            const view=new DataView(header);
+            return [view.getUint32(16),view.getUint32(20)];
+        };
+        const original=m.noteBoxes().find(n=>n!==item);
+        return [await copy(item),await copy(original)];
+    """)==[[1200,80],[12,10]]
+    print("PASS image context menu and full-size SVG and PNG clipboard copies")
+    assert run(js,"""
+        const file=Cc['@mozilla.org/file/local;1'].createInstance(Ci.nsIFile);
+        file.initWithPath(PathUtils.join(PathUtils.profileDir,'saved.svg'));
+        let result=Ci.nsIFilePicker.returnCancel;
+        const picker={file,init(){},appendFilters(){},open(callback){callback.done(result);},
+          QueryInterface:ChromeUtils.generateQI(['nsIFilePicker'])};
+        Components.manager.QueryInterface(Ci.nsIComponentRegistrar).registerFactory(
+          Services.uuid.generateUUID(),'Test save picker','@mozilla.org/filepicker;1',{
+            createInstance(iid){return picker.QueryInterface(iid)},
+            QueryInterface:ChromeUtils.generateQI(['nsIFactory'])});
+        const n=m.noteBoxes().find(x=>x.asset.name==='Artwork.svg');
+        const save=m.files.commands(n).find(([label])=>label.startsWith('Save a copy'))[1];
+        const notice=()=>[...m.library.activityStack.children].find(row=>row.textContent.includes('Copy saved'));
+        await save();
+        if(notice()||await IOUtils.exists(file.path))return false;
+        result=Ci.nsIFilePicker.returnOK;
+        await save();
+        const row=notice();
+        if(!row?.textContent.includes('saved.svg')||!row.querySelector('[title="Show in folder"]'))return false;
+        row.querySelector('[title="Dismiss"]').click();
+        return !notice() && await IOUtils.computeHexDigest(file.path,'sha256')===n.asset.hash;
+    """)
+    print("PASS save cancellation, original file bytes and dismissible folder notice")

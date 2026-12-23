@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as te
           work.context=m.validContext(2);m.save();
           q('#card-options').showPopover()""")
         wait(js,"q('#default-card-flow')?.options.length>2")
-        js("""window.picker=q('#default-card-flow');window.row=picker.closest('label');
+        js("""window.picker=q('#default-card-flow');window.row=picker.closest('.dialog-field');
           InspectorUtils.addPseudoClassLock(row,':hover');
           window.fits=()=>{
             const r=row.getBoundingClientRect(),p=picker.getBoundingClientRect();
@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as te
             return p.top>=r.top+5 && p.bottom<=r.bottom-5 && p.right<=r.right-7 &&
               p.left>=r.left+7 && (p.top>=t.bottom || Math.abs(p.top+p.bottom-t.top-t.bottom)<2);
           }""")
-        assert js("return fits()")
+        assert js("return fits() && picker.labels[0]===row.firstChild")
         assert js("""const button=q('#new-tab-setting'),value=button.lastElementChild;
           const arrow=getComputedStyle(button,'::after');
           return value.textContent===m.startPage.label() && arrow.maskImage.includes('kivo-chevron.svg') &&
@@ -37,8 +37,11 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as te
                 js.call("WebDriver:TakeScreenshot",full=False)["value"]))
         js("""window.oldWidth=outerWidth;window.oldHeight=outerHeight;
           picker.add(new Option('A very long workspace name / A very long flow name','long'));
-          picker.value='long';window.resizeTo(480,760)""")
-        wait(js,"innerWidth<=520 && fits() && picker.offsetTop>row.firstChild.offsetTop")
+          picker.value='long';picker.dispatchEvent(new window.Event('input'));window.resizeTo(480,760)""")
+        wait(js, "innerWidth<=520 && fits() && row.scrollWidth<=row.clientWidth+1")
+        assert js("""const field=picker.parentElement;
+          return field.dataset.value===picker.selectedOptions[0].textContent &&
+            field.getBoundingClientRect().top>=row.firstChild.getBoundingClientRect().bottom""")
         js("""window.resizeTo(oldWidth,oldHeight);
           InspectorUtils.removePseudoClassLock(row,':hover');
           q('#card-options').hidePopover();

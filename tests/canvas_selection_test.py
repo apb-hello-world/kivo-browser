@@ -1,10 +1,8 @@
 """Exercise the actual canvas with Marionette mouse input and a disposable profile."""
 from storage_test import demo, browser, run, wait
 from pathlib import Path
-import sys, tempfile, time
+import tempfile, time
 
-if sys.platform=="darwin":
-    demo.EXE=demo.ROOT/"Kivo.app/Contents/MacOS/Kivo"
 demo.SITES=["https://example.invalid/"+str(i) for i in range(3)]
 demo.PREFS+='user_pref("cardbrowser.firstFlight.v1",true);\nuser_pref("cardbrowser.gridSnap",false);\n'
 with tempfile.TemporaryDirectory(dir=demo.ROOT) as t,browser(Path(t)/"profile") as js:
@@ -43,7 +41,9 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT) as t,browser(Path(t)/"profile") 
     js("q('#card-options header button').click()")
     assert js("""
         const d=m.canvasInput.wheelDelta;
-        return d({deltaMode:1},100,false)===50 && d({deltaY:3},3,false)===3 && d({},100,true)===100""")
+        const pixel=deltaY=>({deltaMode:0,deltaX:0,deltaY});
+        return d({deltaMode:1},100,false)===50 && d(pixel(3),3,false)===3 &&
+          d(pixel(10),10,true)===10 && d(pixel(50),50,true)===(Services.appinfo.OS==='Darwin'?20:50)""")
     print("PASS card name, reset and wheel step")
     time.sleep(.5)
     x,y=js("const r=gBrowser.tabpanels.getBoundingClientRect();return [Math.round(r.x),Math.round(r.y)]")
@@ -128,6 +128,10 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT) as t,browser(Path(t)/"profile") 
     assert js("return bar().firstChild.textContent==='4 selected'")
     js("act('Pin')")
     assert js("return tabs.every((t,i)=>m.isPinned(t)===(i!==2))")
+    wait(js,"q('.qa-tip:popover-open') && tabs.filter(m.isPinned).every(t=>m.cardGroups.hidden(t))")
+    js("""q('.qa-tip button:first-child').click();
+      for(const t of tabs.filter(m.isPinned))m.cardGroups.setPinVisible(t,true)""")
+    wait(js,"tabs.every(t=>!m.cardGroups.hidden(t))")
     js("act('Move');[...q('#selection-flow').querySelectorAll('button')].find(b=>b.textContent==='Test flow').click()")
     time.sleep(.3)
     assert js("return dest.tabs.length===2 && m.noteBoxes().every(n=>n.flow===dest.id)")

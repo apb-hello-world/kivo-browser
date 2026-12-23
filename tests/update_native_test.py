@@ -12,7 +12,7 @@ with tempfile.TemporaryDirectory(dir=repo/"dist") as tmp:
     queue = root/"Kivo/Updates/user-local"
     runtime.mkdir(parents=True)
     queue.mkdir(parents=True)
-    # Redirect only the test binary's LocalAppData lookup. The fixture installer
+    # Redirect only the test binary's known folders. The fixture installer
     # is a copy of the test itself and can only copy a config in this sandbox.
     (root/"fixture.cpp").write_text(r'''
 #define UNICODE
@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory(dir=repo/"dist") as tmp:
 using std::wstring;
 namespace updates {
 static HRESULT SHGetFolderPathW(HWND,int id,HANDLE,DWORD,LPWSTR out){
-  return id==CSIDL_LOCAL_APPDATA && GetCurrentDirectoryW(MAX_PATH,out)?S_OK:E_FAIL;
+  return (id==CSIDL_LOCAL_APPDATA || id==CSIDL_PROGRAM_FILES) && GetCurrentDirectoryW(MAX_PATH,out)?S_OK:E_FAIL;
 }
 }
 #include "update.h"
@@ -33,6 +33,12 @@ int wmain(int argc,wchar_t** argv){
   wchar_t path[MAX_PATH];
   GetCurrentDirectoryW(MAX_PATH,path);
   auto root=wstring(path)+L"\\Programs\\Kivo\\";
+  if(!wcscmp(argv[1],L"settings")){
+    if(wcscmp(updates::defaultAppsUri(root),L"ms-settings:defaultapps?registeredAppUser=Kivo"))return 3;
+    if(wcscmp(updates::defaultAppsUri(wstring(path)+L"\\Kivo\\"),L"ms-settings:defaultapps?registeredAppMachine=Kivo"))return 4;
+    if(wcscmp(updates::defaultAppsUri(wstring(path)+L"\\Portable\\"),L"ms-settings:defaultapps"))return 5;
+    return 0;
+  }
   updates::apply(root,root+L"runtime\\Kivo.exe",!wcscmp(argv[1],L"restart"));
 }
 ''')
@@ -45,6 +51,8 @@ int wmain(int argc,wchar_t** argv){
         subprocess.run(args,cwd=root,check=True,timeout=45)
     run(root/"compile.cmd")
     exe = root/"fixture.exe"
+    run(exe,"settings")
+    print("PASS Default Apps URI for user, machine and portable launchers")
     shutil.copyfile(exe,runtime/"Kivo.exe")
     sign = ["pwsh","-NoProfile","-File",repo/"packaging/update.ps1","-Stage",install]
     run(*sign)

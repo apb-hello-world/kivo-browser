@@ -24,11 +24,36 @@ class Fixture(BaseHTTPRequestHandler):
           <a href="/safe?token=hidden">Docs</a><div style="height:4000px">Tall</div>""")
         if self.path == "/form":
             self.wfile.write(b"""<input placeholder="Search" oninput="document.title=this.value"><input type=password value="hidden">
-              <select><option>First</option><option>Second</option></select>""")
+              <select><option>First</option><option>Second</option></select>
+              <div id="excerpt">before start <span hidden>hidden draft</span><span contenteditable>editable draft</span><span>middle</span> end after</div>
+              <script>
+                const excerpt = document.querySelector("#excerpt");
+                getSelection().setBaseAndExtent(excerpt.firstChild,7,excerpt.lastChild,4);
+              </script>""")
 
-if os.getenv("KIVO_TEST_STAGE"):
-    demo.EXE = Path(os.environ["KIVO_TEST_STAGE"]) / "runtime/Kivo.exe"
-    os.environ["XUL_APP_FILE"] = str(demo.EXE.parent / "browser/application.ini")
+demo.use_staged_runtime()
+
+@contextmanager
+def mcp_profile(profile, *, restart=False, keep=False):
+    """Only the reconnect fixture carries a test grant across restarts."""
+    if not __debug__ or profile.exists()!=restart:
+        raise RuntimeError("Expected a disposable MCP profile")
+    with browser(profile) as js:
+        assert Path(js("return PathUtils.profileDir")).samefile(profile)
+        cleanup = True
+        try:
+            yield js
+            cleanup = not keep
+        finally:
+            if cleanup:
+                run(js,"""const key="cardbrowser.mcp.connections.v1";
+                  const grants=JSON.parse(Services.prefs.getStringPref(key,"[]"));
+                  const store=Components.classes["@mozilla.org/security/oskeystore;1"].getService(Components.interfaces.nsIOSKeyStore);
+                  Services.prefs.clearUserPref(key);
+                  for(const {id} of grants){
+                    const label="Kivo MCP "+id;
+                    if(await store.asyncSecretAvailable(label))await store.asyncDeleteSecret(label);
+                  }""")
 
 
 def launch(token):
@@ -54,6 +79,8 @@ def exercise(js,site):
       window.orig=m.identity(gBrowser.selectedTab);
       q('#card-settings').click();q('[aria-controls=settings-mcp]').click();q('#mcp-create').click();
       const d=q('#mcp-config'),role=d.querySelectorAll('select')[1];
+      if(role.value!=='Viewer'||d.querySelectorAll('details select')[0].value!=='allow')
+        throw Error("Unexpected default grant");
       role.value='Developer';role.onchange();
       if(q('#mc-site-mode').value!=='ask')throw Error("Unexpected website default");
       q('#mc-site-mode').value='approved';
@@ -70,6 +97,7 @@ def exercise(js,site):
     assert js("""const stop=q('#settings-mcp .mc-stop');
         return !stop.hidden && stop.getBoundingClientRect().top-q('.mc-panel').getBoundingClientRect().bottom>=10""")
     token=run(js,"""const g=JSON.parse(Services.prefs.getStringPref("cardbrowser.mcp.connections.v1"))[0];
+        window.testKeyLabel="Kivo MCP "+g.id;
         const b=await Components.classes["@mozilla.org/security/oskeystore;1"].getService(Components.interfaces.nsIOSKeyStore).asyncDecryptBytes("Kivo MCP "+g.id,g.wrapped);
         return Array.from(b,x=>x.toString(16).padStart(2,'0')).join('')""")
     with launch(token[:16]+"0"*48) as bad:
@@ -103,7 +131,10 @@ def exercise(js,site):
                             dict(type="keyDown",value="x"),dict(type="keyUp",value="x")])])
                     finally:
                         js.call("Marionette:SetContext",value="chrome")
-                js("q('#mcp-request "+button+"').click()")
+                if button=="block-site":
+                    js("Services.prefs.setStringPref(m.mcpSites.globalKey,JSON.stringify(['localhost']))")
+                else:
+                    js("q('#mcp-request "+button+"').click()")
             try:
                 response=out.get(timeout=6)
             except queue.Empty:
@@ -174,6 +205,9 @@ def exercise(js,site):
         call("navigate_card",button=".mc-primary",id=cid,url=site+"/form")
         wait(js,"m.flows.find(f=>f.name==='Kivo Work').tabs[0].linkedBrowser.currentURI.pathQueryRef==='/form'")
         controls=call("inspect_page",id=cid)
+        assert call("read_selection",id=cid)["text"]=="start middle end"
+        assert "draft" not in call("read_page",id=cid)["text"]
+        print("PASS selected text respects visible text boundaries and excludes editable content")
         call("screenshot_card",True,".mc-primary",id=cid)
         call("click_element",True,id=cid,ref=ref)
         assert len([e for e in controls if e['tag']=='input'])==1,controls
@@ -248,6 +282,18 @@ def exercise(js,site):
         assert js("return !q('#mcp-request') && ![...document.querySelectorAll('.kl-notice')].some(x=>x.textContent.includes('needs permission'))")
         call("read_page",id=cid)
         assert js("return window.flashes")==3
+        # Saving a global block in any window ends the session approval.
+        js("Services.prefs.setStringPref(m.mcpSites.globalKey,JSON.stringify(['localhost']))")
+        assert call("list_flows")[0]["cards"]==len(call("list_cards"))==0
+        masked=call("get_canvas")
+        assert all(item["id"]!=cid for item in masked["items"])
+        assert all(cid not in (edge["from"],edge["to"]) for edge in masked["edges"])
+        js("Services.prefs.clearUserPref(m.mcpSites.globalKey)")
+        call("read_page",True,"block-site",id=cid)
+        assert js("return !q('#mcp-request')")
+        js("Services.prefs.clearUserPref(m.mcpSites.globalKey)")
+        call("read_page",True,"button:not(.mc-primary)",id=cid)
+        assert call("list_flows")[0]["cards"]==len(call("list_cards"))==1
         call("open_card",button=".mc-primary",flowId=flow,url=site.replace('127.0.0.1','localhost')+"/extra")
     wait(js,ready)
     with client(token) as p:
@@ -258,8 +304,21 @@ def exercise(js,site):
            window.setTimeout=(fn,ms,...args)=>window.realTimer(fn,ms===45000?300:ms,...args)""")
         call("read_page",True,id=cid)
         assert js("return !q('#mcp-request') && !!q('.mc-expired') && !q('#mcp-indicator').hidden")
+        js("Services.prefs.setStringPref(m.mcpSites.globalKey,JSON.stringify(['localhost']))")
+        assert js("return !q('.mc-expired')")
+        js("Services.prefs.clearUserPref(m.mcpSites.globalKey)")
+        call("read_page",True,id=cid)
         js("q('.mc-expired button:last-child').click()")
         assert js("return !q('.mc-expired')")
+        # Different local origins generate distinct notices. None are approved.
+        for port in range(31000,31011):
+            call("open_card",True,flowId=flow,url=f"http://localhost:{port}/")
+        assert js("""const notices=[...document.querySelectorAll('.mc-expired')];
+            const limited=notices.length===10 && !notices.some(n=>n.textContent.includes(':31000'))
+              && notices.some(n=>n.textContent.includes(':31010'));
+            for(const n of notices)n.querySelector('button:last-child').click();
+            return limited;""")
+        print("PASS expired website notices capped at ten per connection")
         call("read_page",True,id=cid)
         js("""window.setTimeout=window.realTimer;
            q('.mc-expired .kl-link').click();
@@ -302,10 +361,21 @@ def exercise(js,site):
         assert len(call("list_notes"))==1
     js("cmd('Revoke');cmd('Confirm revoke')")
     wait(js,"!q('.mc-panel')")
+    assert run(js,"""const store=Components.classes["@mozilla.org/security/oskeystore;1"].getService(Components.interfaces.nsIOSKeyStore);
+        return !await store.asyncSecretAvailable(window.testKeyLabel);""")
     assert js("""const s=q('#settings-mcp .sync-activity summary');s.click();
         return s.parentNode.open && Number(s.querySelector('span').textContent)>0 &&
             getComputedStyle(s,'::before').maskImage.includes('kivo-chevron') && q('.mc-stop').hidden""")
-    print("PASS scoped MCP, background card, note, file, links, layout, approvals, pause, resume and revoke")
+    assert js("""const key="cardbrowser.mcp.activity.v1";
+      const entries=JSON.parse(Services.prefs.getStringPref(key));
+      if(entries.length!==60 || !entries.every(e=>Object.keys(e).sort().join()==="at,name,status,tool"))return false;
+      if(JSON.stringify(entries).includes("Background test")||m.database.data.includes("cardbrowser.mcp."))return false;
+      const clear=q("#mc-clear-activity");
+      if(!clear.getBoundingClientRect().width || clear.parentElement.scrollWidth>clear.parentElement.clientWidth)return false;
+      clear.click();
+      return !Services.prefs.prefHasUserValue(key)&&q("#mc-clear-activity").hidden &&
+        q("#settings-mcp .sync-activity summary span").textContent==="0";""")
+    print("PASS scoped MCP, key removal, activity limit and clearing")
 
 
 if __name__=="__main__":
@@ -315,7 +385,7 @@ if __name__=="__main__":
             site=f"http://127.0.0.1:{server.server_port}"
             try:
                 demo.SITES=[site+"/front"]*3
-                with browser(Path(tmp)/"mcp") as js:
+                with mcp_profile(Path(tmp)/"mcp") as js:
                     exercise(js,site)
             finally:
                 server.shutdown()

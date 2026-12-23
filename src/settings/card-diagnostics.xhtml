@@ -3,7 +3,7 @@
         xmlns:h="http://www.w3.org/1999/xhtml" windowtype="CardBrowser:Diagnostics"
         title="Kivo · Performance" width="530" height="560" persist="screenX screenY width height">
   <linkset><h:link rel="stylesheet" href="chrome://browser/content/card-diagnostics.css"/></linkset>
-  <h:main>
+  <h:main id="performance-panel">
     <h:header><h:h1>Canvas performance</h:h1><h:span id="state">Live</h:span></h:header>
     <h:div id="mode">Waiting for frames…</h:div>
     <h:section>
@@ -22,5 +22,22 @@
     </h:footer>
     <h:p id="notice" role="status">Local timing data only. Use Ctrl+Shift+F8 to mark a hitch while recording.</h:p>
     <h:small>FPS can fall on still pages. Compare the three rates while moving. Recording stops automatically after 10 minutes.</h:small>
+  </h:main>
+  <h:main id="spotify-panel" hidden="hidden">
+    <h:header><h:h1>Spotify playback</h:h1><h:b id="music-state">Ready</h:b></h:header>
+    <h:p id="music-info" role="status">Select a Spotify Web Player card in Kivo, then start recording.</h:p>
+    <h:section>
+      <h:div>License requests<h:strong id="music-licenses">0</h:strong></h:div>
+      <h:div>HTTP failures<h:strong id="music-http">0</h:strong></h:div>
+      <h:div>Media errors<h:strong id="music-errors">0</h:strong></h:div>
+    </h:section>
+    <h:pre id="music-events">Waiting for playback…</h:pre>
+    <h:footer>
+      <h:button id="music-record">Start recording</h:button>
+      <h:button id="music-discard" disabled="disabled">Discard</h:button>
+      <h:button id="music-folder" disabled="disabled">Open folder</h:button>
+    </h:footer>
+    <h:p id="music-notice" role="status">Only this card’s playback events and request outcomes are recorded. No audio, track names, URLs, or credentials are saved.</h:p>
+    <h:small>Recording stops after two minutes. Save the report locally or close this window to discard it. Nothing is uploaded.</h:small>
   </h:main>
 </window>

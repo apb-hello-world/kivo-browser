@@ -1,12 +1,9 @@
 """Exercise vault copies, retention and readable export in disposable profiles."""
 import json
 from pathlib import Path
-import sys
 import tempfile
 from storage_test import browser, demo, run, wait
 
-if sys.platform=="darwin":
-    demo.EXE=demo.ROOT/"Kivo.app/Contents/MacOS/Kivo"
 demo.PREFS+='user_pref("cardbrowser.firstFlight.v1", true);\n'
 demo.SITES=["https://example.invalid/test"]
 phrase="temporary vault passphrase"

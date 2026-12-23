@@ -24,6 +24,8 @@
 #card-palette .palette-filters button[aria-pressed=true] {color:var(--card-text);background:#254146;}
 #palette-results {padding:8px;overflow:auto;scrollbar-width:thin;min-height:0;overscroll-behavior:contain;}
 #palette-results p {padding:12px;font-size:14px;text-align:center;}
+.palette-track {position:relative;overflow-anchor:none;}
+.palette-track .palette-result {position:absolute;inset-inline:0;height:var(--row-height);box-sizing:border-box;}
 .palette-result {gap:13px;padding:10px 13px;border-radius:10px;cursor:pointer;min-height:40px;}
 .palette-result:hover {background:#ffffff0b;}
 .palette-result[aria-selected=true] {background:#293951;box-shadow:inset 3px 0 var(--card-text);}

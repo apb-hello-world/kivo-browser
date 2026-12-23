@@ -305,7 +305,7 @@ function flowDestination(box,submit,x){
     submit("Add to flow",()=>{if(space!==m.activeSpace())m.switchSpace(space);place(x,null,flow);});
 }
 function saveFlow(f=m.current()){
-  const pages=f.tabs.map(t=>({title:t.label,url:spec(t),pin:m.isPinned(t)})).filter(p=>p.url);
+  const pages=f.tabs.map(t=>({title:t.label,url:spec(t),pin:m.isPinned(t),pinHidden:m.cardGroups.pinHidden(t)})).filter(p=>p.url);
   dialog("Save current flow",(box,submit)=>{
     const name=input(box,"Flow name",f.name);
     el(box,"p",`${pages.length} of ${f.tabs.length} cards have web addresses. Notes and files stay in your workspace.`);
@@ -320,7 +320,7 @@ function restore(saved){
   m.flows.push(f);
   m.keepView(()=>{for(const page of saved.pages){
     const t=openPage(page.url,f,true);
-    if(page.pin&&!m.isPinned(t))m.togglePin(t);
+    if(page.pin&&!m.isPinned(t))m.togglePin(t,{restore:true,hidden:page.pinHidden});
   }});
   m.save();close();m.refreshSidebar();m.jumpCard(f.tabs[0]);
 }
@@ -471,10 +471,42 @@ function deleteFile(d){
     });
   });
 }
-function showDownload(d){
+function showInFolder(path){
   const file=Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
-  file.initWithPath(d.target.path);
+  file.initWithPath(path);
   file.reveal();
+}
+// Use Gecko's Downloads UI path for both live transfers and history entries.
+// It restores serialized downloads and applies the usual file handler policy.
+const openingDownloads=new WeakSet();
+function openFileButton(parent,d){
+  const path=d.target.path;
+  const ready=()=>d.succeeded&&d.stopped&&!d.deleted&&!d.error&&!blocked(d)&&d.target.path===path;
+  const openFile=button(parent,"out","Open",async()=>{
+    if(!ready()||openingDownloads.has(d))return;
+    openingDownloads.add(d);
+    openFile.disabled=true;
+    try{
+      const file=await IOUtils.stat(path);
+      if(!ready()||!openFile.isConnected)return;
+      if(file.type!=="regular"||(Number.isFinite(d.target.size)&&file.size!==d.target.size)){
+        saved("File changed","Check the file in its folder before opening it.","Downloads");
+        return;
+      }
+      const {DownloadsCommon}=ChromeUtils.importESModule("moz-src:///browser/components/downloads/DownloadsCommon.sys.mjs");
+      await DownloadsCommon.openDownload(d);
+    }catch(err){
+      if(err.name==="NotFoundError"){
+        openFile.hidden=true;
+        saved("File missing",PathUtils.filename(path),"Downloads");
+        schedule();
+      }else saved("Couldn’t open file",PathUtils.filename(path),"Downloads");
+    }finally{
+      openingDownloads.delete(d);
+      openFile.disabled=false;
+    }
+  },"","Open file");
+  return openFile;
 }
 function downloadRow(parent,d){
   const box=el(parent,"article",null,"kl-box");
@@ -501,18 +533,19 @@ function downloadRow(parent,d){
     const again=button(row,"download","Download again",()=>window.DownloadURL(d.source.url,name,document));
     again.disabled=!web(d.source.url);
     if(again.disabled)again.title="This download has no reusable web address";
-    const folder=button(row,"folder","Show in folder",()=>showDownload(d));
+    const launch=openFileButton(row,d);
+    const folder=button(row,"folder","Show in folder",()=>showInFolder(d.target.path));
     const canvas=button(row,"plus","Add to canvas",async()=>{
       const file=await File.createFromFileName(d.target.path);
       minimize();await m.files.add([file]);
     });
     const del=button(row,"trash","Delete file…",()=>deleteFile(d));
     const show=exists=>{
-      again.hidden=exists;
-      folder.hidden=canvas.hidden=del.hidden=!exists;
-      if(!exists&&!d.deleted)status.textContent="File missing";
+      again.hidden=exists!==false;
+      launch.hidden=folder.hidden=canvas.hidden=del.hidden=!exists;
+      if(exists===false&&!d.deleted)status.textContent="File missing";
     };
-    show(!d.deleted);
+    show(d.deleted?false:null);
     if(!d.deleted)IOUtils.exists(d.target.path).then(show,()=>show(false));
   }else if(d.stopped){
     button(row,"play",d.error?"Retry":"Resume",()=>resumeDownload(d));
@@ -588,7 +621,20 @@ function mailChanged(){
 }
 Services.obs.addObserver(mailChanged,"kivo-handoff-changed");
 window.addEventListener("unload",()=>Services.obs.removeObserver(mailChanged,"kivo-handoff-changed"),{once:true});
-function mountNotices(parent){parent.append(stack);}
+function mountNotices(parent){
+  if(stack.parentNode!==parent)parent.append(stack);
+  else if(stack.nextSibling)parent.moveBefore(stack,null);
+}
+function addNotice(row){
+  if(row.parentNode===stack)return;
+  stack.prepend(row);
+  // Animate the arrival, never a layout change or a sidebar reopening.
+  if(!row.classList.contains("kl-update")&&stack.isConnected&&!stack.parentNode.hidden&&
+     matchMedia("(prefers-reduced-motion: no-preference)").matches){
+    row.animate([{opacity:0,transform:"translateY(12px)"},{opacity:1,transform:"none"}],
+      {duration:200,easing:"ease-out"});
+  }
+}
 
 // macOS menu items and keyboard equivalents can dispatch to either the
 // menuitem or its XUL command. Keep native editing and navigation intact.
@@ -645,13 +691,13 @@ if(Services.appinfo.OS==="Darwin" && !PrivateBrowsingUtils.isWindowPrivate(windo
     if(item)item.hidden=true;
   }
 }
-function notice(label,description,go){
+function notice(label,description,go,classes=""){
   const row=document.createElement("div");
-  row.className="kl-notice";
+  row.className=("kl-notice "+classes).trim();
   const link=button(row,null,"",go,"kl-link",description);
   const title=el(link,"strong",label);
   el(link,"small",description);
-  stack.prepend(row);
+  addNotice(row);
   return {row,title};
 }
 if(!PrivateBrowsingUtils.isWindowPrivate(window)){
@@ -688,9 +734,8 @@ if(!PrivateBrowsingUtils.isWindowPrivate(window)){
       setup:"Setup could not finish. Close all Kivo windows and launch again."
     }[reason];
     const {row}=notice(message?"Kivo update pending":"Kivo update ready",
-      message||"Installs the next time you start Kivo.",message?dismiss:restart);
+      message||"Installs the next time you start Kivo.",message?dismiss:restart,"kl-delivery kl-update");
     updateRow=row;
-    row.classList.add("kl-delivery","kl-update");
     const actions=el(row,"div",null,"kl-row");
     if(!message)button(actions,"reset","Restart now",restart);
     button(actions,"x","Dismiss",dismiss);
@@ -704,6 +749,12 @@ function expire(row){
 function saved(label,text,key,group=""){
   const {row}=notice(label,text,()=>{row.remove();open(key,false,group);});
   expire(row);
+}
+function notifySavedCopy(path){
+  const reveal=()=>showInFolder(path);
+  const {row}=notice("Copy saved",PathUtils.filename(path),reveal);
+  button(row,"folder","",reveal,"","Show in folder");
+  button(row,"x","",()=>row.remove(),"","Dismiss");
 }
 async function bookmarkCard(tab,groups=false,later=false,group=null){
   const url=spec(tab),title=tab.label;
@@ -748,6 +799,7 @@ function transfer(d,initial=false){
     const link=row.querySelector(".kl-link");
     row.replaceChildren(link);
     row.classList.toggle("kl-blocked",blocked(d));
+    row.classList.toggle("kl-delivery",done&&d.succeeded);
     item.bar=null;
     if(blocked(d)){
       blockActions(row,d);
@@ -756,9 +808,13 @@ function transfer(d,initial=false){
         item.bar=el(row,"progress");item.bar.max=100;
         button(row,d.stopped?"play":"pause","",()=>d.stopped?resumeDownload(d):pauseDownload(d),"",d.stopped?"Resume":"Pause");
       }else{
-        if(d.succeeded)button(row,"folder","",()=>d.showContainingDirectory(),"","Show in folder");
+        const actions=d.succeeded?el(row,"div",null,"kl-row"):row;
+        if(d.succeeded){
+          openFileButton(actions,d);
+          button(actions,"folder","Show in folder",()=>d.showContainingDirectory());
+        }
         if(d.error)button(row,"play","",()=>resumeDownload(d),"","Retry");
-        button(row,"x","",()=>{finished.add(d);transfers.delete(d);row.remove();},"","Dismiss");
+        button(actions,"x","",()=>{finished.add(d);transfers.delete(d);row.remove();},"","Dismiss");
       }
     }
   }
@@ -1275,7 +1331,7 @@ function reuse(parent){
   },180);
   return true;
 }
-m.library={navigate,get handlesDownloads(){return !initializing;},sendLink,notifyReceived,icon,context,saveFlow,mountNotices,addNotice:node=>stack.prepend(node),bookmarkCard,canBookmark:t=>!!spec(t),render,reuse,open,close,minimize,get active(){return active;},get expanded(){return active&&expanded;},
+m.library={navigate,get handlesDownloads(){return !initializing;},sendLink,notifyReceived,notifySavedCopy,icon,context,saveFlow,mountNotices,activityStack:stack,addNotice,bookmarkCard,canBookmark:t=>!!spec(t),render,reuse,open,close,minimize,get active(){return active;},get expanded(){return active&&expanded;},
   openStartupLinks(){
     libraryReady.then(window.kivoOpenExternal,window.kivoOpenExternal);
   },

@@ -1,7 +1,8 @@
 """A single Codex transport across permission changes and real Kivo restarts."""
-import json, os, queue, subprocess, tempfile, threading
+import json, os, queue, shutil, subprocess, tempfile, threading
 from pathlib import Path
-from storage_test import browser, demo, wait, run
+from storage_test import demo, wait, run
+from mcp_test import mcp_profile
 
 def plugin_test(root, env):
     env = dict(env, CODEX_HOME=str(root / "isolated-codex"))
@@ -39,6 +40,9 @@ def test(root):
     profile = root / "profile"
     local = root / "Kivo/Codex"
     local.mkdir(parents=True)
+    bridge = root / "Kivo/runtime/KivoMCP.exe"
+    bridge.parent.mkdir()
+    shutil.copyfile(demo.EXE.parent / "KivoMCP.exe", bridge)
     env = dict(os.environ, LOCALAPPDATA=str(root))
     env.pop("PSMODULEPATH",None)
     plugin = demo.ROOT / "codex-marketplace/plugins/kivo"
@@ -72,7 +76,7 @@ def test(root):
         return {t["name"] for t in receive(i)["result"]["tools"]}
 
     key = "cardbrowser.mcp.connections.v1"
-    with browser(profile) as js:
+    with mcp_profile(profile, keep=True) as js:
         js("""m.closeOverview();window.q=s=>document.querySelector(s);
             q('#card-settings').click();q('[aria-controls=settings-mcp]').click();q('#mcp-create').click();
             const d=q('#mcp-config'),role=d.querySelectorAll('select')[1];
@@ -90,7 +94,8 @@ def test(root):
         if os.getenv("KIVO_TEST_CODEX"):
             plugin_test(root,env)
             wait(js,"q('#settings-mcp .mc-panel small')?.textContent==='Ready'")
-        proc = subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,encoding="utf8",env=env)
+        proc = subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,encoding="utf8",
+                                env=dict(env, ProgramFiles=str(root)))
         threading.Thread(target=reader,daemon=True).start()
         send(1,"initialize",protocolVersion="2025-11-25",capabilities={})
         assert receive(1)["result"]["capabilities"]["tools"]["listChanged"]
@@ -105,12 +110,16 @@ def test(root):
         wait(js,"q('#settings-mcp .mc-panel small')?.textContent==='Ready'")
         assert "read_note" not in names(5)
         assert not js("return !!q('#mcp-request')")
-    with browser(profile) as js:
+    with mcp_profile(profile, restart=True) as js:
         assert "read_note" not in names(6)
         send(7,"tools/call",name="list_flows",arguments={})
         assert json.loads(receive(7)["result"]["content"][0]["text"])[0]["id"]==flow
         assert changes==[5,6],changes
-        js(f"Services.prefs.setStringPref('{key}','[]')")
+        js("""document.getElementById('card-settings').click();
+            document.querySelector('[aria-controls=settings-mcp]').click();
+            const cmd=t=>[...document.querySelectorAll('#settings-mcp .mc-buttons button')].find(b=>b.textContent===t).click();
+            cmd("Revoke");cmd("Confirm revoke");""")
+        wait(js,"!document.querySelector('#settings-mcp .mc-panel')")
         send(8,"tools/list")
         assert "error" in receive(8)
     proc.stdin.close()

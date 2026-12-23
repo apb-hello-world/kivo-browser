@@ -35,3 +35,51 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT, ignore_cleanup_errors=True) as t
             js("m.restoreCamera({x:rect().x,y:rect().y,zoom:.5})")
             wait(js,"!document.getElementById('canvas-notes').hidden && document.querySelector('.canvas-file')?.clientWidth")
             print("PASS",mode,"new card placement, aligned Add-ons Manager and zoom out")
+
+    with browser(Path(tmp)/"pins") as js:
+        js("""m.closeOverview();m.newNote();document.querySelector('#note-editor').close();
+          const board=m.board();m.freezeLayout(board);
+          const [pin,a,b]=board;
+          window.homeFlow=m.find(pin.t);
+          const other=m.make("Other");m.flows.push(other);
+          m.insert(a.t,other);m.insert(b.t,other);
+          m.placeResizedCard({...pin,x:32000,y:500});
+          m.placeResizedCard({...a,x:10500,y:500});
+          m.placeResizedCard({...b,x:42000,y:500});
+          other.cardGroups=[{id:"stack",name:"Sites",fold:true,side:true,icon:"folder",color:"#77ccff",
+            ids:[a,b].map(box=>"p:"+m.identity(box.t)),stack:{x:24,y:68,w:1100,h:800}}];
+          const note=m.noteBoxes()[0];m.canvasItems.assign(note,other);
+          Object.assign(note,{x:11700,y:500,w:500,h:800});m.canvasItems.change();
+          m.togglePin(pin.t);
+          Object.assign(m.activeSpace().quickAccess,{x:10500,y:-400,w:1100,h:800});
+          m.save();m.restoreCamera({x:9500,y:-800,zoom:.15});
+          window.existing=board.map(({t})=>[t,m.coordinates.get(t).x,m.coordinates.get(t).y])""")
+        wait(js,"m.cardGroups.frames.length===2 && m.cardGroups.hidden(existing[0][0])")
+        js("""window.obstacles=[...m.cardGroups.frames,...m.noteBoxes()];
+          window.addPage=()=>{m.newCard(homeFlow);return gBrowser.selectedTab;};
+          window.boxOf=t=>m.board().find(b=>b.t===t);
+          window.firstNew=addPage()""")
+        wait(js,"m.isFitted(firstNew)")
+        assert js("return m.coordinates.has(firstNew)")
+        first=js("""const b=boxOf(firstNew);
+          return [b.x,b.y,b.w,b.h]""")
+        assert 7500<first[0]<12500 and -2500<first[1]<2000,first
+        assert js("""const b=boxOf(firstNew);
+          return m.find(firstNew)===homeFlow && obstacles.every(a=>
+            b.x>=a.x+a.w || b.x+b.w<=a.x || b.y>=a.y+a.h || b.y+b.h<=a.y)""")
+        js("window.secondNew=addPage()")
+        wait(js,"m.isFitted(secondNew)")
+        assert js("""const a=boxOf(firstNew),b=boxOf(secondNew);
+          return existing.every(([t,x,y])=>boxOf(t).x===x && boxOf(t).y===y) &&
+            ((a.y===b.y && Math.abs(b.x-a.x)===a.w+48) ||
+             (a.x===b.x && Math.abs(b.y-a.y)===a.h+48))""")
+        print("PASS new cards beside visible stacks and notes, then beside their flow")
+        js("""for(const [i,t] of [firstNew,secondNew].entries())
+            m.placeResizedCard({...boxOf(t),x:60000+i*3000,y:2000});
+          m.restoreCamera({x:9500,y:-800,zoom:.15})""")
+        wait(js,"m.activeSpace().canvas?.zoom===.15 && m.cardGroups.frames.length===2")
+        js("window.thirdNew=addPage()")
+        wait(js,"m.isFitted(thirdNew)")
+        assert js("""const b=boxOf(thirdNew);
+          return b.x>7500 && b.x<12500 && m.find(thirdNew)===homeFlow""")
+        print("PASS offscreen flow cards do not pull new cards away from the current view")

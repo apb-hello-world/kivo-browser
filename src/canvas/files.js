@@ -1,22 +1,36 @@
 // File cards share the canvas item geometry and link index, never the file bytes.
 (() => {
   const m=window.CardFlows,{el,action,canvasItems:items}=m;
+  const {currentInputBrowser}=ChromeUtils.importESModule("chrome://browser/content/CardInputParent.sys.mjs");
   const root=PathUtils.join(PathUtils.profileDir,"kivo-files");
   const deck=gBrowser.tabpanels, limit=128*1024*1024;
   const types=new Map(Object.entries({
     jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",gif:"image/gif",webp:"image/webp",
-    avif:"image/avif",bmp:"image/bmp",pdf:"application/pdf",mp4:"video/mp4",webm:"video/webm",
+    avif:"image/avif",bmp:"image/bmp",svg:"image/svg+xml",pdf:"application/pdf",mp4:"video/mp4",webm:"video/webm",
     ogv:"video/ogg",mp3:"audio/mpeg",ogg:"audio/ogg",wav:"audio/wav",m4a:"audio/mp4",flac:"audio/flac"
   }));
   const ext=a=>a.name.split(".").at(-1).toLowerCase();
   const mime=a=>types.get(ext(a))||"application/octet-stream";
   const kind=a=>mime(a)==="application/pdf"?"pdf":mime(a).split("/")[0];
-  function path(hash,preview=false){
+  function validateHash(hash){
     if(typeof hash!=="string" || !/^[0-9a-f]{64}$/.test(hash)) throw Error("Invalid file identifier");
+  }
+  function path(hash,preview=false){
+    validateHash(hash);
     return PathUtils.join(root,hash+(preview?".thumb.png":".bin"));
   }
   const size=bytes=>bytes<1024?bytes+" B":bytes<1048576?Math.ceil(bytes/1024)+" KB":(bytes/1048576).toFixed(1)+" MB";
-  const unique=state=>[...new Map(state.notes.filter(n=>n.asset).map(n=>[n.asset.hash,n.asset])).values()];
+  function unique(state){
+    const assets=new Map();
+    for(const {asset} of state.notes){
+      if(!asset)continue;
+      validateAsset(asset);
+      if(assets.has(asset.hash) && assets.get(asset.hash).size!==asset.size)
+        throw Error("Conflicting attachment sizes");
+      assets.set(asset.hash,asset);
+    }
+    return [...assets.values()];
+  }
   const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
   async function store(bytes,expected){
     if(bytes.length>limit) throw Error("Files can be up to 128 MB each.");
@@ -33,11 +47,30 @@
     });
     return hash;
   }
-  async function read(a){
-    const p=path(a.hash);
-    const bytes=await IOUtils.read(await IOUtils.exists(p)?p:p+".pdf");
+  function validateAsset(a){
+    if(!Number.isSafeInteger(a.size) || a.size<0 || a.size>limit) throw Error("Invalid file size.");
+    validateHash(a.hash);
+  }
+  async function verifyBytes(a,bytes){
     if(bytes.length!==a.size || await digest(bytes)!==a.hash) throw Error("File missing or damaged.");
+  }
+  async function read(a){
+    validateAsset(a);
+    const p=path(a.hash);
+    // One extra byte detects an oversized copy without buffering the entire file.
+    const bytes=await IOUtils.read(await IOUtils.exists(p)?p:p+".pdf",{maxBytes:a.size+1});
+    await verifyBytes(a,bytes);
     return bytes;
+  }
+  // Periodic Cloud checks can validate a local copy without loading the
+  // whole attachment into a JS buffer. Missing or damaged files need repair.
+  async function verifiedLocal(a){
+    const p=path(a.hash);
+    try{
+      const file=await IOUtils.exists(p)?p:p+".pdf";
+      return (await IOUtils.stat(file)).size===a.size &&
+        await IOUtils.computeHexDigest(file,"sha256")===a.hash;
+    }catch{return false;}
   }
   async function usage(){
     if(!await IOUtils.exists(root)) return "No files stored";
@@ -60,10 +93,16 @@
   }
   // Object URLs only go into image/media elements and are released on removal.
   const live=new Map();
-  const cleanup=new MutationObserver(()=>{
+  function releaseSource(node){
+    node.pause?.();
+    node.removeAttribute("src");
+    node.load?.();
+  }
+  const cleanup=new MutationObserver(records=>{
+    if(!records.some(r=>r.removedNodes.length))return;
     for(const [node,url] of live) if(!node.isConnected){
       URL.revokeObjectURL(url);live.delete(node);
-      if(node.pause){node.pause();node.removeAttribute("src");node.load();}
+      releaseSource(node);
     }
     if(!live.size) cleanup.disconnect();
   });
@@ -75,27 +114,46 @@
     live.set(node,url);node.src=url;
   }
   const thumbnails=new Map();
-  async function thumbnail(a){
+  // A restored workspace can request every missing poster in the same frame.
+  // Only fresh image/video decodes need slots. PDF already has its own queue.
+  const waitingForDecoder=[];
+  let freeDecoders=3;
+  function rasterBitmap(a,blob){
+    // Keep SVGs in Gecko's image mode. Fall back to that path for raster
+    // formats the bitmap decoder cannot open on this platform.
+    if(kind(a)!=="image" || ext(a)==="svg")return null;
+    return createImageBitmap(blob).catch(()=>null);
+  }
+  async function thumbnail(a,decoded){
     const dest=path(a.hash,true);
     if(await IOUtils.exists(dest)) return localURI(dest);
     const type=kind(a);
     if(!["image","video","pdf"].includes(type)) return null;
-    let source,url,dispose;
+    const needsDecoder=type!=="pdf" && !decoded;
+    if(needsDecoder){
+      if(freeDecoders)freeDecoders--;
+      else await new Promise(resolve=>waitingForDecoder.push(resolve));
+    }
+    let source=decoded,url,dispose;
     try {
       if(type==="pdf"){
         const frame=await pdfFrame(a);
         dispose=()=>frame.remove();
         source=await frame.browsingContext.currentWindowGlobal.drawSnapshot(new DOMRect(0,40,640,800),1,"white");
-      } else {
-        source=document.createElement(type==="image"?"img":"video");
+      } else if(!source) {
         const file=await File.createFromFileName(path(a.hash));
-        url=URL.createObjectURL(file.slice(0,file.size,mime(a)));
-        await new Promise((resolve,reject)=>{
-          const timer=setTimeout(()=>reject(Error("Preview timeout")),8000);
-          source[type==="image"?"onload":"onloadeddata"]=()=>{clearTimeout(timer);resolve();};
-          source.onerror=()=>{clearTimeout(timer);reject(Error("Unsupported preview"));};
-          source.muted=true;source.src=url;
-        });
+        const blob=file.slice(0,file.size,mime(a));
+        source=await rasterBitmap(a,blob);
+        if(!source){
+          source=document.createElement(type==="image"?"img":"video");
+          url=URL.createObjectURL(blob);
+          await new Promise((resolve,reject)=>{
+            const timer=setTimeout(()=>reject(Error("Preview timeout")),8000);
+            source[type==="image"?"onload":"onloadeddata"]=()=>{clearTimeout(timer);resolve();};
+            source.onerror=()=>{clearTimeout(timer);reject(Error("Unsupported preview"));};
+            source.muted=true;source.src=url;
+          });
+        }
       }
       const w=source.naturalWidth||source.videoWidth||source.width,h=source.naturalHeight||source.videoHeight||source.height;
       if(!w||!h) return null;
@@ -106,19 +164,54 @@
       await IOUtils.write(dest,new Uint8Array(await blob.arrayBuffer()),{tmpPath:dest+"."+crypto.randomUUID()});
       return localURI(dest);
     } finally {
-      if(url) URL.revokeObjectURL(url);
-      source?.close?.();dispose?.();
+      if(needsDecoder){
+        const resume=waitingForDecoder.shift();
+        if(resume)resume();
+        else freeDecoders++;
+      }
+      if(url){
+        releaseSource(source);
+        URL.revokeObjectURL(url);
+      }
+      if(!decoded)source?.close?.();
+      dispose?.();
     }
   }
   let pdfQueue=Promise.resolve();
-  function preview(a){
+  function preview(a,decoded=null){
     if(!thumbnails.has(a.hash)){
-      const job=(kind(a)==="pdf"?pdfQueue.then(()=>thumbnail(a)):thumbnail(a)).catch(()=>null);
+      const job=(kind(a)==="pdf"?pdfQueue.then(()=>thumbnail(a)):thumbnail(a,decoded)).catch(()=>null);
       if(kind(a)==="pdf") pdfQueue=job;
       thumbnails.set(a.hash,job);
-      job.then(v=>{if(!v) thumbnails.delete(a.hash);});
+      job.then(v=>{if(!v && thumbnails.get(a.hash)===job) thumbnails.delete(a.hash);});
     }
     return thumbnails.get(a.hash);
+  }
+  async function imageRatio(asset,bytes){
+    const blob=new Blob([bytes],{type:mime(asset)});
+    const bitmap=await rasterBitmap(asset,blob);
+    if(bitmap){
+      // Pass the sizing decode to the poster job. The importer owns this
+      // bitmap even when the job finds a cached preview or fails.
+      const ratio=bitmap.width/bitmap.height;
+      preview(asset,bitmap).then(()=>bitmap.close());
+      return ratio;
+    }
+    return withImage(blob,img=>img.naturalWidth/img.naturalHeight).catch(()=>null);
+  }
+  // Keep vector files in Gecko's non-interactive image decoder.
+  async function withImage(blob,consume){
+    const img=new Image();
+    const url=URL.createObjectURL(blob);
+    try{
+      img.src=url;
+      await img.decode();
+      if(!img.naturalWidth || !img.naturalHeight)throw Error("Image dimensions unavailable.");
+      return await consume(img);
+    }finally{
+      URL.revokeObjectURL(url);
+      releaseSource(img);
+    }
   }
   // Keep PDF parsing in Firefox's content viewer, outside browser chrome.
   async function pdfFrame(a,parent=null){
@@ -151,12 +244,23 @@
     el(box,"small",ext(a).slice(0,6).toUpperCase());
     return box;
   }
-  function picture(parent,a){
+  function picture(parent,a,fullResolution=false){
     const symbol=icon(parent,a);
     if(kind(a)==="application" || kind(a)==="audio") return;
     const img=el(parent,"img");img.alt=a.name;img.draggable=false;img.hidden=true;
     img.onload=()=>{img.hidden=false;symbol.remove();};
-    preview(a).then(src=>{if(src && img.isConnected) img.src=src;});
+    const failed=()=>{img.previewFailed=true;};
+    img.onerror=failed;
+    // Let Gecko paint the original vector at canvas resolution in image mode.
+    // Never insert SVG markup into the browser UI. Keep the icon on decode failure.
+    if(fullResolution && mime(a)==="image/svg+xml"){
+      media(img,a).catch(failed);
+      return;
+    }
+    preview(a).then(src=>{
+      if(!src)failed();
+      else if(img.isConnected)img.src=src;
+    });
   }
   function embed(button,n){
     button.classList.add("file-embed");
@@ -206,8 +310,33 @@
   const show=fp=>new Promise(resolve=>fp.open(code=>resolve(code!==Ci.nsIFilePicker.returnCancel)));
   const saveCopy=safe(async n=>{
     const fp=picker(n.asset);
-    if(await show(fp)) await IOUtils.write(fp.file.path,await read(n.asset),{tmpPath:fp.file.path+"."+crypto.randomUUID()});
+    if(!await show(fp))return;
+    const path=fp.file.path;
+    await IOUtils.write(path,await read(n.asset),{tmpPath:path+"."+crypto.randomUUID()});
+    m.library.notifySavedCopy(path);
   });
+  // BrowserUtils expects PNG bytes. Render the verified original, never the
+  // canvas thumbnail or a screenshot containing the card frame.
+  async function clipboardPNG(asset){
+    const blob=new Blob([await read(asset)],{type:mime(asset)});
+    return withImage(blob,async img=>{
+      const {naturalWidth:w,naturalHeight:h}=img;
+      if(w*h>32*1024*1024 || Math.max(w,h)>16384)
+        throw Error("This image is too large to copy. Use Save a copy instead.");
+      const canvas=document.createElement("canvas");
+      canvas.width=w;canvas.height=h;
+      canvas.getContext("2d").drawImage(img,0,0,w,h);
+      const png=await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
+      if(!png)throw Error("Could not copy this image. Try Save a copy instead.");
+      return png.arrayBuffer();
+    });
+  }
+  const copyImage=safe(async n=>{
+    const bytes=await clipboardPNG(n.asset);
+    const {BrowserUtils}=ChromeUtils.importESModule("resource://gre/modules/BrowserUtils.sys.mjs");
+    BrowserUtils.copyImageToClipboard(bytes);
+  });
+  const canCopyImage=n=>!!n?.asset && kind(n.asset)==="image";
   const playable=a=>kind(a)==="video" || ext(a)==="gif";
   function pauseCanvas(){
     for(const node of document.querySelectorAll("#canvas-notes :is(audio,video,img.file-player)")){
@@ -317,14 +446,17 @@
       await media(node,a);
     }
   });
+  function toggleFrame(n){
+    n.frameless=!n.frameless;
+    n.h=n.asset.ratio?Math.round(n.w/n.asset.ratio)+(n.frameless?0:44):n.h+(n.frameless?-44:44);
+    items.save();
+  }
+  const frameLabel=n=>n.frameless?"Show frame":"Hide frame";
   function commands(n){
     const actions=[["Open preview",()=>open(n)],["Open in new Float window",()=>m.floatItem(n)],["Focus on canvas",()=>m.jumpNote(n)],
+      ...(canCopyImage(n)?[["Copy image",()=>copyImage(n)]]:[]),
       ["Save a copy…",()=>saveCopy(n)],["Connections…",()=>attach(n)],["Move to flow…",()=>items.chooseFlow(n)]];
-    if(["image","video"].includes(kind(n.asset))) actions.push([n.frameless?"Show frame":"Hide frame",()=>{
-      n.frameless=!n.frameless;
-      n.h=n.asset.ratio?Math.round(n.w/n.asset.ratio)+(n.frameless?0:44):n.h+(n.frameless?-44:44);
-      items.save();
-    }]);
+    if(["image","video"].includes(kind(n.asset))) actions.push([frameLabel(n),()=>toggleFrame(n)]);
     actions.push(["Move to Trash",()=>items.trash(n)]);
     return actions;
   }
@@ -342,21 +474,42 @@
     node.classList.add("canvas-file");
     const a=n.asset,type=kind(a);
     node.dataset.kind=type;
-    node.toggleAttribute("data-plain",!!n.frameless);
     const bar=el(node,"header");
-    el(bar,"strong",n.title);
+    const label=el(bar,"strong",n.title);
+    const {hash,name,size:bytes}=a;
+    node.refreshFile=()=>{
+      if(n.asset?.hash!==hash || n.asset.name!==name || n.asset.size!==bytes)return false;
+      // Retry an unavailable attachment after a repair or a later Sync.
+      if(body.querySelector("img")?.previewFailed || body.loadFailed)return false;
+      if(label.textContent!==n.title){
+        label.textContent=n.title;
+        node.title=m.noteTitle(n);
+      }
+      if(node.hasAttribute("data-plain")!==!!n.frameless)node.updateFrame?.();
+      return true;
+    };
+    if(type==="video"||type==="image"){
+      const frame=action(bar,"",()=>toggleFrame(n),"file-frame-toggle");
+      node.updateFrame=()=>{
+        node.toggleAttribute("data-plain",!!n.frameless);
+        frame.title=frameLabel(n);frame.setAttribute("aria-label",frame.title);
+        frame.replaceChildren();
+        vector(frame,"M3 9V4H8 M16 4H21V9 M21 15V20H16 M8 20H3V15"+(n.frameless?"":" M3 3L21 21"));
+      };
+      node.updateFrame();
+    }
     const more=action(bar,"•••",()=>menu(n,more));more.title="File actions";
     const body=el(node,"div",null,"file-content");
-    picture(body,a);
+    picture(body,a,true);
     if(type==="video" || type==="image"){
       // Older video cards have only the generic file dimensions. Use the
       // decoded thumbnail once and retain the user's chosen width.
       body.querySelector("img").addEventListener("load",({target})=>{
         if(!node.isConnected || !target.naturalHeight || m.movingNote) return;
-        const ratio=a.ratio || target.naturalWidth/target.naturalHeight;
+        const ratio=n.asset?.ratio || target.naturalWidth/target.naturalHeight;
         const height=Math.round(n.w/ratio)+(n.frameless?0:44);
-        if(!a.ratio || height!==n.h){
-          a.ratio=ratio;n.h=height;items.save();
+        if(n.asset?.hash===hash && (!n.asset.ratio || height!==n.h)){
+          n.asset.ratio=ratio;n.h=height;items.save();
         }
       },{once:true});
     }
@@ -374,7 +527,7 @@
     }
     if(type==="audio"){
       const audio=el(body,"audio");audio.controls=true;audio.preload="none";
-      media(audio,a).catch(console.error);
+      media(audio,a).catch(error=>{body.loadFailed=true;console.error(error);});
     }
     if(type==="application" || type==="audio") el(body,"small",size(a.size));
     node.ondblclick=e=>{if(!e.target.closest("button,audio,.note-grip,.playback,.file-player")) open(n);};
@@ -386,7 +539,7 @@
   async function add(files,point=null,source=null,destination=null){
     if(!m.storageReady || m.storageError) throw Error("Workspace storage is unavailable.");
     const space=m.activeSpace(),flow=m.current();
-    const added=[],errors=[];
+    const added=[],errors=[],ratios=new Map();
     for(const file of files){
       try{
         if(file.size>limit) throw Error("Maximum file size is 128 MB.");
@@ -394,15 +547,13 @@
         const asset={name:file.name,size:bytes.length,hash:await store(bytes)};
         let w=384,h=264;
         if(kind(asset)==="image"){
-          const img=new Image();
-          const url=URL.createObjectURL(new Blob([bytes],{type:mime(asset)}));
-          try{
-            img.src=url;await img.decode();
-            asset.ratio=img.naturalWidth/img.naturalHeight;
+          if(!ratios.has(asset.hash))ratios.set(asset.hash,await imageRatio(asset,bytes));
+          const ratio=ratios.get(asset.hash);
+          if(ratio){
+            asset.ratio=ratio;
             w=Math.max(160,Math.min(512,Math.round(448*asset.ratio)));
             h=Math.round(w/asset.ratio)+44;
-          }catch{ /* Keep undecodable originals available for export. */ }
-          finally{URL.revokeObjectURL(url);}
+          }
         }
         const body=source?items.reference("card",m.identity(source),source.label)+"\n":"";
         added.push({id:crypto.randomUUID(),title:asset.name,body,asset,space:space.id,flow:destination?.unassigned?null:destination?.id??null,w,h});
@@ -472,13 +623,87 @@
   }
 
   const importImage=safe(async(actor,targetIdentifier,tab,point=null)=>{
+    const source=actor?.manager;
+    const space=m.activeSpace();
+    const current=()=>tab && !tab.closing && tab.linkedBrowser &&
+      currentInputBrowser(source)===tab.linkedBrowser && gBrowser.getTabForBrowser(tab.linkedBrowser)===tab &&
+      space===m.activeSpace();
+    if (!current()) return;
     const bytes=await actor.sendQuery("Kivo:Image",{targetIdentifier});
+    if (!current()) return;
     if(!bytes) throw Error("This image could not be copied.");
     await add([new File([bytes],"Web image "+Date.now()+".png")],point,tab);
   });
   let dragged=null;
   function imageDrag(browser,manager,targetIdentifier){
-    dragged=targetIdentifier?{browser,manager,targetIdentifier}:null;
+    if(targetIdentifier) dragged={browser,manager,targetIdentifier};
+    else if(dragged?.manager===manager) dragged=null;
+  }
+  // Only offer a local page for a native, browser-readable file.
+  // Never interpret a dragged URL, HTML string or managed blob as a path.
+  function canBrowse(file){
+    return !!file.mozFullPath && (types.has(ext(file))||["htm","html","txt","xhtml"].includes(ext(file)));
+  }
+  function openLocalPages(files,point,flow){
+    const urls=files.map(file=>{
+      if(!canBrowse(file))throw Error("The original file is unavailable.");
+      const native=Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
+      native.initWithPath(file.mozFullPath);
+      if(!native.isFile()||native.leafName!==file.name)throw Error("The original file is unavailable.");
+      return Services.io.newFileURI(native).spec;
+    });
+    const before=m.board(),occupied=before.concat(m.noteBoxes(),m.cardGroups.frames);
+    m.freezeLayout(before);
+    const opened=[];
+    m.keepView(()=>{
+      for(const url of urls){
+        const tab=gBrowser.addTab(url,{triggeringPrincipal:Services.scriptSecurityManager.getSystemPrincipal(),
+          userContextId:m.newContext(flow),eventDetail:{kivoFlow:flow.id},inBackground:true});
+        if(m.find(tab)!==flow)m.insert(tab,flow);
+        opened.push(tab);
+      }
+    });
+    const boxes=m.board().filter(b=>opened.includes(b.t));
+    for(const b of boxes){
+      b.x=Math.round(point.x);b.y=Math.round(point.y);
+      let hit;
+      while((hit=occupied.find(o=>b.x<o.x+o.w&&b.x+b.w>o.x&&b.y<o.y+o.h&&b.y+b.h>o.y)))b.y=hit.y+hit.h+32;
+      m.placeResizedCard(b);occupied.push(b);
+    }
+    m.save();m.redrawBoard();
+    if(boxes.length>1)m.fitItems(boxes);
+  }
+  async function dropped(files,point){
+    if(!files.length)return;
+    const browse=files.every(canBrowse);
+    const text=files.length===1&&["txt","md","markdown"].includes(ext(files[0]))&&files[0].size<=1024*1024;
+    if(!browse&&!text)return add(files,point);
+    const space=m.activeSpace(),flow=m.current();
+    const dialog=el(document.documentElement,"dialog",null,"file-choice");
+    dialog.setAttribute("aria-label","Add to canvas");
+    el(dialog,"strong",files.length===1?files[0].name:files.length+" files");
+    el(dialog,"p","How would you like to add "+(files.length===1?"this file":"these files")+"?");
+    function option(id,title,description){
+      const button=action(dialog,title,()=>dialog.close(id));
+      button.dataset.kind=id;el(button,"small",description);
+    }
+    option("file",files.length===1?"Save as file card":"Save as file cards","Keep a copy in Kivo, available with Sync.");
+    if(browse)option("web",files.length===1?"Open as web card":"Open as web cards","Open the original on this device. Only open files you trust.");
+    if(text)option("note","Import as note","Edit a copy of the text in Kivo.");
+    action(dialog,"Cancel",()=>dialog.close(),"cancel");
+    const result=await new Promise(resolve=>{
+      dialog.onclose=()=>{dialog.remove();resolve(dialog.returnValue);};
+      dialog.showModal();
+    });
+    if(!result||space!==m.activeSpace()||!m.flows.includes(flow))return;
+    if(result==="web")return openLocalPages(files,point,flow);
+    if(result==="note"){
+      const body=await files[0].text();
+      if(space===m.activeSpace()&&m.flows.includes(flow))m.newNote(point,null,flow,{copy:{
+        title:files[0].name.replace(/\.[^.]+$/,""),body,space:space.id,flow:flow.unassigned?null:flow.id}});
+      return;
+    }
+    return add(files,point,null,flow);
   }
   function drop(e){
     if(!e.isTrusted || !e.dataTransfer ||
@@ -491,9 +716,9 @@
     dragged=null;
     if(image){
       const tab=gBrowser.getTabForBrowser(image.browser);
-      if(tab && image.manager.isCurrentGlobal)
+      if(tab && currentInputBrowser(image.manager)===image.browser)
         importImage(image.manager.getActor("ContextMenu"),image.targetIdentifier,tab,position(e));
-    } else safe(add)(Array.from(e.dataTransfer.files),position(e));
+    } else safe(dropped)(Array.from(e.dataTransfer.files),position(e));
   }
   for(const event of ["dragover","drop"]) window.addEventListener(event,drop,true);
   window.addEventListener("keydown",e=>{
@@ -532,5 +757,5 @@
     const tab=gBrowser.getTabForBrowser(ctx.browser),actor=ctx.actor,targetIdentifier=ctx.targetIdentifier;
     entry.oncommand=()=>importImage(actor,targetIdentifier,tab);
   });
-  m.files={picture,pauseCanvas,imageDrag,add,link,pick,open,commands,tile,sidebar,embed,read,store,usage,unique,preview,limit};
+  m.files={dropped,picture,pauseCanvas,imageDrag,add,link,pick,open,commands,tile,sidebar,embed,read,validateAsset,verifyBytes,verifiedLocal,store,usage,unique,preview,limit,canCopyImage,copyImage};
 })();

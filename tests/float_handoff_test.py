@@ -1,5 +1,4 @@
 """Transfer a container page into Float, navigate and return it without reloading."""
-import sys
 from contextlib import ExitStack
 import tempfile
 import threading
@@ -38,8 +37,6 @@ class Site(BaseHTTPRequestHandler):
 
 hits=[]
 advance=False
-if sys.platform=="darwin":
-    demo.EXE=demo.ROOT/"Kivo.app/Contents/MacOS/Kivo"
 demo.PREFS+='user_pref("cardbrowser.firstFlight.v1",true);\n'
 with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tmp, ThreadingHTTPServer(("127.0.0.1",0),Site) as server, ExitStack() as cleanup:
     threading.Thread(target=server.serve_forever,daemon=True).start()
@@ -73,7 +70,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
           const b=m.floatBrowser(a),r=b.getBoundingClientRect();
           window.corner=deltaY=>b.dispatchEvent(new f.WheelEvent("wheel",{deltaY,bubbles:true,
             altKey:true,clientX:r.right-12,clientY:r.bottom-12}));
-          corner(-800)""")
+          for(let i=0;i<40 && q('#float-scene').style.getPropertyValue('--font')!=='15px';i++)corner(-100)""")
         assert js("""const r=q('.float-tile').getBoundingClientRect(),v=q('#float-view').getBoundingClientRect();
           return (r.width>v.width||r.left>=v.left-1&&r.right<=v.right+1)&&
             (r.height>v.height||r.top>=v.top-1&&r.bottom<=v.bottom+1)""")
@@ -154,11 +151,18 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
           m.floatSelection([{t:a,x:0,y:0,w:550,h:430},{t:c,x:570,y:0,w:550,h:430}]);
           window.f=[...m.floatViews].at(-1)""")
         wait(js,"f.document.querySelectorAll('.float-live').length===2 && m.floatBrowser(a).hasLayers && m.floatBrowser(c).hasLayers")
+        js("q('#float-roll').click()")
+        wait(js,"q('#browser').inert && [a,c].every(t=>m.floatBrowser(t) && !m.floatBrowser(t).docShellIsActive)")
+        js("q('#float-roll').click()")
+        wait(js,"!q('#browser').inert && [a,c].every(t=>m.floatBrowser(t)?.docShellIsActive && m.floatBrowser(t).hasLayers)")
+        assert js("return m.floatBrowser(a).browsingContext.id===id0 && m.floatBrowser(c).browsingContext.id===cid")
+        print("PASS roll and restore both live pages in place")
         assert js("""return [a,c].every(t=>{
           const b=m.floatBrowser(t),r=b.getBoundingClientRect();
           return f.document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===b
         })""")
-        js("""q('#float-view').dispatchEvent(new f.WheelEvent('wheel',{deltaY:4000,bubbles:true}))""")
+        js("""for(let i=0;i<40 && q('.float-live');i++)
+            q('#float-view').dispatchEvent(new f.WheelEvent('wheel',{deltaY:100,bubbles:true}))""")
         wait(js,"!q('.float-live') && !m.floatBrowser(a).docShellIsActive && !m.floatBrowser(c).docShellIsActive")
         js("q('#float-tools button:first-child').click()")
         wait(js,"f.document.querySelectorAll('.float-live').length===2")

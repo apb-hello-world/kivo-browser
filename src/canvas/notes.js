@@ -1,5 +1,7 @@
 // Never load note text as privileged HTML.
 (() => {
+  const { mediaFrame, playerLayout } =
+    ChromeUtils.importESModule("chrome://browser/content/CanvasGeometry.sys.mjs");
   const m=window.CardFlows,{el,action}=m, deck=gBrowser.tabpanels, surface=deck.parentElement;
   const {SessionStore:store}=ChromeUtils.importESModule("moz-src:///browser/components/sessionstore/SessionStore.sys.mjs");
   const {PrivateBrowsingUtils}=ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
@@ -127,8 +129,9 @@
   const label=t=>t.label||"New card";
   function persist(){
     incomingIndex=null;
-    if (persistent) store.setCustomWindowValue(window,key,JSON.stringify(all()));
-    m.storageChanged?.();
+    if (!persistent) return;
+    if (m.saveNotes) m.saveNotes(all());
+    else store.setCustomWindowValue(window,key,JSON.stringify(all()));
   }
   m.receiveNotes=list=>{
     incomingIndex=null;
@@ -159,22 +162,136 @@
     m.redrawBoard();
   }
   m.canvasItems={all,local,cards,change,links,pointing,reference,trash,glyph,itemFlow,styleItem,assign,chooseFlow,groupHeading,
+    savePositions:persist,
     editing:n=>editors.has(n),
     bodyChanged(n){index.delete(n);captions.delete(n);change();},
     save(){for(const n of all()) if(n.asset) index.delete(n);change();}};
   const linkPattern=/\x60([^\x60]+)\x60|\[([^\]\n]*)\]\(kivo:(note|card):([\w-]+)\)|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|~~([^~\n]+)~~/g;
+  // Only literal text has a one-to-one position in the Markdown source.
+  // Generated link captions and embedded files deliberately have no mapping.
+  const sourceOffsets=new WeakMap();
+  function readerRange(root,event,body,selection){
+    const doc=root.ownerDocument;
+    if(!selection.isCollapsed){
+      if(selection.rangeCount!==1)return null;
+      const r=selection.getRangeAt(0);
+      if(!root.contains(r.commonAncestorContainer))return null;
+      if(r.startContainer===root && !r.startOffset && r.endContainer===root &&
+         r.endOffset===root.childNodes.length)return [0,body.length];
+      const a=sourceOffsets.get(r.startContainer),b=sourceOffsets.get(r.endContainer);
+      if(a===undefined||b===undefined)return null;
+      let start=a+r.startOffset,end=Math.min(body.length,b+r.endOffset);
+      // Keep partial inline formatting balanced, including a selection
+      // spanning the closing and opening markers of two different runs.
+      const left=r.startContainer.parentNode,right=r.endContainer.parentNode;
+      const marker=node=>({strong:"**",em:"*",s:"~~",code:"`"}[node.localName]||"");
+      if(left===right){
+        if(!r.startOffset&&r.endOffset===r.endContainer.length){
+          start-=marker(left).length;
+          end+=marker(right).length;
+        }
+      }else{
+        if(left.matches("pre")||right.matches("pre"))return null;
+        const l=marker(left),h=marker(right);
+        if(!r.startOffset)start-=l.length;
+        if(r.endOffset===r.endContainer.length)end+=h.length;
+        return [start,end,r.startOffset?l:"",r.endOffset===r.endContainer.length?"":h];
+      }
+      return [start,end];
+    }
+    if(!body)return [0,0];
+    const pos=doc.caretPositionFromPoint(event.clientX,event.clientY);
+    if(!pos||!root.contains(pos.offsetNode))return null;
+    const base=sourceOffsets.get(pos.offsetNode);
+    if(base===undefined)return null;
+    const at=Math.min(body.length,base+pos.offset);
+    return [at,at];
+  }
+  function clipboardText(doc){
+    const tr=Cc["@mozilla.org/widget/transferable;1"].createInstance(Ci.nsITransferable);
+    tr.init(null);
+    tr.addDataFlavor("text/plain");
+    const result={};
+    Services.clipboard.getData(tr,Ci.nsIClipboard.kGlobalClipboard,doc.defaultView.browsingContext.currentWindowContext);
+    tr.getTransferData("text/plain",result);
+    return result.value.QueryInterface(Ci.nsISupportsString).data.replace(/\r\n?/g,"\n");
+  }
+  function readerMenu(event,n,root,body){
+    if(event.altKey||root.inert||event.target.closest("button,input"))return;
+    event.preventDefault();
+    event.stopPropagation();
+    const doc=root.ownerDocument,selection=doc.defaultView.getSelection();
+    const inside=selection.rangeCount===1 && root.contains(selection.getRangeAt(0).commonAncestorContainer);
+    const text=inside?selection.toString():"";
+    const range=readerRange(root,event,body,selection);
+    const current=()=>all().includes(n)&&!n.archived&&!editors.has(n);
+    const ready=()=>range && root.isConnected && current() && n.body===body;
+    const copy=()=>Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper).copyString(text);
+    function replace(value){
+      if(!ready())return;
+      const [start,end,before="",after=""]=range;
+      const next=body.slice(0,start)+before+value+after+body.slice(end);
+      if(next===body)return;
+      checkpoint(n,true);
+      selection.removeAllRanges();
+      n.body=next;
+      m.canvasItems.bodyChanged(n);
+      m.offerUndo("reader",count=>count===1?"Note edited":count+" note edits",[
+        {name:title(n),restore(){
+          if(!current()||n.body!==next)return false;
+          checkpoint(n,true);
+          n.body=body;
+          m.canvasItems.bodyChanged(n);
+          return true;
+        }}
+      ]);
+    }
+    const menu=doc.createXULElement("menupopup");
+    menu.id="note-reader-menu";
+    function item(label,enabled,command){
+      const entry=doc.createXULElement("menuitem");
+      entry.setAttribute("label",label);
+      if(!enabled)entry.setAttribute("disabled","true");
+      else entry.addEventListener("command",command);
+      menu.append(entry);
+    }
+    item("Cut",text&&ready(),()=>{if(ready()){copy();replace("");}});
+    item("Copy",text,copy);
+    item("Paste",ready()&&Services.clipboard.hasDataMatchingFlavors(["text/plain"],Ci.nsIClipboard.kGlobalClipboard),()=>{
+      if(!ready())return;
+      let value;
+      try{value=clipboardText(doc);}catch{return;}
+      if(value)replace(value);
+    });
+    item("Delete",text&&ready(),()=>replace(""));
+    menu.append(doc.createXULElement("menuseparator"));
+    item("Select All",body,()=>{if(root.isConnected)selection.selectAllChildren(root);});
+    doc.documentElement.append(menu);
+    menu.addEventListener("popuphidden",()=>menu.remove(),{once:true});
+    menu.openPopupAtScreen(event.screenX,event.screenY,true,event);
+  }
   // Both the preview and backlink index use the same tokenizer, including code exclusions.
   function markdown(n,root=null,names=null){
     const refs=new Set();
-    let code=false,pre,list;
+    let code=false,pre,list,nextOffset=0;
     if (root) root.replaceChildren();
+    let renderedBody=n.body;
+    if(root&&!root.noteEditor)root.oncontextmenu=event=>readerMenu(event,n,root,renderedBody);
     for(const [row,line] of n.body.split("\n").entries()){
+      const offset=nextOffset;
+      nextOffset+=line.length+1;
       if (/^\x60{3}/.test(line)) {
         code=!code;
         if (root && code) pre=el(root,"pre");
         list=null;continue;
       }
-      if (code) {if(root) pre.append(line+"\n");continue;}
+      if(code){
+        if(root){
+          pre.append(line+"\n");
+          sourceOffsets.set(pre.lastChild,offset);
+        }
+        continue;
+      }
       const match=line.match(/^(#{1,3} |> |[-*] (?:\[[ xX]\] )?|\d+\. )/);
       const prefix=match?.[0]||"",text=line.slice(prefix.length);
       let block;
@@ -195,7 +312,7 @@
               const editing=!!source;
               const rows=(editing?source.value:n.body).split("\n");
               // A reader can lag behind an edit in another window.
-              if(!editing&&(n.archived||editors.has(n)||!/^[-*] \[[ xX]\] /.test(rows[row])||
+              if(!editing&&(n.archived||editors.has(n)||n.body!==renderedBody||!/^[-*] \[[ xX]\] /.test(rows[row])||
                   rows[row].slice(5)!==line.slice(5))){
                 check.checked=!check.checked;
                 return;
@@ -212,6 +329,7 @@
               } else {
                 checkpoint(n,true);
                 n.body=rows.join("\n");
+                renderedBody=n.body;
                 persist();
               }
             };
@@ -231,6 +349,7 @@
         if(!root) continue;
         const embed=type==="note" && text[token.index-1]==="!";
         block.append(text.slice(last,token.index-(embed?1:0)));
+        sourceOffsets.set(block.lastChild,offset+prefix.length+last);
         if(type){
           const target=type==="note"?all().find(x=>x.id===id&&!x.archived):cards().find(t=>m.identity(t)===id);
           const link=action(block,target?(type==="note"?title(target):label(target)):caption,()=>{
@@ -239,12 +358,18 @@
             else m.jumpCard(target);
           },"note-link");
           link.disabled=!target;
-          if(target?.asset && embed) m.files.embed(link,target);
+          if(target?.asset && embed && !root.inert) m.files.embed(link,target);
           link.title=target?(type==="note"?"Go to note":"Go to card"):"Unavailable · archived or closed";
-        } else el(block,mono?"code":bold?"strong":italic?"em":"s",mono||bold||italic||strike);
+        } else {
+          const span=el(block,mono?"code":bold?"strong":italic?"em":"s",mono||bold||italic||strike);
+          sourceOffsets.set(span.firstChild,offset+prefix.length+token.index+(bold||strike?2:1));
+        }
         last=token.index+raw.length;
       }
-      if(root) block.append(text.slice(last));
+      if(root){
+        block.append(text.slice(last));
+        sourceOffsets.set(block.lastChild,offset+prefix.length+last);
+      }
     }
     return refs;
   }
@@ -307,6 +432,7 @@
     m.library?.minimize();
     m.closeOverview();
     m.switchSpace(space(n));
+    m.cardGroups.reveal(n);
     if(!m.find(gBrowser.selectedTab) && m.current()?.tabs.length) gBrowser.selectedTab=m.current().tabs[0];
     selected=n;
     const zoom=Math.max(m.minimumZoom,Math.min(1,(deck.clientWidth-40)/n.w,(deck.clientHeight-40)/n.h));
@@ -582,10 +708,10 @@
       catch{status.textContent="Couldn’t read saved versions. Your draft is unchanged.";return;}
       if(!box.open||active!==note)return;
       if(!rows.length){
-        status.textContent="No earlier versions yet. Versions are saved on this device as you edit.";
+        status.textContent="No earlier versions yet. Versions are saved as you edit and shared when Sync is on.";
         return;
       }
-      status.textContent="Up to 30 recent versions on this device. Restoring saves your current draft first.";
+      status.textContent="Up to 30 recent versions. Sync includes recent history. Restoring saves your current draft first.";
       const select=el(box,"select");
       select.setAttribute("aria-label","Saved version");
       rows.forEach((row,i)=>el(select,"option",new Date(row.time).toLocaleString()+" · "+(row.title||"Untitled note")).value=i);
@@ -984,24 +1110,29 @@
     }
     return {x,y,gx,gy};
   };
-  function resizeHandles(node,n){
+  m.resizeHandles=(node,title,bind)=>{
     for(const side of ["n","ne","e","se","s","sw","w","nw"]){
       const grip=el(node,"div",null,"note-grip");
       grip.dataset.side=side;
-      grip.title=n.asset?"Resize file":"Resize note";
-      gesture(grip,n,side);
+      grip.title=title;
+      bind(grip,side);
     }
+  };
+  function resizeHandles(node,n){
+    m.resizeHandles(node,n.asset?"Resize file":"Resize note",(grip,side)=>gesture(grip,n,side));
   }
   function gesture(handle,n,side=""){
     const resize=!!side;
     const dx=side.includes("w")?-1:side.includes("e")?1:0;
     const dy=side.includes("n")?-1:side.includes("s")?1:0;
     handle.onpointerdown=e=>{
+      // In overview the excerpt is inert. Once readable, leave its text and links alone.
+      if(!resize&&!n.asset&&!plane.hasAttribute("data-overview")&&!e.target.closest("header"))return;
       if(handle.closest("[data-full]") || e.button || !e.isPrimary || e.altKey || e.target.closest("button,audio,video") || m.dragging()) return;
       e.preventDefault();e.stopPropagation();
       moved=false;
       const view=m.camera(),original={x:n.x,y:n.y,w:n.w,h:n.h};
-      const targets=m.board().concat(m.noteBoxes().filter(b=>b!==n));
+      const targets=m.board().filter(b=>!m.cardGroups.hidden(b.t)).concat(m.noteBoxes().filter(b=>b!==n&&!m.cardGroups.hidden(b)),m.cardGroups.frames.filter(r=>r.g!==m.cardGroups.groupOf(n)));
       handle.setPointerCapture(e.pointerId);
       selected=n;
       m.movingNote=true;
@@ -1009,6 +1140,7 @@
         if(p.pointerId!==e.pointerId) return;
         if(!moved && Math.hypot(p.clientX-e.clientX,p.clientY-e.clientY)<4) return;
         moved=true;
+        if(!resize)m.cardGroups.hover(p,[{t:n}]);
         const {gx,gy,...bounds}=m.dragBounds(original,n,view,targets,resize,dx,dy,p.clientX-e.clientX,p.clientY-e.clientY,p);
         Object.assign(n,bounds);
         m.resizeGuides(view,gx,gy);
@@ -1020,10 +1152,20 @@
         handle.onpointermove=handle.onpointerup=handle.onlostpointercapture=null;
         window.removeEventListener("keydown",finish,true);
         if(handle.hasPointerCapture(e.pointerId)) handle.releasePointerCapture(e.pointerId);
-        if(event.type!=="pointerup") Object.assign(n,original);
+        if(event.type!=="pointerup")Object.assign(n,original);
+        if(!resize&&moved){
+          const position={x:n.x,y:n.y};
+          Object.assign(n,original);
+          if(event.type==="pointerup"){
+            const card={t:n,item:true,w:n.w,h:n.h};
+            m.cardGroups.hover(event,[card]);
+            if(!m.cardGroups.drop([card],event,false,[{...card,...position}]))Object.assign(n,position);
+          }else m.cardGroups.drop(null);
+        }
         m.movingNote=false;
         m.resizeGuides(null);
-        change();
+        persist();
+        m.redrawBoard();
       }
       handle.onpointermove=move;
       handle.onpointerup=handle.onlostpointercapture=finish;
@@ -1033,6 +1175,7 @@
   m.noteCommands=n=>n.asset?m.files.commands(n):[
     ["Edit note",()=>m.editNote(n)],
     ["Open in new Float window",()=>m.floatItem(n)],
+    ["Move to group...",()=>m.cardGroups.membership(n,deck)],
     ["Focus on canvas",()=>m.jumpNote(n)],
     ["Move to flow…",()=>chooseFlow(n)],
     ["Duplicate note",()=>{
@@ -1052,14 +1195,14 @@
       gesture(node,n);
       resizeHandles(node,n);
       node.onclick=e=>{if(!moved && !e.target.closest("button,.note-grip,audio,video") && plane.hasAttribute("data-overview")) m.jumpNote(n);};
-      return;
+      return node;
     }
     const bar=el(node,"header");
     glyph(bar,iconFor(n));
     el(bar,"strong",title(n));
     action(bar,"Edit",()=>m.editNote(n));
     action(bar,"Float",()=>m.floatItem(n));
-    gesture(bar,n);
+    gesture(node,n);
     const content=el(node,"div",null,"note-markdown");
     markdown(n,content);
     node.onclick=e=>{
@@ -1068,63 +1211,89 @@
     node.ondblclick=e=>{if(!e.target.closest("button,input,.note-grip"))m.editNote(n);};
     backlinks(el(node,"footer",null,"note-backlinks"),n);
     resizeHandles(node,n);
+    return node;
   }
+
+  function rebuildTiles(){
+    // Preserve players, decoder state and image URLs across unrelated edits.
+    // Keep the canvas stacking order even when an earlier item is restored.
+    const notes=m.noteBoxes(),pending=new Set(notes),retained=new Map();
+    for(const old of [...plane.children]){
+      if(pending.has(old.note) && old.refreshFile?.()){
+        retained.set(old.note,old);
+      }else old.remove();
+    }
+    let next=plane.firstElementChild;
+    for(const n of notes){
+      const node=retained.get(n) || tile(n);
+      if(node!==next && next) plane.moveBefore(node,next);
+      next=node.nextElementSibling;
+    }
+  }
+  function renderMediaControls(node, note, view, inset) {
+    const frame = mediaFrame(note, view.zoom, inset);
+    node.toggleAttribute("data-small-media", frame.small);
+    node.toggleAttribute("data-file-tools", frame.tools);
+    node.style.setProperty("--file-bar", frame.bar / view.zoom + "px");
+    node.style.setProperty("--file-label", frame.label / view.zoom + "px");
+    if (!node.hasAttribute("data-playing")) return;
+
+    const viewport = { width: deck.clientWidth, height: deck.clientHeight };
+    const player = playerLayout(note, view, viewport, frame.bar, node.hasAttribute("data-gif"));
+    node.toggleAttribute("data-compact-player", player.compact);
+    node.dataset.controls = player.position;
+    node.style.setProperty("--bar-width", player.width + "px");
+    node.style.setProperty("--bar-shift", player.shift / view.zoom + "px");
+    node.style.setProperty("--bar-bottom", 8 / view.zoom + "px");
+  }
+
   m.drawNotes=(view,focus)=>{
     if(!view && !layer.hidden) m.files?.pauseCanvas();
     layer.hidden=!view;
     if(!view) return;
     m.styleWorkspace(plane,m.activeSpace());
     const full=focus?.maximized;
-    plane.toggleAttribute("data-overview",!full && view.zoom<.48);
-    plane.toggleAttribute("data-map",view.zoom<.35);
+    const mode = m.webPanels.noteMode(view.zoom, full);
+    const overview = mode !== "readable";
+    plane.toggleAttribute("data-overview",overview);
+    plane.toggleAttribute("data-map",!m.webPanels.liveAt(view.zoom));
     plane.toggleAttribute("data-full",!!full);
     plane.style.setProperty("--note-border",Math.ceil(1/view.zoom)+"px");
     plane.style.setProperty("--media-scale",1/view.zoom);
     plane.style.setProperty("--note-focus",Math.ceil(2/view.zoom)+"px");
-    plane.style.setProperty("--note-title-size",Math.min(64,13/view.zoom)+"px");
     if(!m.movingNote && (dirty || lastSpace!==m.activeSpace())){
       lastSpace=m.activeSpace();dirty=false;
-      // Detaching a media element interrupts playback even on unrelated edits.
-      const pending=new Set(m.noteBoxes());
-      for(const old of [...plane.children]){
-        if(old.hasAttribute("data-playing") && old.hasAttribute("data-plain")===!!old.note.frameless &&
-           pending.delete(old.note)) continue;
-        old.remove();
-      }
-      pending.forEach(tile);
+      rebuildTiles();
     }
     plane.style.removeProperty("translate");
     plane.style.transform="translate("+(-view.x*view.zoom)+"px,"+(-view.y*view.zoom)+"px) scale("+view.zoom+")";
     for(const node of plane.children){
       const n=node.note;
+      node.toggleAttribute("data-group-hidden",!full&&m.cardGroups.hidden(n));
+      if(overview){
+        const w=n.w*view.zoom,h=n.h*view.zoom;
+        node.toggleAttribute("data-short",h<58);
+        node.toggleAttribute("data-tiny",h<36||w<38);
+        node.style.setProperty("--note-title-size",(h<58||w<96?11:12)/view.zoom+"px");
+      }
+      if(!n.asset){
+        const detail = mode === "excerpt" && !!n.body?.trim();
+        node.toggleAttribute("data-excerpt",detail);
+        node.querySelector(".note-markdown").inert=overview;
+      }
       const fitted=full && focus.item===n;
       node.toggleAttribute("data-full",!!fitted);
       if(fitted){
         Object.assign(node.style,{left:view.x+"px",top:view.y+"px",width:deck.clientWidth+"px",height:deck.clientHeight+"px"});
         continue;
       }
-      if(node.hasAttribute("data-playing")){
-        const w=n.w*view.zoom,h=n.h*view.zoom;
-        const x=(n.x-view.x)*view.zoom,y=(n.y-view.y)*view.zoom;
-        const gif=node.hasAttribute("data-gif");
-        const compact=!gif && w<378;
-        const width=Math.min(deck.clientWidth,gif?152:compact?244:Math.min(560,w-16));
-        // CSS already centers the scaled bar. Shift only at the viewport edges.
-        const center=x+w/2;
-        const shift=Math.max(width/2,Math.min(deck.clientWidth-width/2,center))-center;
-        const outside=w<width+16 || h-(n.frameless?0:44*view.zoom)<(compact?112:86);
-        node.toggleAttribute("data-compact-player",compact);
-        node.dataset.controls=!outside?"inside":y+h+(compact?78:46)<=deck.clientHeight?"below":"above";
-        node.style.setProperty("--bar-width",width+"px");
-        node.style.setProperty("--bar-shift",shift/view.zoom+"px");
-        node.style.setProperty("--bar-bottom",8/view.zoom+"px");
-      }
+      const inset = Math.floor(m.gap / 2);
+      if (n.asset) renderMediaControls(node, n, view, inset);
       styleItem(node,n);
       node.toggleAttribute("data-picked",m.itemPicked(n));
       node.toggleAttribute("data-current",selected===n);
       // Match the transparent border inside each web card's layout box.
       // Keep stored geometry, snap coordinates and the full-page view intact.
-      const inset=Math.floor(m.gap/2);
       Object.assign(node.style,{left:(n.x+inset)+"px",top:(n.y+inset)+"px",
         width:(n.w-2*inset)+"px",height:(n.h-2*inset)+"px"});
     }

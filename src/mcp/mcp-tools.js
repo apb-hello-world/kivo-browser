@@ -43,7 +43,10 @@
     const active=()=>check(w===m.activeSpace(),"Open the authorized workspace in Kivo first.");
     return {w,flows,flow,cards,card,notes,note,find,active,refresh:()=>context(grant,valid),grant};
   }
-  const brief=f=>({id:f.id,name:f.name,accent:m.flowAccent(f),cards:f.tabs.length});
+  // Report the same set of cards as list_cards, including for flow edits.
+  function brief(f,visible){
+    return {id:f.id,name:f.name,accent:m.flowAccent(f),cards:f.tabs.filter(t=>visible.has(t)).length};
+  }
   const info=n=>({id:n.id,title:m.noteTitle(n),flowId:items.itemFlow(n)?.id,kind:n.asset?"file":"note",bytes:n.asset?.size});
   function web(text){
     let u;try{u=new URL(text);}catch{}
@@ -59,18 +62,21 @@
   function editable(n){check(!items.editing(n),"Finish editing the note in Kivo first.");}
   const flowId=id;
   tool("list_workspaces","view","List granted workspaces.",{},[],({w})=>[{id:w.id,name:w.name}]);
-  tool("list_flows","view","List the flows granted to this connection.",{},[],c=>c.flows.map(brief));
+  tool("list_flows","view","List the flows granted to this connection.",{},[],c=>{
+    const visible=new Set(c.cards);
+    return c.flows.map(f=>brief(f,visible));
+  });
   tool("create_flow","flows","Create a flow. Requires whole-workspace access.",{name},["name"],(c,a)=>{
     check(c.grant.whole);const f=m.make(clean(a.name));
     check(!c.flows.some(x=>x.name===f.name),"Choose a unique name.");
-    c.w.flows.splice(c.w.flows.findIndex(x=>x.unassigned),0,f);m.save();return brief(f);
+    c.w.flows.splice(c.w.flows.findIndex(x=>x.unassigned),0,f);m.save();return brief(f,new Set(c.cards));
   });
   tool("update_flow","flows","Rename a flow or set its #RRGGBB accent.",{flowId,name,accent:str(7)},["flowId"],(c,a)=>{
     const f=c.flow(a.flowId);
     check(!f.unassigned&&(!a.accent||/^#[0-9a-f]{6}$/i.test(a.accent)));
     if(a.name!==undefined)f.name=clean(a.name);
     if(a.accent)f.accent=a.accent;
-    m.save();m.refreshOverview();return brief(f);
+    m.save();m.refreshOverview();return brief(f,new Set(c.cards));
   });
   tool("switch_flow","focus","Focus the last card in the flow. Changes the visible page.",{flowId},["flowId"],(c,a)=>{
     c.active();const f=c.flow(a.flowId),t=f.tabs.includes(f.last)&&c.cards.includes(f.last)?f.last:f.tabs.find(x=>c.cards.includes(x));check(t,"No available cards.");

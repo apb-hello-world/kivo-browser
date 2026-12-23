@@ -1,12 +1,9 @@
 """Rejoin a previously synced workspace whose name changed on the other device."""
 import json
-import sys
 import tempfile
 from pathlib import Path
 from storage_test import browser, demo, run, wait
 
-if sys.platform == "darwin":
-    demo.EXE = demo.ROOT / "Kivo.app/Contents/MacOS/Kivo"
 demo.SITES = ["https://example.invalid/"]
 demo.PREFS += 'user_pref("cardbrowser.firstFlight.v1",true);\n'
 

@@ -80,19 +80,30 @@ static bool idle(const wstring& exe){
   Handle f(CreateFileW(exe.c_str(),GENERIC_READ,0,nullptr,OPEN_EXISTING,0,nullptr));
   return f.h!=INVALID_HANDLE_VALUE;
 }
+static bool installedAt(const wstring& root,bool machine){
+  wchar_t location[MAX_PATH];
+  if(FAILED(SHGetFolderPathW(nullptr,machine?CSIDL_PROGRAM_FILES:CSIDL_LOCAL_APPDATA,nullptr,0,location)))return false;
+  const auto install=wstring(location)+(machine?L"\\Kivo\\":L"\\Programs\\Kivo\\");
+  return !_wcsicmp(root.c_str(),install.c_str());
+}
+static const wchar_t* defaultAppsUri(const wstring& root){
+  if(installedAt(root,true))return L"ms-settings:defaultapps?registeredAppMachine=Kivo";
+  if(installedAt(root,false))return L"ms-settings:defaultapps?registeredAppUser=Kivo";
+  return L"ms-settings:defaultapps";
+}
 static void apply(const wstring& root,const wstring& exe,bool restarting,void (*prepare)(const wstring&)=nullptr){
   string config;
   if(!readLine(root+L"update.conf",config))return;
   auto c=fields(config);
   if(c.size()!=5||c[0]!="KIVO1"||!digits(c[3])||c[3].size()!=14)return;
+  if((c[1]!="machine"&&c[1]!="user") ||
+     (c[2]!="github"&&c[2]!="preview"&&c[2]!="beta"&&c[2]!="local"))return;
   wchar_t location[MAX_PATH];
   bool machine=c[1]=="machine";
-  if(FAILED(SHGetFolderPathW(nullptr,machine?CSIDL_PROGRAM_FILES:CSIDL_LOCAL_APPDATA,nullptr,0,location)))return;
-  auto install=wstring(location)+(machine?L"\\Kivo\\":L"\\Programs\\Kivo\\");
-  if(_wcsicmp(root.c_str(),install.c_str()))return; // Never update from a test or portable copy.
+  if(!installedAt(root,machine))return; // Never update from a test or portable copy.
   if(FAILED(SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,0,location)))return;
   auto folder=wstring(location)+L"\\Kivo\\Updates\\"+(machine?L"machine-":L"user-")+
-    (c[2]=="github"?L"github\\":c[2]=="preview"?L"preview\\":L"local\\");
+    wstring(c[2].begin(),c[2].end())+L"\\";
   auto pending=folder+L"pending";
   if(GetFileAttributesW(pending.c_str())==INVALID_FILE_ATTRIBUTES)return;
   Handle gate(CreateMutexW(nullptr,FALSE,L"Local\\Kivo.InstallUpdate.v1"));
@@ -141,7 +152,8 @@ static void apply(const wstring& root,const wstring& exe,bool restarting,void (*
     if(WaitForSingleObject(setup.h,INFINITE)!=WAIT_OBJECT_0||!GetExitCodeProcess(setup.h,&code)||code)return;
   }
   string installed,latest;
-  if(readLine(root+L"update.conf",installed)&&fields(installed).size()==5&&fields(installed)[3]==m[3]){
+  c[3]=m[3];
+  if(readLine(root+L"update.conf",installed)&&fields(installed)==c){
     SetEnvironmentVariableW(L"KIVO_UPDATE_DEFERRED",nullptr);
     if(readLine(pending,latest)&&latest==manifest)DeleteFileW(pending.c_str());
     DeleteFileW(path.c_str());

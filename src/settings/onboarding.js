@@ -8,7 +8,16 @@
   const activated="cardbrowser.beta.activated";
   const pending="cardbrowser.beta.pending";
   const profile="cardbrowser.beta.profile";
-  const needsCode=!prefs.getBoolPref(activated,false) &&
+  // The random ID only exists to retry a redemption whose response was lost.
+  function finishActivation(){
+    prefs.clearUserPref(profile);
+    prefs.clearUserPref(pending);
+    prefs.savePrefFile(null);
+  }
+  const activeProfile=prefs.getBoolPref(activated,false);
+  if(activeProfile&&(prefs.prefHasUserValue(profile)||prefs.prefHasUserValue(pending)))
+    finishActivation();
+  const needsCode=!activeProfile &&
     (prefs.getBoolPref(pending,false) ||
       (!prefs.getBoolPref("cardbrowser.firstFlight.v1",false) &&
        !prefs.prefHasUserValue("cardbrowser.settings.v1")));
@@ -55,6 +64,7 @@
       };
       const observe=()=>{
         if(!prefs.getBoolPref(activated,false))return;
+        input.value="";
         cleanup();d.close();d.remove();resolve();
       };
       function cleanup(){
@@ -78,16 +88,14 @@
         submit.disabled=true;status.textContent="Checking your code…";
         try{
           const res=await window.fetch("https://kivo-browser.app/api/redeem",{
-            method:"POST",credentials:"omit",redirect:"error",cache:"no-store",
+            method:"POST",credentials:"omit",redirect:"error",cache:"no-store",referrerPolicy:"no-referrer",
             signal:AbortSignal.timeout(15000),headers:{"Content-Type":"application/json"},
             body:JSON.stringify({code,profile:prefs.getStringPref(profile)})});
           if(res.status===429){status.textContent="Please wait a minute before trying again.";return;}
           if(res.status===400||res.status===403){status.textContent="That code is invalid, expired or already used.";return;}
           if(!res.ok||(await res.json()).ok!==true)throw Error();
-          input.value="";
           prefs.setBoolPref(activated,true);
-          prefs.clearUserPref(pending);
-          prefs.savePrefFile(null);
+          finishActivation();
         }catch{status.textContent="Couldn’t reach Kivo. Check your connection and try again.";}
         finally{submit.disabled=false;}
       };

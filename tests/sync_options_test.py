@@ -23,6 +23,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
             assert js("return !document.querySelector('#pins-sidebar').hidden")
         a("""Services.prefs.setCharPref('cardbrowser.navigation.behavior','Shortcut');
         Services.prefs.setIntPref('cardbrowser.sleepMinutes',19);
+        Services.prefs.setBoolPref('cardbrowser.keepPinnedAwake',true);
         Services.prefs.setBoolPref('cardbrowser.gridSnap',false);
         const c=document.createElementNS('http://www.w3.org/1999/xhtml','canvas');
         c.width=c.height=128;
@@ -47,10 +48,11 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         b("window.peer=m.spaces.flatMap(w=>w.flows.flatMap(f=>f.tabs)).find(t=>m.identity(t)==="+json.dumps(first)+")")
         assert b("return window.peer.hasAttribute('pending') && window.peer.getAttribute('image')?.startsWith('data:image/png')"),b("return [window.peer.hasAttribute('pending'),window.peer.getAttribute('image')?.slice(0,40)]")
         assert b("return !Services.prefs.getBoolPref('cardbrowser.gridSnap',true) && document.querySelector('#pins-sidebar').hidden && Services.prefs.getIntPref('cardbrowser.sleepMinutes',30)!==19")
+        assert a("return m.keepPinnedAwake()") and not b("return m.keepPinnedAwake()")
         assert b("""const s=document.querySelector('.sync-activity:not(.sync-group) summary');
           s.click();
           return s.parentNode.open && Number(s.querySelector('span').textContent)>0 &&
-            parseFloat(getComputedStyle(document.querySelector('.sync-providers label')).paddingLeft)>=8""")
+            parseFloat(getComputedStyle(document.querySelector('.sync-providers .dialog-field')).paddingLeft)>=8""")
         print("PASS sidebar, activity disclosure, settings padding and sleeping SVG converted to PNG")
         b("Services.prefs.setCharPref('cardbrowser.navigation.behavior','Always open')")
         sync(b)

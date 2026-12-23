@@ -47,9 +47,17 @@ Kivo opens **Review changes** if previously synced items differ. Compare the loc
 
 Kivo highlights the text that differs in each version. Use **Show first change** to jump to the first highlighted passage, then **Next highlight** to move through the rest. Large changes may be highlighted as a block. When the title and text match, check the card details, including position and flow, before choosing which version to keep. **Keep both** leaves two independent notes. **Merge** lets you edit a combined draft before saving.
 
+### Note history
+
+Preview 53 includes earlier saved versions of synced notes in the encrypted vault, including versions already on this device. Text removed from a draft may still be in its history. Local-only workspaces and file cards are excluded.
+
+Open History in the note editor to compare or restore a version. Receiving history alone leaves the current draft unchanged. Each device retains up to 30 versions per note, subject to the local size limit. Each device shares up to 8 MiB of history across notes, prioritizing recent versions within each note. Large histories may only partially transfer. Use Preview 53 or later on both devices.
+
 ## Local credentials
 
-Kivo protects the local server credential using the operating system key store. **Remember this device** separately enables automatic vault unlock using Windows credential storage or macOS Keychain. **Forget saved key** turns off automatic unlock. A manager can revoke ordinary devices in **Cloud devices**. Ask the server operator to revoke a manager. To restore access, issue another invitation and choose **Renew device access**. A legacy pilot uses its full vault URL with the invitation left blank.
+Kivo protects the local server credential using the operating system key store. **Remember this device** separately enables automatic vault unlock using Windows credential storage or macOS Keychain. **Pause and lock** stops Sync and stays paused across restarts. **Forget saved key** turns off automatic unlock and leaves an active session running. To stop Sync now and require an unlock next time, use both controls.
+
+A manager can revoke ordinary devices in **Cloud devices**. Ask the server operator to revoke a manager. To restore access, issue another invitation and choose **Renew device access**. A legacy pilot uses its full vault URL with the invitation left blank.
 
 ## Copy and switch
 
@@ -78,5 +86,7 @@ On one computer that regularly runs Kivo, open **Settings → Backups → Set up
 ### Choose an export
 
 **Export encrypted backup** creates a password-protected `.kivo` profile backup for importing into Kivo. **Export readable data** creates an unencrypted directory for use outside Kivo. It contains `kivo.json` and one binary file per unique attachment. Use `attachmentFiles` to map each attachment hash to a filename.
+
+For a `.kivo` backup, the workspace data and Library together can use up to 128 MiB. Each attachment can use another 128 MiB. Restoring a backup with several attachments can take longer because Kivo checks every file before saving any of them. Keep the backup available until the restore finishes. Recovered workspaces stay local. If you also restore Library items, your bookmark sync settings apply to those copies.
 
 The readable export reflects the current Kivo profile, including local workspaces, page addresses, notes, Trash, Library items and portable settings. Sync first if you want recent changes from another device. It is not a full Firefox profile or server account dump. It excludes stored logins, cookies and device credentials, but URLs and note contents can still contain sensitive information.

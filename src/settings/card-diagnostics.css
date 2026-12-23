@@ -19,3 +19,7 @@ button:disabled {opacity:.5;cursor:default}
 #record {color:#102332;background:#73e6d2;min-width:108px}
 #record[recording] {background:#ff9b93}
 small {color:#97acc8;display:block;line-height:1.45}
+main[hidden] {display:none}
+#music-state {color:#73e6d2;font-variant-numeric:tabular-nums}
+#music-events {height:132px;overflow:auto;background:#0a101c;border-radius:8px;padding:12px;font:12px/1.55 monospace;white-space:pre-wrap}
+#music-record {background:#73e6d2;color:#102332}

@@ -27,6 +27,8 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT, ignore_cleanup_errors=True) as t
         js("window.resizeTo(1060,720)")
         check()
         js("m.toggleFit()")
+        wait(js,"!m.isFitted(subject) && m.cardGroups.hidden(subject)")
+        js("m.cardGroups.setPinVisible(subject,true);m.focusCard(subject,false,true)")
         wait(js,"document.querySelector('.live-card[data-current] .card-align')?.clientWidth")
         js("document.querySelector('.live-card[data-current] .card-align').click()")
         check()

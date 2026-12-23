@@ -21,7 +21,9 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT, ignore_cleanup_errors=True) as t
           b=t.linkedBrowser.getBoundingClientRect();
           return m.isFitted(t) && m.isFavorite(t) && m.widths.get(t)===2100 && m.heights.get(t)===1200
             && b.width>d.width-60 && b.left>=d.left && b.right<=d.right+1 && b.bottom<=d.bottom+1""")
+        assert js("return m.cardGroups.pinHidden(gBrowser.selectedTab)")
         js("""m.closeOverview();window.resizeTo(1380,900);
+          m.cardGroups.setPinVisible(gBrowser.selectedTab,true);
           m.sizeCard(gBrowser.selectedTab,500,340);""")
         box="const b=m.board().find(b=>b.t===gBrowser.selectedTab);"
         for zoom in (1,.25):
@@ -52,5 +54,6 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT, ignore_cleanup_errors=True) as t
     with browser(profile) as js:
         time.sleep(.5)
         assert js("return m.camera().zoom===.25 && !m.isFitted(gBrowser.selectedTab)")
+        assert js("return m.isPinned(gBrowser.selectedTab) && !m.cardGroups.pinHidden(gBrowser.selectedTab)")
         assert js(box+"return [b.x,b.y,b.x+b.w,b.y+b.h]")==after
         print("PASS saved position, dimensions and zoom")

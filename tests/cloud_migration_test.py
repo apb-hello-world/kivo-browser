@@ -1,16 +1,11 @@
 """Use only disposable /v1/smoke-* vaults. Read invitations privately from stdin."""
 import json
-import os
 import sys
 import tempfile
 from pathlib import Path
 from storage_test import browser, demo, run, wait
 
-if sys.platform == "darwin":
-    demo.EXE = demo.ROOT / "Kivo.app/Contents/MacOS/Kivo"
-elif os.getenv("KIVO_TEST_STAGE"):
-    demo.EXE = Path(os.environ["KIVO_TEST_STAGE"]) / "runtime/Kivo.exe"
-    os.environ["XUL_APP_FILE"] = str(demo.EXE.parent / "browser/application.ini")
+demo.use_staged_runtime()
 demo.SITES = ["https://example.invalid/"]
 demo.PREFS += 'user_pref("cardbrowser.firstFlight.v1",true);\n'
 mode, url = sys.argv[1:]

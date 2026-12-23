@@ -1,0 +1,44 @@
+/* The notice shares the browser's stack cell without sizing the card. */
+.browserStack > browser[data-kivo-playback-notice] {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+.browserStack > .kivo-playback-notice {
+  grid-area: 1 / 1;
+  contain: size;
+  display: flex;
+  overflow: auto;
+  min-width: 0;
+  min-height: 0;
+  background: radial-gradient(ellipse at 50% 15%, #192f40, transparent 65%), #0c1423;
+  color: #f2f6ff;
+  font: 15px/1.6 system-ui, sans-serif;
+  text-align: center;
+  text-wrap: pretty;
+  container-type: inline-size;
+}
+
+.kivo-playback-notice > div {
+  max-width: 29em;
+  padding: clamp(16px, 5cqw, 40px);
+  margin: auto;
+}
+
+.kivo-playback-notice span {
+  background: url("chrome://browser/content/kivo-mark.svg") left center / 22px no-repeat;
+  padding: 4px 0 4px 29px;
+  color: #7bf2df;
+  font-weight: 650;
+}
+
+.kivo-playback-notice h1 {
+  margin: 20px 0 12px;
+  font: 650 clamp(20px, 5cqw, 30px)/1.2 system-ui, sans-serif;
+  text-wrap: balance;
+}
+
+.kivo-playback-notice p {
+  margin: 0;
+  color: #bfcee4;
+}

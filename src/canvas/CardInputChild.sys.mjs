@@ -1,6 +1,48 @@
 // Native input can go directly to a remote frame without a chrome DOM event.
 export class CardInputChild extends JSWindowActorChild {
+  // Observe native events only during a user-requested diagnostic. Never
+  // inspect the encrypted event payload, page scripts, or media source.
+  watchSpotify(enabled){
+    this.stopSpotify?.();
+    if(!enabled || this.browsingContext!==this.browsingContext.top ||
+       this.document.nodePrincipal.originNoSuffix!=="https://open.spotify.com")return;
+    const win=this.contentWindow;
+    const controller=new win.AbortController();
+    const options={capture:true,signal:controller.signal,mozSystemGroup:true};
+    let lastProgress=-Infinity;
+    const report=e=>{
+      const player=e.target;
+      if(!e.isTrusted || !(player instanceof win.HTMLMediaElement))return;
+      if(e.type==="timeupdate"){
+        if(e.timeStamp-lastProgress<2000)return;
+        lastProgress=e.timeStamp;
+      }
+      this.sendAsyncMessage("spotifyMedia",{
+        type:e.type,ready:player.readyState,code:player.error?.code??0,
+        protected:!!player.mediaKeys
+      });
+    };
+    for(const type of ["play","playing","waiting","waitingforkey","encrypted","stalled",
+                       "pause","ended","error","abort","emptied","timeupdate"]){
+      win.addEventListener(type,report,options);
+    }
+    const keys=(subject,topic,data)=>{
+      if(subject!==win)return;
+      const {status}=JSON.parse(data);
+      if(["available","cdm-created","api-disabled","cdm-disabled","cdm-not-installed","cdm-not-supported"].includes(status))
+        this.sendAsyncMessage("spotifyMedia",{eme:status});
+    };
+    Services.obs.addObserver(keys,"mediakeys-request");
+    this.stopSpotify=()=>{
+      Services.obs.removeObserver(keys,"mediakeys-request");
+      controller.abort();
+      this.stopSpotify=null;
+    };
+    win.addEventListener("pagehide",this.stopSpotify,options);
+  }
+  didDestroy(){this.stopSpotify?.();}
   receiveMessage({name,data}) {
+    if(name==="spotifyWatch"){this.watchSpotify(data===true);return;}
     if(name==="KivoPage"){
       const {pageQuery}=ChromeUtils.importESModule("chrome://browser/content/KivoPage.sys.mjs");
       return pageQuery(this,data);
@@ -69,7 +111,7 @@ export class CardInputChild extends JSWindowActorChild {
     }
     const middle=e.type==="pointerdown" && e.button===1 && !e.shiftKey;
     if(!middle && e.altKey===e.shiftKey)return;
-    if(e.ctrlKey && !(e.type==="wheel" && e.altKey && e.deltaMode===0))return;
+    if(e.ctrlKey && !(e.altKey && (Services.appinfo.OS==="Darwin" || (e.type==="wheel" && e.deltaMode===0))))return;
     if (e.type==="wheel") {
       const {deltaMode,deltaX,deltaY,screenX,screenY,altKey,shiftKey}=e;
       if (!(deltaX || deltaY)) return;

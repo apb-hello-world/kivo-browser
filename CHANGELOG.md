@@ -1,5 +1,285 @@
 # Kivo changelog
 
+## Beta 1 · Welcome to the Kivo beta
+
+### New features
+
+- Kivo is available for Windows x64 and Apple silicon Macs. Enter the code from your invitation email when you first open Kivo. Each code activates one profile.
+- Use Page view for everyday browsing. Switch to Canvas to arrange live sites, notes and files side by side.
+- Organize cards into flows and collapsible groups. Search inside a group or open it in Focus mode.
+- Keep a page or note above other apps with Float. Save bookmarks and reading lists in the Library.
+- Use optional encrypted Sync to take your work and note history between devices.
+
+### Improvements
+
+- Choose how to open dropped files, compare earlier versions of a note and manage which pinned sites appear on your canvas.
+- Kivo explains when protected playback is unavailable on Spotify or Netflix.
+
+### Performance
+
+- Pan across live pages more smoothly and let inactive cards sleep. You can keep pinned cards awake in Settings.
+
+## Preview 53.12 · New cards stay near your work
+
+### Bug fixes
+
+- New cards look for room beside visible cards in their flow or near the other items in view. Hidden pins and cards inside collapsed groups no longer push them across the canvas.
+
+## Preview 53.11 · Open downloads and keep new pins off the canvas
+
+### Improvements
+
+- Open a completed file from its notification or from Downloads in the Library.
+- New pins stay in their flow and appear in the sidebar. Choose Manage next to Pinned to show them on the canvas too. Existing pins keep their settings.
+
+## Preview 53.10 · Protected playback in the beta
+
+### Improvements
+
+- Spotify and Netflix pages now explain why playback is unavailable in the beta. You can still go back, navigate elsewhere or close the card.
+
+## Preview 53.9 · Spotify playback diagnostics
+
+### Improvements
+
+- A temporary Spotify diagnostics command can record two minutes of playback events and request outcomes for one card. You choose whether to save the report locally.
+
+## Preview 53.8 · Mouse wheel zoom on Mac
+
+### Bug fixes
+
+- Quick turns of the mouse wheel with Option held now zoom smoothly at your chosen speed on the main canvas and in Float.
+
+## Preview 53.7 · Note selection and Mac mouse controls
+
+### Improvements
+
+- Right-click text in a note to cut, copy, paste, delete or select all without opening the editor. You can undo changes.
+
+### Bug fixes
+
+- Selecting across gaps between paragraphs keeps the selection on the lines you drag over.
+- On Mac, Option and the mouse wheel zoom the canvas. Control-wheel handles a burst of small movements from a single wheel tick.
+
+## Preview 53.6 · Mac canvas controls and file cards
+
+### Improvements
+
+- Right-click an image card to copy the image to the clipboard.
+- Save a copy now shows a notification with a shortcut to the saved file’s folder.
+
+### Bug fixes
+
+- On Mac, full-screen windows keep your chosen sidebar layout.
+- Mac canvas zoom handles large mouse wheel increments, and Control–Option clicks no longer open the flow picker.
+- Long page titles leave room for the remove button in the connections menu.
+
+## Preview 53.5 · Large workspaces, sleeping cards and Sync
+
+### Improvements
+
+- Turn on Keep pinned cards awake in Settings → General to keep your shortcuts active while other cards sleep.
+
+### Performance
+
+- Kivo does less work when restoring large workspaces, switching flows and editing notes.
+- Rolled-up Float windows use less background CPU.
+- Automatic Cloud checks reuse verified attachments and skip unchanged file listings on compatible servers.
+
+### Bug fixes
+
+- Full screen hides the sidebar until you need it.
+- Editing a note no longer interrupts media playing on the canvas.
+- An extension removed after being disabled can appear in Sync review again.
+
+## Preview 53.4 · Canvas panning and settings fixes
+
+### Performance
+
+- Panning at full zoom activates fewer offscreen web pages.
+- Temporary images used while panning now stay within the same memory limit during a drag as when the canvas is still.
+
+### Bug fixes
+
+- Arrow keys now adjust the focused number field or dropdown in Settings.
+- The default flow selector fits narrow Settings windows even when a workspace has a long name.
+
+## Preview 53.3 · Move notes and toggle media frames
+
+### Improvements
+
+- Drag a note anywhere in overview. Use the header when the text is interactive.
+- Hide the frame on images and videos from the header. Hover along the top edge to bring the controls back.
+
+### Bug fixes
+
+- Frameless media now has a square resize handle at every zoom level.
+
+## Preview 53.2 · SVG file previews
+
+### Improvements
+
+- SVG file cards now show the artwork directly on the canvas. Double-click for a larger preview or save a copy of the original.
+
+## Preview 53.1 · File card and flow switcher fixes
+
+### Bug fixes
+
+- File card borders stay visible at fractional zoom levels.
+- Small video and GIF cards hide the play button until there is room for it.
+- Click the flow chevron again to close the switcher.
+
+## Preview 53 · File choices, faster flow switching and synced note history
+
+### New features
+
+- Drop a local HTML page to open the original or keep a copy. Import plain text and Markdown as notes or keep them as files.
+- Search flows from the header or Alt/Option-right-click the canvas to switch flows and create notes or cards.
+- Kivo Sync now includes earlier versions of synced notes in the encrypted vault. Compare or restore them from History on another device.
+
+## Preview 52.14 · Simpler web cards
+
+### Improvements
+
+- Web cards keep their icon and title until the live page appears at 35% zoom on the canvas and in Float. Note previews are unchanged.
+
+## Preview 52.13 · Clearer canvas previews
+
+### Improvements
+
+- Notes show text together at 20% zoom and keep their titles readable when zoomed out. Web snapshots appear earlier at 10%.
+
+### Bug fixes
+
+- Wide web snapshots fill the card behind the title.
+
+## Preview 52.12 · Quick access for pinned cards
+
+### New features
+
+- Select Manage beside Pinned or zoom into the Pinned card to choose which shortcuts also appear on the canvas. Unpinning restores the original card.
+
+### Improvements
+
+- Kivo explains when expanding a group opens Focus mode to avoid covering nearby cards.
+
+## Preview 52.11 · Open groups on a crowded canvas
+
+### Improvements
+
+- Groups open in Focus when expanding in place would cover nearby cards. Collapse to return to your previous view.
+
+### Bug fixes
+
+- Hold Shift before or during a drag to detach a grouped card. Shift-click still selects.
+
+## Preview 52.10 · Arrange and separate grouped cards
+
+### Improvements
+
+- Resize expanded groups or fit their frames to the contents.
+- Drag from a group list onto the canvas. In expanded groups, hold Shift after starting a drag to remove a card.
+
+### Bug fixes
+
+- Alignment guides now appear while dragging groups with snapping enabled.
+
+## Preview 52.9 · Search and organize groups
+
+### New features
+
+- Search group members by name or URL and drag rows to reorder the list.
+
+### Improvements
+
+- Drag cards between flows and groups and see group colors on pinned icons.
+
+### Bug fixes
+
+- Resize small stacks and keep media titles readable on the canvas.
+
+## Preview 52.8 · Browse collapsed groups
+
+### Improvements
+
+- Zoom in on a collapsed group to scroll through a numbered list of its cards. Expand the group when you want to see its canvas layout.
+
+### Bug fixes
+
+- Collapsed groups now scale with neighboring cards and keep the stack edge inside their bounds.
+
+## Preview 52.7 · Recognizable cards at a glance
+
+### Improvements
+
+- See cached page images with readable titles and formatted note previews on the canvas and inside collapsed groups.
+
+## Preview 52.6 · Readable compact groups
+
+### Improvements
+
+- Collapsed groups keep their name, count, controls and preview labels visible even at minimum zoom.
+
+## Preview 52.5 · Zoom into card groups
+
+### Improvements
+
+- Zoom into a collapsed group to work with its cards. Zoom back out to return to the compact view.
+- Small groups show icons and larger previews have a height limit.
+
+### Bug fixes
+
+- Group controls no longer cover temporary cards such as What's New.
+
+## Preview 52.4 · More previews in larger groups
+
+### Improvements
+
+- Zoom in or resize a collapsed group to see more cards without expanding it.
+- Sidebar groups sit under their flow, with matching arrows and aligned counts and actions.
+
+## Preview 52.3 · More room around grouped cards
+
+### Improvements
+
+- Expanded groups keep space around the cards as you zoom out. The gradient header stays in place when you hover or use the keyboard.
+
+## Preview 52.2 · Resize and zoom collapsed groups
+
+### Improvements
+
+- Resize a stack by dragging its edges or corners. The cards inside keep their sizes and positions.
+
+### Bug fixes
+
+- Scrolling over a stack zooms the canvas gradually. At 100%, scroll in to align the stack, then again to expand it.
+- Removed the duplicate Expand button and the heavy bar above distant groups.
+
+## Preview 52.1 · Clearer card groups
+
+### Improvements
+
+- Group menus now show one action per row, with icons and keyboard navigation.
+
+### Bug fixes
+
+- Group titles and controls stay inside the frame as you zoom. Panning reveals the full border without waiting for you to release the mouse.
+
+## Preview 52 · Group cards on the canvas and in the sidebar
+
+### New features
+
+- Select cards and press Ctrl+G on Windows or Command+G on Mac to create a group. Choose a name, icon and color.
+- Collapse a group into a stack, focus on its cards or open them together in Float. Sidebar folders can fold independently.
+
+### Improvements
+
+- Drag cards into a group or back onto a flow. Move a whole group between flows and undo the move.
+
+### Bug fixes
+
+- Update notices stay in place when the sidebar refreshes.
+
 ## Preview 51.1 · Finer canvas zoom and clearer note history
 
 ### Improvements

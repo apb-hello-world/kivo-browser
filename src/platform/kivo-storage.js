@@ -11,7 +11,7 @@
   const url=t=>(m.floatBrowser?.(t)??t.linkedBrowser)?.currentURI?.spec||"about:blank";
   const blank=s=>["about:blank","about:newtab","about:home"].includes(s);
   const prefs=Services.prefs;
-  const portable=/^cardbrowser\.(?:autoConnect|cardsWidth|confirmClose|fly\.appearance|followCard|frameTheme|gridSnap|navigation\.(?:behavior|side)|peek\.(?:external|shift)|preparePan|settings\.v1|showConnections|sleepMinutes|snap|snapshotCount|startup|windowWidth|zoomToFlows)$/;
+  const portable=/^cardbrowser\.(?:autoConnect|cardsWidth|confirmClose|fly\.appearance|followCard|frameTheme|gridSnap|keepPinnedAwake|navigation\.(?:behavior|side)|peek\.(?:external|shift)|preparePan|settings\.v1|showConnections|sleepMinutes|snap|snapshotCount|startup|windowWidth|zoomToFlows)$/;
   m.importPreferences=values=>{
     for(const [k,v] of Object.entries(values)) {
       if(!portable.test(k)) continue;
@@ -126,15 +126,32 @@
       group:g?[g.id,g.name,g.width,g.weights?.get(t),g.height]:null,
       pinSlot:h.pinSlots.get(t),pin:h.pins.has(t)?[...h.pins].indexOf(t)+1:0,favorite:h.favorites.has(t)};
   }
-  function capture() {
+  // The editor already serializes the notes for SessionStore. Reuse only
+  // JSON generated here, never splice raw restored window data into a save.
+  let savedNotes;
+  m.saveNotes=notes=>{
+    const raw=JSON.stringify(notes);
+    ss.setCustomWindowValue(window,keys.notes,raw);
+    savedNotes=raw;
+    m.storageChanged();
+  };
+  function captureCore() {
     const spaces=m.spaces.map(w=>({
-      id:w.id,name:w.name,context:w.context,free:w.free,canvasBasis:w.canvasBasis,accent:w.accent,surface:w.surface,localOnly:w.localOnly,
-      flows:w.flows.map(f=>({id:f.id,name:f.name,unassigned:f.unassigned,context:f.context,accent:f.accent,layout:f.layout,
+      id:w.id,name:w.name,context:w.context,free:w.free,canvasBasis:w.canvasBasis,accent:w.accent,surface:w.surface,quickAccess:w.quickAccess,localOnly:w.localOnly,
+      flows:w.flows.map(f=>({id:f.id,name:f.name,unassigned:f.unassigned,context:f.context,accent:f.accent,layout:f.layout,cardGroups:f.cardGroups,
         pages:f.tabs.filter(t=>!t.closing && !t.kivoTemporary && t!==placeholder).map(page)}))
     }));
     const state={version:1,spaces,settings:settings()};
-    for(const [k,key] of Object.entries(keys)) state[k]=JSON.parse(ss.getCustomWindowValue(window,key)||"[]");
+    for(const [k,key] of Object.entries(keys)){
+      if(k!=="notes")state[k]=JSON.parse(ss.getCustomWindowValue(window,key)||"[]");
+    }
     return state;
+  }
+  function encodeWorkspace(){
+    const raw=ss.getCustomWindowValue(window,keys.notes)||"[]";
+    if(raw!==savedNotes)savedNotes=JSON.stringify(JSON.parse(raw));
+    const core=JSON.stringify(captureCore());
+    return core.slice(0,-1)+',"notes":'+savedNotes+'}';
   }
   function fail(error) {
     console.error("Kivo workspace",error);
@@ -146,7 +163,7 @@
     queued=false;
     if(!connected || window.closed || m.applyingStorage || window.gBrowser?.closing) return;
     try {
-      const state=capture(), encoded=JSON.stringify(state);
+      const encoded=encodeWorkspace();
       if (encoded===last) return;
       db.update(receive,encoded);
       last=encoded;
@@ -230,11 +247,12 @@
         if(!pages.includes(flow.last)) flow.last=undefined;
         delete flow.accent;
         delete flow.layout;
-        return Object.assign(flow,props,{tabs:pages});
+        return Object.assign(flow,props,{tabs:pages,cardGroups:m.cardGroups.load(f.cardGroups)});
       });
       delete space.accent;
       delete space.surface;
       delete space.canvasBasis;
+      delete space.quickAccess;
       return Object.assign(space,w,{flows});
     });
     m.spaces.splice(0,m.spaces.length,...next);
@@ -287,7 +305,7 @@
       extra=apply(JSON.parse(raw),first,remote);
     } catch(error) {fail(error);throw error;}
     finally {h.ready(true);m.applyingStorage=false;}
-    last=first || extra?"":JSON.stringify(capture());
+    last=first || extra?"":encodeWorkspace();
     m.reportRetained=false;
     // CardFlowsChanged invalidates the sidebar tree after in-place tab changes.
     // Rebuilding pins first can traverse a removed child and abort the repaint.
@@ -345,17 +363,25 @@
     placeholder=null;
     if(t.isConnected && blank(url(t))) gBrowser.removeTab(t,{animate:false,skipSessionStore:true});
   });
+  // SessionStore supplies a provisional workspace. While the startup cover
+  // is up, wait for receive() to reconcile it and schedule the first draw.
+  m.waitingForStorage=()=>!m.storageReady && !!document.getElementById("kivo-startup");
   m.startStorage=async()=>{
     try {
-      m.legacyState=capture();
+      performance.mark("kivo-storage-start");
+      m.legacyState=captureCore();
+      m.legacyState.notes=JSON.parse(ss.getCustomWindowValue(window,keys.notes)||"[]");
       m.loadClosedRecords(m.legacyState.history);
       const raw=await db.connect(m.legacyState,receive);
+      performance.mark("kivo-storage-connected");
       if(window.closed) {db.disconnect(receive);return;}
       connected=true;
       receive(raw,true);
       // Only windows that joined the profile database are interchangeable views.
       ss.setCustomWindowValue(window,"kivo-shared-view","1");
       m.storageReady=true;
+      m.refreshSidebar?.();
+      performance.mark("kivo-storage-ready");
       if(window.kivoOpenExternal)m.library.openStartupLinks();
       window.setTimeout(()=>m.folderSync?.start(),0);
       m.collectTrash?.();

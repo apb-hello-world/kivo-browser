@@ -60,7 +60,7 @@
     async function create(s,folder){
       await verifyFolder(s);
       const before=await inventory(s.store);
-      check([...s.verified,...s.required].every(n=>before.entries.has(n)));
+      check([...s.verified.keys(),...s.required].every(n=>before.entries.has(n)));
       const index={vault:s.vault,header:await hash(s.header),items:[],
         generation:s.store===s.folder?"":s.store.slice(-32)};
       const name="Kivo-"+crypto.randomUUID()+".kivovault";
@@ -137,9 +137,10 @@
       const status=el(section,"small");
       status.style.overflowWrap="anywhere";
       status.setAttribute("role","status");
-      const label=el(section,"label","Daily copies to keep (1–30)");
-      const count=el(label,"input");
-      count.id="vault-count";count.type="number";count.min=1;count.max=30;
+      const count = m.dialogField(section, "vault-count", "Daily copies to keep (1\u201330)");
+      count.min = 1;
+      count.max = 30;
+      const row = count.closest(".dialog-field");
       const setup=button("Set up daily backups…",async()=>{
         const s=getSession();
         if(!s)return "Unlock sync and finish reviewing changes first.";
@@ -182,7 +183,7 @@
       };
       refresh=()=>{
         const v=checkpoint()?.vault,c=config(v);
-        setup.hidden=label.hidden=!v;
+        setup.hidden = row.hidden = !v;
         manual.hidden=stop.hidden=!v||!c.enabled;
         setup.textContent=c.enabled?"Change backup folder…":"Set up daily backups…";
         if(document.activeElement!==count)count.value=c.keep;

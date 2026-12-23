@@ -3,25 +3,29 @@ from pathlib import Path
 import json, plistlib, subprocess, zipfile, re, shutil, os
 run=subprocess.check_call
 import argparse, mac_sign
+from check_gecko_inputs import verify_mac_app
 parser=argparse.ArgumentParser()
 parser.add_argument("--developer-id",action="store_true")
 args=parser.parse_args()
 signer=mac_sign.identity() if args.developer_id else None
 app=Path('Kivo.app')
 if app.exists(): raise FileExistsError(app)
-run(['ditto','../ARM.app',app])
+source = Path('../ARM.app')
+verify_mac_app(source)
+run(['ditto',source,app])
+verify_mac_app(app)
 c=app/'Contents'
 r=c/'Resources'
 info=c/'Info.plist'
 p=plistlib.loads(info.read_bytes())
 p.update(CFBundleName='Kivo',CFBundleDisplayName='Kivo',CFBundleIdentifier='day.aterrible.kivo.preview',
-         CFBundleExecutable='Kivo',CFBundleShortVersionString='51.1.0',CFBundleIconFile='kivo.icns')
+         CFBundleExecutable='Kivo',CFBundleShortVersionString='54.0.2',CFBundleIconFile='kivo.icns')
 p.pop('CFBundleIconName',None)
 from datetime import datetime, timezone
 build=datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')
 if Path("update.conf").exists():
     config=Path("update.conf").read_text()
-    if not signer or not re.fullmatch(r"KIVO1\|macos-arm64\|(preview|github)\|[0-9]{14}\|[A-F0-9]{144}",config):
+    if not signer or not re.fullmatch(r"KIVO1\|macos-arm64\|(preview|beta|github)\|[0-9]{14}\|[A-F0-9]{144}",config):
         raise ValueError("Invalid signed release configuration")
     build=config.split("|")[3]
     (r/"update.conf").write_text(config)

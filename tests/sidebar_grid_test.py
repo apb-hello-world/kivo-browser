@@ -41,12 +41,14 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         assert max(map(abs,rect[:3]))<=1 and 32<=rect[3]<=50
         js("q('.view-switch button:last-child').click()")
         wait(js,"m.camera().zoom<1 && !m.isFitted(first)")
+        assert js("return m.cardGroups.hidden(first) && m.cardGroups.hidden(cards[1])")
         shot("canvas")
         canvas_rect=js("return switchRect()")
         assert page_rect==canvas_rect,(page_rect,canvas_rect)
         js("q('.view-switch button').click()")
         wait(js,"m.isFitted(first)")
-        js("""m.sizeCard(cards[1],540,360);
+        js("""m.cardGroups.setPinVisible(cards[1],true);
+              m.sizeCard(cards[1],540,360);
               const b=m.board().find(b=>b.t===cards[1]);
               m.restoreCamera({x:b.x-500,y:b.y-500,zoom:.25})""")
         wait(js,"all('.map-tile').some(n=>n.cardTab===cards[1])")

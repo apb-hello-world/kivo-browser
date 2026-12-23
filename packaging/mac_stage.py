@@ -1,10 +1,40 @@
 """Queue a locally built preview on the Mac. Never use for untrusted artifacts."""
 from pathlib import Path
-from subprocess import check_call
+from subprocess import check_call, run, DEVNULL
 import mac_sign
 import fcntl
 import os
 import tempfile
+import plistlib
+
+
+def restore_registration(executable=None):
+    """Keep a disposable native test bundle from taking incoming web links."""
+    root=Path(__file__).resolve().parent
+    test = root / 'Kivo.app'
+    if executable is not None:
+        # The lifecycle probe can launch a previous stage or the stapled
+        # distribution copy. Unregister the actual bundle in those cases.
+        app = Path(executable).resolve().parents[2]
+        stage_dir = app.parent.parent if app.parent.name == 'distribution' else app.parent
+        if (app.name == 'Kivo.app' and stage_dir.name.endswith('.noindex')
+                and stage_dir.parent == root.parent):
+            test = app
+    installed=Path.home()/'Applications/Kivo.app'
+    tool=Path('/System/Library/Frameworks/CoreServices.framework/Frameworks/'
+              'LaunchServices.framework/Support/lsregister')
+    if not root.name.endswith('.noindex') or not tool.is_file():
+        return
+    for bundle in (test,installed):
+        info=bundle/'Contents/Info.plist'
+        if bundle.is_symlink() or not info.is_file():
+            return
+        if plistlib.loads(info.read_bytes()).get('CFBundleIdentifier')!='day.aterrible.kivo.preview':
+            return
+    # Registration is independent of Spotlight indexing. Do not change
+    # the user's choice of default browser or touch their profile.
+    run([tool,'-u',test],stdout=DEVNULL)
+    check_call([tool,'-f',installed])
 
 def stamp(app):
     version=(app/'Contents/Resources/kivo-build').read_text()
@@ -51,6 +81,8 @@ def stage(parent, *, supersede=None):
             print('Queued',stamp(pending))
         finally:
             os.close(fd)
+    if parent==Path.home()/'Applications':
+        restore_registration()
 
 if __name__=='__main__':
     import argparse

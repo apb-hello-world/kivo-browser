@@ -35,6 +35,11 @@
   const list=el(box,"div");
   list.id="palette-results";
   list.setAttribute("role","listbox");
+  // Long result sets have a fixed two-line row. Reserve the full scrollbar
+  // range while keeping the active option mounted for assistive technology.
+  const rowHeight=62,overscan=8;
+  let track=null;
+  const rows=new Map();
   const footer=el(box,"div",null,"palette-footer");
   const count=el(footer,"span");
   count.setAttribute("role","status");
@@ -53,6 +58,8 @@
       clearTimeout(timer);
       revision++;
       entries=[];
+      rows.clear();
+      track=null;
       input.value="";
       list.replaceChildren();
       invoker=null;
@@ -104,8 +111,9 @@
       ["Card history","Review moves and closed pages",()=>m.openHistory(),"undo redo recover restore deleted flow workspace"],
       ["Manage workspaces","",()=>document.getElementById("workspace-switch").click(),"switch flow container"],
       ["Kivo settings","",()=>document.getElementById("card-settings").click(),"preferences options"],
-      ["Sleep inactive cards","Keep visible and pinned cards awake",()=>m.sleepInactive(true),"memory unload discard"],
+      ["Sleep inactive cards",m.keepPinnedAwake()?"Keep visible and pinned cards awake":"Keep visible cards awake",()=>m.sleepInactive(true),"memory unload discard"],
       ["Performance diagnostics",m.keyLabel("diagnostics"),()=>m.openDiagnostics(),"record fps"],
+      ["Spotify diagnostics","Playback",()=>m.openSpotifyDiagnostics(),"audio network drm widevine"],
       ["Firefox settings","",()=>window.openPreferences(),"preferences"]
     ].map(([title,detail,run,aliases])=>({title,detail,run,aliases,kind:"Command"}));
   }
@@ -179,21 +187,36 @@
   }
   function choose(index,scroll=true) {
     if (!entries.length) return;
-    list.children[selected]?.setAttribute("aria-selected","false");
+    rows.get(selected)?.setAttribute("aria-selected","false");
     selected=(index+entries.length)%entries.length;
-    const row=list.children[selected];
+    if(!rows.has(selected))drawRows();
+    const row=rows.get(selected);
     row.setAttribute("aria-selected","true");
     input.setAttribute("aria-activedescendant",row.id);
     if (scroll) row.scrollIntoView({block:"nearest"});
   }
-  function render(items,keep=false) {
-    const previous=keep && navigated?entries[selected]:null;
-    const offset=keep?list.scrollTop:0;
-    entries=items;
-    list.replaceChildren();
-    input.removeAttribute("aria-activedescendant");
-    for (const [i,item] of entries.entries()) {
-      const row=el(list,"div",null,"palette-result");
+  function drawRows(offset=list.scrollTop){
+    const first=track?Math.max(0,Math.floor(offset/rowHeight)-overscan):0;
+    const end=track?Math.min(entries.length,first+2*overscan+Math.ceil(window.innerHeight/rowHeight)):entries.length;
+    for(const [i,row] of rows){
+      if(i!==selected && (i<first || i>=end)){row.remove();rows.delete(i);}
+    }
+    // Insert backwards so existing nodes keep their DOM order and pointer
+    // targets when the visible range moves by just one row.
+    let next=null;
+    function insert(i){
+      if(rows.has(i)){next=rows.get(i);return;}
+      const item=entries[i];
+      const parent=track||list;
+      const row=el(parent,"div",null,"palette-result");
+      rows.set(i,row);
+      if(next)parent.insertBefore(row,next);
+      next=row;
+      if(track){
+        row.style.top=i*rowHeight+"px";
+        row.setAttribute("aria-posinset",i+1);
+        row.setAttribute("aria-setsize",entries.length);
+      }
       row.id="palette-option-"+i;
       row.setAttribute("role","option");
       row.dataset.kind=item.kind;
@@ -216,10 +239,30 @@
       el(row,"span",item.kind==="Split card"?"Split card":item.tab?.hasAttribute("pending")?"Sleeping":
         item.tab===invoker?"Current":item.pin?"Pinned":item.kind,"result-kind");
     }
+    if(selected>=end && entries.length)insert(selected);
+    for(let i=end-1;i>=first;i--)insert(i);
+    if(selected<first)insert(selected);
+  }
+  list.addEventListener("scroll",()=>{if(track)drawRows();});
+  new ResizeObserver(()=>{if(track)drawRows();}).observe(list);
+  function render(items,keep=false) {
+    const previous=keep && navigated?entries[selected]:null;
+    const offset=keep?list.scrollTop:0;
+    entries=items;
+    selected=Math.max(0,entries.indexOf(previous));
+    rows.clear();
+    list.replaceChildren();
+    input.removeAttribute("aria-activedescendant");
+    track=items.length>80?el(list,"div",null,"palette-track"):null;
+    if(track){
+      track.style.setProperty("--row-height",rowHeight+"px");
+      track.style.height=entries.length*rowHeight+"px";
+    }
     count.textContent=items.length+" result"+(items.length===1?"":"s");
     if (!items.length) el(list,"p",scope==="Library" && !input.value.trim()?"Type to search bookmarks and history.":"No matching results.");
+    drawRows(offset);
     list.scrollTop=offset;
-    choose(Math.max(0,entries.indexOf(previous)),false);
+    choose(selected,false);
   }
   function refresh() {
     clearTimeout(timer);

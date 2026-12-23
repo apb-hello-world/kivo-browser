@@ -1,6 +1,8 @@
 // One temporary, always-on-top Gecko window per originating Kivo window.
 // miniWindow keeps it out of session restore and recently closed windows.
 (()=>{
+  const { floatPanel, floatStripHeight } =
+    ChromeUtils.importESModule("chrome://browser/content/CanvasGeometry.sys.mjs");
   const m=window.CardFlows;
   const {URILoadingHelper}=ChromeUtils.importESModule("resource:///modules/URILoadingHelper.sys.mjs");
   const privateWindow=PrivateBrowsingUtils.isWindowPrivate(window);
@@ -110,7 +112,7 @@
   // Only sample already-painted surfaces. Keep previews in the window and
   // discard late results if the page or its tile changed during capture.
   async function snapshot(browser,cover,requested=0){
-    if(privateWindow || !browser?.hasLayers)return;
+    if(privateWindow || !browser?.hasLayers || browser.hasAttribute("data-kivo-playback-notice"))return;
     const uri=browser.currentURI.spec;
     try{
       const scale=requested || previewScale(browser,browser.clientWidth,browser.clientHeight,
@@ -238,7 +240,7 @@
   };
   const board=(spec,host=window)=>launch("about:blank",{triggeringPrincipal:Services.scriptSecurityManager.getSystemPrincipal()},spec,host);
   m.floatItem=(n,host=window)=>board({item:n},host);
-  m.floatSelection=list=>{if(list.length)board({list});};
+  m.floatSelection=(list,group=null)=>{if(list.length)board({list,group});};
   m.floatFlow=flow=>board({flow});
   function launch(url,params,spec,host=window){
     const {screen,devicePixelRatio}=host;
@@ -265,6 +267,12 @@
       e.preventDefault();e.stopPropagation();
       const doc=w.document,menu=doc.getElementById("float-window-menu");
       if(menu.matches(":popover-open"))menu.hidePopover();
+      const image=m.files.canCopyImage(node.card);
+      menu.lastChild.hidden=!image;
+      menu.lastChild.onclick=image?()=>{
+        menu.hidePopover();
+        m.files.copyImage(node.card);
+      }:null;
       menu.firstChild.textContent=page?"Open independent copy in Float":"Open in new Float window";
       menu.firstChild.onclick=()=>{
         menu.hidePopover();
@@ -277,6 +285,9 @@
       menu.style.top=Math.max(0,Math.min(e.clientY||r.bottom,w.innerHeight-menu.offsetHeight))+"px";
       menu.firstChild.focus();
     };
+  }
+  function contentVisible(doc){
+    return !doc.hidden&&!doc.documentElement.hasAttribute("float-rolled");
   }
   function setupBoard(w,spec,grip,openPage,camera,session){
     const doc=w.document,items=m.canvasItems;
@@ -317,9 +328,10 @@
     const scene=el(panel,"div");scene.id="float-scene";
     const detail=el(panel,"div");detail.id="float-detail";
     let x=0,y=0,z=1,drag=null,opened=null,boxes=[],refresh=null,signature="";
-    const label=()=>spec.flow?.name||"Selection";
+    const label=()=>spec.group?.name||spec.flow?.name||"Selection";
     const valid=n=>items.all().includes(n)&&!n.archived;
     function contents(){
+      if(spec.group&&m.flows.some(f=>f.cardGroups?.includes(spec.group)))return m.cardGroups.boxes(spec.group);
       if(spec.list)return spec.list.filter(b=>b.item?valid(b.t):b.t.isConnected&&!b.t.closing);
       if(!m.owner(spec.flow))return [];
       const web=m.activeSpace()===m.owner(spec.flow)?m.board().filter(b=>spec.flow.tabs.includes(b.t)):[];
@@ -342,8 +354,7 @@
     // Wait for a settled viewport. Returning a page in the main window
     // excludes it from further automatic transfers in this Float session.
     function activateVisible(){
-      if(!panel.isConnected||drag||opened||doc.hidden||w.closed||
-          doc.documentElement.hasAttribute("float-rolled"))return;
+      if(!panel.isConnected||drag||opened||w.closed||!contentVisible(doc))return;
       const pages=boxes.filter(b=>!b.item);
       const visible=b=>full?full===b.t:web.liveAt(z)&&
         web.intersects(b.x,b.y,b.w,b.h,-x/z,-y/z,panel.clientWidth/z,panel.clientHeight/z);
@@ -398,23 +409,23 @@
       if(!session)return;
       const visible=new Set(),browsers=[];
       const width=panel.clientWidth,height=panel.clientHeight;
-      if(!opened)for(const [i,box] of boxes.entries()){
+      if(!opened&&contentVisible(doc))for(const [i,box] of boxes.entries()){
         if(box.item||full&&box.t!==full)continue;
         const b=projected(box);
         const tile=scene.children[i];
         tile.inView=web.intersects(b.x,b.y,b.w,b.h,-x/z,-y/z,width/z,height/z);
         if(!tile.inView)continue;
         const tab=session.lookup(b.t);
-        if(!tab||!web.liveAt(z)){
-          if(b.w*z>100 && m.canFloatPage(b.t))preview(tile,b.t,b.w*z,b.h*z-Math.max(28,34*z));
+        if(!web.liveAt(z))continue;
+        // Only paused pages at live scale need the handoff preview.
+        if(!tab){
+          if(b.w*z>=56&&b.h*z>=48&&m.canFloatPage(b.t))preview(tile,b.t,b.w*z,b.h*z-Math.max(28,34*z));
           continue;
         }
-        const left=Math.round(x)+Math.round(b.x*z),top=Math.round(y)+Math.round(b.y*z);
-        const frame=doc.getElementById(tab.linkedPanel);
-        if(!frame)continue;
-        const offset=Math.round(Math.max(28,34*z));
-        web.place(frame,(left+2)/z,(top+offset)/z,(Math.round(b.w*z)-4)/z,
-          Math.max(1,Math.round(b.h*z)-offset-2)/z,z);
+        const frame = doc.getElementById(tab.linkedPanel);
+        if (!frame) continue;
+        const rect = floatPanel(b, x, y, z);
+        web.place(frame, rect.x, rect.y, rect.w, rect.h, z);
         if(!mounted.has(frame))web.mount(frame,"float-live");
         visible.add(frame);browsers.push(tab.linkedBrowser);
       }
@@ -425,21 +436,22 @@
       deck.toggleAttribute("float-project",!!visible.size);
       w.gBrowser.cardBrowsers=browsers;
       for(const {tab} of session.owned.values()){
-        web.activate(tab.linkedBrowser,browsers.includes(tab.linkedBrowser));
+        if(!tab.pictureinpicture)web.activate(tab.linkedBrowser,browsers.includes(tab.linkedBrowser));
       }
     }
     function paint(){
       // Draw at display resolution. Scaling the border with the scene
       // makes a thin edge disappear at fractional zoom levels.
       if(full&&!boxes.some(b=>b.t===full)){full=focus=null;}
-      if(session&&!opened){
+      if(session&&!opened&&contentVisible(doc)){
         w.clearTimeout(autoTimer);
         autoTimer=w.setTimeout(()=>{autoTimer=null;activateVisible();},240);
       }
       panel.toggleAttribute("data-full",!!full);
       scene.style.transform="translate("+Math.round(x)+"px,"+Math.round(y)+"px)";
       panel.style.backgroundPosition=x+"px "+y+"px";
-      scene.style.setProperty("--strip",Math.round(Math.max(28,34*z))+"px");
+      scene.style.setProperty("--strip",floatStripHeight(z)+"px");
+      const noteMode = web.noteMode(z, full);
       scene.toggleAttribute("data-map",!web.liveAt(z));
       scene.style.setProperty("--font",Math.min(19,Math.max(11,15*z))+"px");
       for(let i=0;i<boxes.length;i++){
@@ -449,7 +461,10 @@
           tile.handle.style.transform="translate("+Math.round(x+(b.x+b.w)*z-23)+"px,"+
             Math.round(y+(b.y+b.h)*z-23)+"px)";
         }
-        if(tile.noteText)tile.toggleAttribute("data-readable",!!full||z>=.48);
+        if(tile.noteText){
+          tile.toggleAttribute("data-readable",noteMode === "readable");
+          tile.toggleAttribute("data-summary",noteMode === "summary");
+        }else if(!b.item)tile.toggleAttribute("data-summary",!full&&!web.liveAt(z));
         tile.hidden=!!full&&full!==b.t;
         tile.toggleAttribute("data-picked",selected.has(b.t));
         Object.assign(tile.style,{left:Math.round(b.x*z)+"px",top:Math.round(b.y*z)+"px",
@@ -479,7 +494,7 @@
       if(drag)return;
       add.hidden=!available().length;
       create.hidden=!spec.flow||m.owner(spec.flow)!==m.activeSpace();
-      grip.textContent=label();
+      if(grip.textContent!==label())grip.textContent=label();
       boxes=contents();
       for(const t of selected)if(!boxes.some(b=>b.t===t))selected.delete(t);
       const next=JSON.stringify(boxes.map(b=>[b.x,b.y,b.w,b.h,b.item?b.t.id:m.identity(b.t),
@@ -514,6 +529,10 @@
           }
           tile.onclick=()=>open(t);
         }else{
+          const badge=el(tile,"div");badge.className="float-badge";
+          badge.append(m.pageIcon(t,18));
+          tile.prepend(badge);
+          el(tile,"small",m.find(t)?.name||"").className="float-flow";
           tile.disabled=!m.canFloatPage(t);
           const domain=el(tile,"span",tile.disabled?"Open in Kivo":sourceBrowser(t).currentURI.prePath);
           domain.className="float-domain";
@@ -574,7 +593,7 @@
           edit.hidden=true;detail.textContent="Note unavailable";refresh=null;
           return;
         }
-        grip.textContent=m.noteTitle(n);
+        if(grip.textContent!==m.noteTitle(n))grip.textContent=m.noteTitle(n);
         const busy=items.editing(n);
         edit.hidden=false;edit.disabled=busy;
         edit.title=busy?"Editing in another window":"Edit note";
@@ -613,12 +632,18 @@
       release=items.floatEditor(w,detail,n,done);
       refresh=()=>{
         if(!valid(n)){clearEditor();detail.textContent="Note unavailable";refresh=null;}
-        else grip.textContent=m.noteTitle(n);
+        else if(grip.textContent!==m.noteTitle(n))grip.textContent=m.noteTitle(n);
       };
     }
     fit.onclick=reset;
     const events=new w.AbortController();
-    const listen=(type,fn)=>w.addEventListener(type,fn,{capture:true,signal:events.signal});
+    // Window wheel handlers must be able to cancel native scrolling after
+    // the canvas takes a gesture. Leave content-owned events untouched.
+    const listen = (type, fn) => w.addEventListener(type, fn, {
+      capture: true,
+      passive: false,
+      signal: events.signal
+    });
     const overlay=el(panel.parentElement,"div");overlay.id="float-overlay";
     const area=el(overlay,"div");area.id="float-area";area.hidden=true;
     let suppress=false;
@@ -635,16 +660,22 @@
         (e.clientX-r.left-x)/z,(e.clientY-r.top-y)/z,0,0));
     }
     listen("wheel",e=>{
-      if(opened||drag||e.metaKey)return;
-      const pixels=e.deltaMode===0,pinch=pixels&&e.ctrlKey;
-      if(e.ctrlKey&&(!pinch||e.shiftKey))return;
-      const overPage=e.target.closest?.(".float-live");
-      if(!pinch&&!e.altKey&&!space&&!gesture&&e.target.closest?.(".float-tile[data-readable] .float-note-body"))return;
-      if(overPage?!(e.altKey||space||gesture):!panel.contains(e.target)&&!overlay.contains(e.target))return;
+      if (opened || drag) return;
+      const overPage = e.target.closest?.(".float-live");
+      if (!overPage && !panel.contains(e.target) && !overlay.contains(e.target)) return;
+      const intent = input.wheelIntent(e, {
+        hand: space,
+        gesture,
+        background: !overPage,
+        scrollable: !gesture && e.target.closest?.(".float-tile[data-readable] .float-note-body")
+      });
+      if (!intent?.owns) return;
+      const { pixels, pinch, pan } = intent;
       if(!e.deltaY&&!e.deltaX)return;
       e.preventDefault();e.stopPropagation();
+      const ticks=input.wheelTicks(clock,e,intent);
+      if(ticks===0)return;
       const unit=input.unit(e,panel.clientWidth);
-      const pan=!pinch&&!e.shiftKey&&input.pan(e,gesture);
       if(pixels&&(pan||pinch)){
         gesture=pan?"pan":"pinch";hand();
         w.clearTimeout(gestureTimer);
@@ -673,7 +704,7 @@
         case "restore":align(boxes.find(b=>b.t===full));break;
         case "zoom":
           focus=null;
-          cameraTo(input.zoomAt({x:-x/z,y:-y/z},z,input.wheelDelta(e,delta,pinch),pinch,e.clientX-r.left,e.clientY-r.top,
+          cameraTo(input.zoomAt({x:-x/z,y:-y/z},z,input.wheelDelta(e,delta,pinch,ticks),pinch,e.clientX-r.left,e.clientY-r.top,
             delta<0&&!pinch?hit(e):null,r));
           break;
       }
@@ -778,7 +809,8 @@
       if(camera){({x,y,z,focus,full}=camera);paint();}
       else w.requestAnimationFrame(()=>{if(panel.isConnected)reset();});
     }
-    const refreshTimer=w.setInterval(()=>{
+    let refreshTimer;
+    function refreshBoard(){
       if(opened){
         if(opened.asset&&!valid(opened))detail.textContent="File unavailable";
         refresh?.();
@@ -787,7 +819,23 @@
         // An awake page may still have been loading when the camera settled.
         if(session&&!autoTimer&&session.owned.size<3)activateVisible();
       }
-    },750);
+    }
+    // Stop polling the source workspace while the board is invisible. Keep
+    // the loans, editor and camera intact and catch up once on return.
+    function visibility(){
+      if(!contentVisible(doc)){
+        w.clearInterval(refreshTimer);refreshTimer=null;
+        w.clearTimeout(autoTimer);autoTimer=null;
+        project();
+      }else if(!refreshTimer){
+        refreshTimer=w.setInterval(refreshBoard,750);
+        // Let paint schedule activation after the restored size settles.
+        // The rolled-up viewport may still be in effect on this tick.
+        if(opened)refreshBoard();
+        else {render();paint();}
+      }
+    }
+    if(contentVisible(doc))refreshTimer=w.setInterval(refreshBoard,750);
     const dispose=()=>{
       resize.disconnect();
       events.abort();overlay.remove();
@@ -802,7 +850,8 @@
       const target=opened||full||focus?.t||lastNote;
       return target&&valid(target)&&(opened||boxes.some(b=>b.t===target))?target:null;
     };
-    dispose.refresh=()=>{if(!opened)render();};
+    dispose.refresh=()=>{if(!opened&&contentVisible(doc))render();};
+    dispose.visibility=visibility;
     return dispose;
   }
   function setup(w,blank,spec){
@@ -936,6 +985,16 @@
       .float-tile .float-heading {flex:none;font:600 1em system-ui;border:0;text-align:left;cursor:pointer;height:calc(var(--strip) - 1px);box-sizing:border-box;width:100%;background:#202e44;color:var(--tint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 .85em;line-height:calc(var(--strip) - 1px);}
       .float-tile span {padding:0 .85em;white-space:pre-wrap;overflow-wrap:anywhere;}
       .float-heading .note-icon {width:1.1em;height:1.1em;vertical-align:middle;margin-right:.5em;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linejoin:round;}
+      .float-tile:not([data-summary]) :is(.float-badge,.float-flow),.float-tile[data-summary][data-live] .float-heading::before {display:none!important;}
+      .float-tile[data-summary]:has(.float-badge) {align-items:center;gap:3px;container-type:size;}
+      #float-view .float-badge img {display:block;width:18px;height:18px;}
+      .float-flow {max-width:90%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--tint);}
+      @container (height < 74px) or (width < 96px) {.float-flow {display:none;}}
+      @container (height < 48px) or (width < 56px) {.float-badge + .float-heading {display:none;}}
+      #float-scene .float-tile[data-summary] :is(canvas,.float-domain,.float-note-body) {display:none;}
+      .float-tile[data-summary] {justify-content:center;}
+      .float-tile[data-summary] .float-heading {text-align:center;height:auto;background:none;line-height:1.25;padding:0 3px;font-size:12px;}
+      .float-tile[data-summary] .note-icon {display:block;margin:0 auto 3px;width:1.45em;height:1.45em;}
       .float-tile[data-readable] .float-note-body {flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;}
       #float-view img {object-fit:contain;width:100%;min-height:0;flex:1;pointer-events:none;}
       #float-detail:not([hidden]) {position:absolute;inset:0;display:flex;flex-direction:column;background:#111b2e;cursor:auto;}
@@ -949,7 +1008,7 @@
       :root[float-compact] #float-detail .note-columns {display:flex;}
       :root[float-compact] #float-detail textarea {flex:1;}
       #float-window-menu {position:fixed;inset:auto;margin:0;background:#151f32;border:1px solid #425574;border-radius:10px;padding:4px;}
-      #float-window-menu button {padding:8px 12px;background:none;border:none;border-radius:6px;font:13px system-ui;color:#edf4ff;cursor:pointer;}
+      #float-window-menu button:not([hidden]) {display:block;text-align:left;width:100%;padding:8px 12px;background:none;border:none;border-radius:6px;font:13px system-ui;color:#edf4ff;cursor:pointer;}
       #float-window-menu button:is(:hover,:focus-visible) {background:#293952;}
       #float-tools,#float-switch {display:flex;align-items:center;align-self:center;flex:none;}
       #float-tools {flex-shrink:1;min-width:0;overflow-x:auto;scrollbar-width:thin;}
@@ -1001,7 +1060,9 @@
     separate.id="float-window-menu";separate.popover="auto";
     separate.append(doc.createElement("button"));
     separate.firstChild.textContent="Open in new Float window";
-    separate.ontoggle=()=>{if(!separate.matches(":popover-open"))separate.firstChild.onclick=null;};
+    separate.append(doc.createElement("button"));
+    separate.lastChild.textContent="Copy image";
+    separate.ontoggle=()=>{if(!separate.matches(":popover-open"))for(const b of separate.children)b.onclick=null;};
     doc.documentElement.append(sheet,style,separate);
     const nav=doc.getElementById("nav-bar");
     const grip=doc.createElement("span");
@@ -1188,7 +1249,7 @@
       const inCanvas=onBoard&&!viewing?.item;
       page.setAttribute("aria-pressed",String(!inCanvas));
       canvas.setAttribute("aria-pressed",String(inCanvas));
-      canvas.title="Show canvas · "+(currentView().flow?.name||"Selection");
+      canvas.title="Show canvas · "+(currentView().group?.name||currentView().flow?.name||"Selection");
     }
     function detach(){
       if(!cleanup)return;
@@ -1341,6 +1402,13 @@
       };
       render();
     }
+    // Roll-up hides the content with CSS. Gecko still sees a visible native
+    // window, so explicitly give its pages normal background-tab behavior.
+    function updateVisibility(){
+      if(onBoard)cleanup?.visibility();
+      else if(!gb.selectedTab?.pictureinpicture)m.webPanels.activate(gb.selectedBrowser,contentVisible(doc));
+    }
+    doc.addEventListener("visibilitychange",updateVisibility);
     // Roll up the native window without detaching its page, editor or camera.
     let expanded=null;
     const roll=control("float-roll","","Roll up",()=>{
@@ -1359,8 +1427,9 @@
       // Gecko applies the previous native minimum on the first resize.
       // Correct the measured client area once the new constraints have landed.
       w.requestAnimationFrame(()=>w.requestAnimationFrame(()=>{
-        if(!w.closed&&expanded===saved&&Math.abs(w.innerHeight-height)>1)
-          w.resizeTo(width,height+frame);
+        if(w.closed||expanded!==saved)return;
+        if(Math.abs(w.innerHeight-height)>1)w.resizeTo(width,height+frame);
+        updateVisibility();
       }));
     });
     function pageTitle(){
@@ -1390,6 +1459,7 @@
       w.resizeTo(expanded.width,expanded.height);
       expanded=null;
       setRollIcon(false);
+      updateVisibility();
       return true;
     };
     control("float-close","","Close Float",()=>w.BrowserCommands.tryToCloseWindow());
@@ -1455,6 +1525,7 @@
     }):null;
     const update=()=>{
       const borrowed=session?.owned.has(gb.selectedTab);
+      if(!onBoard&&!contentVisible(doc))updateVisibility();
       keep.textContent=borrowed?"Return":spec&&!spec.external?"Keep copy":"Keep";
       keep.title=borrowed?"Return live page to Kivo":"Keep in current flow";
       keep.setAttribute("aria-label",keep.title);

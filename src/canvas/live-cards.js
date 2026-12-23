@@ -1,6 +1,11 @@
 // Live panels retain their original Firefox tab, browser and document.
 (() => {
-  const altName=Services.appinfo.OS==="Darwin"?"⌥ Option":"Alt";
+  const { panLimits, limitPanBatch, paneBounds } =
+    ChromeUtils.importESModule("chrome://browser/content/CanvasGeometry.sys.mjs");
+  const { currentInputBrowser, registerCardInput } =
+    ChromeUtils.importESModule("chrome://browser/content/CardInputParent.sys.mjs");
+  const mac=Services.appinfo.OS==="Darwin";
+  const altName=mac?"⌥ Option":"Alt";
   const deck = gBrowser.tabpanels;
   const model = window.CardFlows;
   const panels = new Map(), widths = model.widths;
@@ -36,6 +41,7 @@
     if(model.ready)previousViews.set(model.activeSpace(),model.camera());
   };
   function previousView(){
+    if(model.cardGroups.exit())return;
     const saved=previousViews.get(model.activeSpace());
     if(!saved)return;
     model.rememberView();
@@ -95,6 +101,11 @@
   // Each window owns its camera and controls. Both render the same Gecko
   // panels, in canvas units, and use the same cutoff for live content.
   const web=model.webPanels={
+    // Content transitions follow the camera. Only label density depends on size.
+    noteMode(zoom, full) {
+      if (full || zoom >= .48) return "readable";
+      return zoom >= .20 ? "excerpt" : "summary";
+    },
     liveAt:zoom=>zoom>=.35,
     intersects(x,y,w,h,left,top,width,height,buffer=0){
       return x+w>left-buffer && x<left+width+buffer && y+h>top-buffer && y<top+height+buffer;
@@ -147,7 +158,10 @@
     flow.collapsed=!flow.collapsed;
     model.save();
   };
-  function align(t,forceFit=false,alignOnly=false) {
+  function align(t,forceFit=false,alignOnly=false,fromStack=false) {
+    const sidebarOnly=model.cardGroups.pinHidden(t);
+    const previous=sidebarOnly&&canvas?model.camera():null;
+    if(!fromStack&&!sidebarOnly)model.cardGroups.reveal(t);
     model.returnLivePage?.(t);
     if(gesture)endGesture();
     if(canvas && model.ready && !startup)model.rememberView();
@@ -156,7 +170,8 @@
     gBrowser.selectedTab=t;
     alignTab=t;
     canvas=null;
-    fitRequest={tab:t,forceFit,alignOnly};
+    if(previous)returnView={t,canvas:previous};
+    fitRequest={tab:t,forceFit:sidebarOnly||forceFit,alignOnly:!sidebarOnly&&alignOnly};
     t.linkedBrowser.focus();
     schedule();
   }
@@ -260,6 +275,7 @@
     if (draft && draft.tab!==e.target) draft=null;
     if (choices.matches(":popover-open")) choices.hidePopover();
   });
+  gBrowser.tabContainer.addEventListener("TabBrowserDiscarded",e=>discardParked(e.target));
   gBrowser.tabContainer.addEventListener("TabClose",e=>{
     if (draft?.tab===e.target || draft?.previous===e.target) draft=null;
   });
@@ -714,7 +730,7 @@
     entry.frame.width=0;
   }
   function parkFrame(tab,item) {
-    if (!item.frame || !canvas || tab.closing || framePixels>maxWarmPixels ||
+    if (!item.frame || !canvas || tab.closing ||
         performance.now()>=item.until || previewKey(tab)!==item.frameKey) return;
     unmountFrame(item);
     clearTimeout(item.expiry);
@@ -760,7 +776,7 @@
   function releaseFrames() {
     pendingFrames.clear();
     for (const item of panels.values()) {
-      if (framePixels>maxWarmPixels || performance.now()>item.until) dropFrame(item);
+      if (performance.now()>item.until) dropFrame(item);
       else unmountFrame(item);
     }
   }
@@ -788,8 +804,10 @@
       if (!bitmap) return;
       try {
         if (item.request!==request || !dense() || eligible(tab)!==key) return;
-        if (!panning() && (document.hidden || !available() ||
-            framePixels+bitmap.width*bitmap.height>maxWarmPixels)) return;
+        // Other captures can finish while drawSnapshot is pending. Apply the
+        // same budget at commit time during a drag and during idle preparation.
+        if (framePixels+bitmap.width*bitmap.height>maxWarmPixels ||
+            (!panning() && (document.hidden || !available()))) return;
         const frame=web.frame(document,bitmap);
         frame.className="pan-frame";
         item.frame=frame;
@@ -854,7 +872,7 @@
     else prepareFrames();
   };
   function pumpFrames() {
-    while (captures<3 && pendingFrames.size && panning()) {
+    while (captures<3 && pendingFrames.size && framePixels<maxWarmPixels && panning()) {
       const [item,tab]=pendingFrames.entries().next().value;
       pendingFrames.delete(item);
       const key=eligible(tab);
@@ -924,15 +942,86 @@
     next.linkedBrowser.focus();
     schedule();
   }
+  // Project only visible web cards. Keep a wider buffer for mounted
+  // panels during panning to avoid repeatedly detaching live browsers.
+  function projectBoard(rects, { active, creating, list, width, height, zoom, positions, target }) {
+    const viewWidth = width / zoom;
+    const viewHeight = height / zoom;
+    canvasCardCount = rects.length;
+    const current = creating && rects.find(box => box.t === active);
+    if (current) {
+      canvas.x = current.x + (current.w - viewWidth) / 2;
+      canvas.y = current.y + (current.h - viewHeight) / 2;
+    }
+
+    const notes = model.noteBoxes().filter(note => !model.cardGroups.hidden(note));
+    const bounds = rects.concat(notes, model.cardGroups.frames);
+    const limits = panLimits(bounds, viewWidth, viewHeight, Math.min(160, width / 3));
+    if (bounds.length) constrain(limits);
+    camera = canvas.x;
+
+    // At full size a small margin around an aligned page can activate
+    // entire adjacent rows. Reserve overscan for the zoomed-out canvas.
+    // Keep existing panels nearby on reversals in either mode.
+    const moving = panning();
+    const pad = moving && dense() ? 120 / zoom : 0;
+    const retain = moving ? Math.max(pad, Math.min(viewWidth, viewHeight) / 2) : 0;
+    if (moving) {
+      batch = {
+        ...limits, x: camera, y: canvas.y, zoom,
+        minX: -Infinity, maxX: Infinity, minY: -Infinity, maxY: Infinity
+      };
+    }
+    for (const box of rects) {
+      const { t, x, y, w, h, i } = box;
+      const buffer = panels.has(t) ? retain : pad;
+      if (web.intersects(x, y, w, h, camera, canvas.y, viewWidth, viewHeight, buffer)) {
+        positions.set(t, { x, y: y - canvas.y, i, w, other: !list.includes(t) });
+        target.add(t);
+      } else if (batch) {
+        limitPanBatch(batch, box, viewWidth, viewHeight, pad);
+      }
+    }
+  }
+
+  // Move the same switch between the page, note and canvas headers so
+  // it retains its handlers and there is only one pair of pressed states.
+  function updateViewSwitch({ active, target, zoom, pageView, show, overview }) {
+    const current = panels.get(active);
+    const inline = current && target.has(active) && !current.bar.hidden && zoom === 1 &&
+      Math.abs(current.x) < 1 && Math.abs(current.box.y) < 1;
+    const aligned = !!inline && !pageView && !itemFocus && !overview && !model.peek;
+    deck.toggleAttribute("data-aligned-canvas", aligned);
+    viewSwitch.hidden = !show || !!overview || !!model.peek;
+
+    const itemHeader = itemFocus?.maximized &&
+      surface.querySelector("#canvas-notes .canvas-note[data-full]:not([data-plain]) > header");
+    if (itemHeader) {
+      if (viewSwitch.parentNode !== itemHeader) itemHeader.append(viewSwitch);
+    } else if (inline && pageView && !itemFocus && !model.group(active)) {
+      if (viewSwitch.parentNode !== current.bar) current.close.before(viewSwitch);
+    } else if (viewSwitch.parentNode !== surface) {
+      surface.append(viewSwitch);
+    }
+    const fitted = pageView || !!itemFocus?.maximized;
+    pageButton.setAttribute("aria-pressed", String(fitted));
+    canvasButton.setAttribute("aria-pressed", String(!fitted));
+  }
+
   function layout() {
     const began=model.diagnostics?performance.now():0;
     batch=null;
     deck.style.removeProperty("translate");
-    if (!model.ready) return;
+    if (!model.ready || model.waitingForStorage?.()) return;
+    // Gecko can briefly collapse the deck during restore. Clamping a
+    // camera against that empty viewport permanently moves the user's view.
+    // The deck's ResizeObserver schedules layout when it has a size again.
+    const width=deck.clientWidth, height=deck.clientHeight;
+    if (!width || !height) return;
     const list = tabs(), active = gBrowser.selectedTab;
     const flow=model.find(active);
     if (!flow) return;
-    const index = list.indexOf(active), width = deck.clientWidth;
+    const index = list.indexOf(active);
     const nav = motion;
     motion = null;
     if (!nav?.vertical && active !== prior) verticalColumn = null;
@@ -940,13 +1029,13 @@
     const easeLayout=easeNext && !overview && !nav && !drag && !panning() && lastWidth===width;
     easeNext=false;
     if (nav || !usable(active) || document.fullscreenElement) canvas=null;
-    const show = index>=0 && usable(active) && width > 0 &&
+    const show = index>=0 && usable(active) &&
       !document.fullscreenElement && !document.documentElement.hasAttribute("inDOMFullscreen");
     const creating=show && model.fresh.delete(active);
     if (!show || (canvas && !model.activeSpace().free) || creating || (drag && !drag.right) || wheelFocus?.tab!==active) wheelFocus=null;
     // Restore focus once the database has supplied the actual card dimensions.
     // A panned or zoomed canvas is an independent view, not a focus request.
-    if (startup && model.storageReady && show && deck.clientHeight && !overview) {
+    if (startup && model.storageReady && show && !overview) {
       startup=false;
       const pos=model.coordinates.get(active);
       const fitted=model.activeSpace().fittedPage;
@@ -969,6 +1058,9 @@
       fitRequest=null;
     }
     const maximized=!!wheelFocus?.maximized;
+    // A new tab normally opens straight into Page. Resolve its position now
+    // so a restart before the first Canvas visit keeps the same placement.
+    if(creating&&maximized&&model.activeSpace().free&&!model.coordinates.has(active))model.board();
     const freeBoxes=show && model.activeSpace().free && !maximized?
       model.board():null;
     if (freeBoxes && (!canvas || alignTab===active)) {
@@ -996,9 +1088,12 @@
     }
     const target = new Set();
     const zoom=canvas?.zoom??1, viewWidth=width/zoom;
-    const height=deck.clientHeight;
     if (deck.style.getPropertyValue("--canvas-scale")!==String(zoom)) deck.style.setProperty("--canvas-scale",zoom);
-    if(itemFocus && (!focusedItem() || creating || !model.noteBoxes().includes(itemFocus.item))) itemFocus=null;
+    const stack=itemFocus?.item.g;
+    if(itemFocus && (!focusedItem() || creating || (stack
+      ? !stack.fold || model.cardGroups.focused || !model.cardGroups.boxes(stack).length
+      : !model.noteBoxes().includes(itemFocus.item)))) itemFocus=null;
+    const fullGroup=itemFocus?.maximized&&stack;
     const message=itemFocus?"100%   "+altName+(itemFocus.maximized?"+scroll down to restore":"+scroll up to fit window"):wheelFocus?(maximized?"100%   "+altName+"+scroll down to restore":"100%   "+altName+"+scroll up to fit window"):
       Math.round(zoom*100)+"%"+(zoom===minimum && zoomToFlows() ? "   "+altName+"+scroll again for Flows" :
       zoom===1 ? "   "+altName+"+scroll up to align" : "");
@@ -1007,44 +1102,11 @@
       updateHint(Math.round(w)+" × "+Math.round(h)+" px");
     } else updateHint(show && (canvas || wheelFocus) ? message : "");
     // Connections need offscreen geometry, even when we skip those browser panels.
-    const boardRects=show && canvas ? freeBoxes??model.board() : null;
+    const rawBoard=show && canvas ? freeBoxes??model.board() : null;
+    const projected=model.cardGroups.project(rawBoard||[],!!rawBoard&&!overview&&!maximized&&(!itemFocus?.maximized||fullGroup));
+    const boardRects=rawBoard?projected:null;
     if (boardRects) {
-      const viewHeight=height/zoom;
-      const rects=boardRects;
-      canvasCardCount=rects.length;
-      const a=rects.find(b=>b.t===active);
-      if (creating && a) {
-        canvas.x=a.x+(a.w-viewWidth)/2;
-        canvas.y=a.y+(a.h-viewHeight)/2;
-      }
-      const margin=Math.min(160,width/3);
-      const bounds=rects.concat(model.noteBoxes());
-      const limits={
-        left:Math.min(...bounds.map(b=>b.x))+margin-viewWidth,
-        right:Math.max(...bounds.map(b=>b.x+b.w))-margin,
-        top:Math.min(...bounds.map(b=>b.y))+margin-viewHeight,
-        bottom:Math.max(...bounds.map(b=>b.y+b.h))-margin
-      };
-      if (rects.length) constrain(limits);
-      camera=canvas.x;
-      const pad=panning()?120/zoom:0;
-      const retain=pad?Math.max(pad,Math.min(viewWidth,viewHeight)/2):0;
-      if (pad) batch={...limits,x:camera,y:canvas.y,zoom,
-        minX:-Infinity,maxX:Infinity,minY:-Infinity,maxY:Infinity};
-      // Keep the compositor-only pan path. For each omitted rectangle one
-      // separating axis is sufficient to bound the next layout-free movement.
-      for (const {t,x,y,w,h,i} of rects) {
-        const buffer=panels.has(t)?retain:pad;
-        if (web.intersects(x,y,w,h,camera,canvas.y,viewWidth,viewHeight,buffer)) {
-          positions.set(t,{x,y:y-canvas.y,i,w,other:!list.includes(t)});
-          target.add(t);
-        } else if (batch) {
-          if (y+h<=canvas.y-pad) batch.minY=Math.max(batch.minY,y+h);
-          else if (y>=canvas.y+viewHeight+pad) batch.maxY=Math.min(batch.maxY,y-viewHeight);
-          else if (x+w<=camera-pad) batch.minX=Math.max(batch.minX,x+w);
-          else batch.maxX=Math.min(batch.maxX,x-viewWidth);
-        }
-      }
+      projectBoard(boardRects, { active, creating, list, width, height, zoom, positions, target });
     } else if (show) {
       const a=positions.get(active);
       const anchored=flow.last===active && Number.isFinite(flow.offset);
@@ -1116,11 +1178,13 @@
           // Mixed group, e.g. one pane is still playing audio.
           if (!page.hasAttribute("pending") || (pages.includes(active) && !model.sleepingPane.has(page))) continue;
           const p=positions.get(t),g=model.group(t);
-          const weight=tab=>g.weights.get(tab)??1;
-          const unit=(p.w-model.gap)/pages.reduce((sum,tab)=>sum+weight(tab),0);
-          const left=pages.slice(0,pages.indexOf(page)).reduce((sum,tab)=>sum+weight(tab),0)*unit;
+          const pane = paneBounds(p.w - model.gap, pages, page, g.weights, false);
           sleeping.add(page);
-          showSleeper(page,{x:p.x+left,w:unit*weight(page)+model.gap,y:(p.y??0)+37},zoom,cardHeight(t,height)-37);
+          showSleeper(page, {
+            x: p.x + pane.left,
+            w: pane.width + model.gap,
+            y: (p.y ?? 0) + 37
+          }, zoom, cardHeight(t, height) - 37);
         }
       }
     }
@@ -1143,7 +1207,8 @@
     model.showSelection(onCanvas);
     handButton.hidden=!onCanvas;
     if(!onCanvas && (handTool || spaceHeld))setHand(false,false);
-    model.drawNotes(covered?null:noteView,itemFocus);
+    model.drawNotes(covered||fullGroup?null:noteView,itemFocus);
+    model.cardGroups.draw(onCanvas||fullGroup&&!model.peek?noteView:null,fullGroup);
     sleepLayer.style.removeProperty("translate");
     model.drawLines(!show || maximized || itemFocus?.maximized ? [] : noteView ? boardRects.map(({t,x,y,w,h})=>
       [t,{x:(x-camera)*zoom,y:(y-canvas.y)*zoom,w:w*zoom,h:h*zoom}]) : logical.map(t=>{
@@ -1190,12 +1255,9 @@
       item.box={x,y,w:p.w,zoom};
       const group=model.group(t);
       const pages=group?.pages.filter(occupies);
-      const slot=pages?.indexOf(t)??0, count=pages?.length??1;
-      const weight=page=>group.weights.get(page)??1;
-      const sum=pages?.reduce((n,page)=>n+weight(page),0)??1;
-      const before=pages?.slice(0,slot).reduce((n,page)=>n+weight(page),0)??0;
-      const left=Math.round((p.w-model.gap)*before/sum);
-      const end=Math.round((p.w-model.gap)*(before+(group?weight(t):1))/sum);
+      const innerWidth = p.w - model.gap;
+      const pane = group ? paneBounds(innerWidth, pages, t, group.weights, true) : null;
+      const slot = pane?.slot ?? 0;
       const h=maximized && model.representative(t)===active?height:cardHeight(t,height);
 
       const secondary=!!group && (usable(group.active)?group.active:pages.find(usable))!==t;
@@ -1204,14 +1266,14 @@
         if (item.height!==h && edge.hasAttribute("role")) edge.setAttribute("aria-valuenow",h);
       }
       item.height=h;
-      const geometry=[p.w,h,zoom,window.devicePixelRatio,t.linkedBrowser.fullZoom,model.gap,count,end-left].join("/");
+      const geometry=[p.w,h,zoom,window.devicePixelRatio,t.linkedBrowser.fullZoom,model.gap,pages?.length ?? 1,pane?.width ?? Math.round(innerWidth)].join("/");
       item.divider.toggleAttribute("hidden",slot<=0);
-      if (slot>0) item.divider.setAttribute("aria-valuenow",Math.round(100*before/sum));
+      if (slot>0) item.divider.setAttribute("aria-valuenow", pane.percent);
       if (group || panel.hasAttribute("data-pane")) {
         panel.toggleAttribute("data-pane",!!group);
         panel.toggleAttribute("data-secondary",slot>0);
-        panel.style.setProperty("--pane-left",left+"px");
-        panel.style.setProperty("--pane-right",Math.round(p.w-model.gap-end)+"px");
+        panel.style.setProperty("--pane-left", (pane?.left ?? 0) + "px");
+        panel.style.setProperty("--pane-right", (pane?.right ?? 0) + "px");
       }
       bar.toggleAttribute("hidden",secondary);
       grip.toggleAttribute("hidden",secondary);
@@ -1243,20 +1305,7 @@
       if (moving) slide(item,dx,dy,0,0);
       else if (item.anim?.playState==="finished" || drag || hand || remote || overview) item.anim?.cancel();
     }
-    const current=panels.get(active);
-    const inline=current && target.has(active) && !current.bar.hidden && zoom===1 &&
-      Math.abs(current.x)<1 && Math.abs(current.box.y)<1;
-    deck.toggleAttribute("data-aligned-canvas",!!inline && !pageView && !itemFocus && !overview && !model.peek);
-    viewSwitch.hidden=!show || !!overview || !!model.peek;
-    const itemHeader=itemFocus?.maximized && surface.querySelector("#canvas-notes .canvas-note[data-full]:not([data-plain]) > header");
-    if (itemHeader) {
-      if(viewSwitch.parentNode!==itemHeader)itemHeader.append(viewSwitch);
-    } else if (inline && pageView && !itemFocus && !model.group(active)) {
-      if (viewSwitch.parentNode!==current.bar) current.close.before(viewSwitch);
-    } else if (viewSwitch.parentNode!==surface) surface.append(viewSwitch);
-    const fitted=pageView || !!itemFocus?.maximized;
-    pageButton.setAttribute("aria-pressed",String(fitted));
-    canvasButton.setAttribute("aria-pressed",String(!fitted));
+    updateViewSwitch({ active, target, zoom, pageView, show, overview });
     if (keep.length) timer=setTimeout(()=>{
       gBrowser.cardBrowsers=[...target].map(t=>t.linkedBrowser);
       for (const t of keep) detach(t,panels.get(t));
@@ -1319,13 +1368,13 @@
     if (!needsLayout && batch && panning() && canvas?.zoom===batch.zoom) {
       constrain(batch);
       const dx=batch.x-canvas.x, dy=batch.y-canvas.y;
-      if (canvas.x>batch.minX && canvas.x<batch.maxX &&
-          canvas.y>batch.minY && canvas.y<batch.maxY) {
+      if (canvas.x>=batch.minX && canvas.x<=batch.maxX &&
+          canvas.y>=batch.minY && canvas.y<=batch.maxY) {
         const offset=dx*batch.zoom+"px "+dy*batch.zoom+"px";
         deck.style.translate=offset;
         positionGrid(canvas.x,canvas.y,batch.zoom);
         model.panLines(offset);
-        model.panNotes(offset);
+        model.panNotes(offset);model.cardGroups.pan(offset);
         if (sleepers.size) sleepLayer.style.translate=offset;
         model.diagnostics?.move();
         return;
@@ -1434,16 +1483,19 @@
     endEditing();
     const t=gBrowser.selectedTab;
     const item=focusedItem()?.item;
-    const box=item || model.board().find(b=>b.t===t);
+    const box=item || (model.cardGroups.pinHidden(t)?model.cardGroups.pinnedFrame():
+      model.board().find(b=>b.t===t));
     if (!box) return;
     const zoom=.35;
-    const next=!item && returnView?.t===t ? returnView.canvas : {
+    const saved=returnView?.t===(item||t)?returnView:null;
+    const next=saved?saved.canvas:{
       zoom,x:box.x+(box.w-deck.clientWidth/zoom)/2,
       y:box.y+(box.h-deck.clientHeight/zoom)/2
     };
     returnView=null;
     beginTransition();
     model.restoreCamera(next);
+    if(saved?.group?.g.fold)focusItem(saved.group,0,0,true);
   };
   const canvasButton=button(viewSwitch,"Canvas","Show canvas",model.showLibraryCanvas);
   gBrowser.tabContainer.addEventListener("TabSelect",()=>{returnView=null;});
@@ -1502,17 +1554,6 @@
     if (!compact) hideCaption(node);
     if (node.title!==(compact?"":label)) node.title=compact?"":label;
     node.toggleAttribute("data-tiny",p.w*zoom<56 || h*zoom<48);
-    const cached=!small && !asleep && model.recentPreview(tab);
-    if (cached && node.photo!==cached) {
-      const preview=node.querySelector("canvas")||model.el(node,"canvas");
-      preview.width=320;
-      preview.height=Math.round(320*cached.height/cached.width);
-      preview.getContext("2d").drawImage(cached,0,0,320,preview.height);
-      node.photo=cached;
-    } else if (!cached && node.photo) {
-      node.querySelector("canvas")?.remove();
-      node.photo=null;
-    }
     // Map tiles are rendered at screen scale. Scale the layout inset too,
     // so the visible edge stays aligned with notes across the thumbnail cutoff.
     const inset=Math.floor(model.gap/2);
@@ -1562,17 +1603,78 @@
     schedule();
   };
   const minimum=model.minimumZoom=.05;
+  function preciseScroll(e) {
+    return e.deltaMode === 0 && (e.deltaX !== 0 || Math.abs(e.deltaY) < 60);
+  }
+
   // Both windows use the same world-space camera. The window owns its
   // gesture clock and decides which document receives the resulting action.
   model.canvasInput={
-    pan(e,gesture){
-      const mode=Services.prefs.getStringPref("cardbrowser.canvasScrolling","auto");
-      const precise=e.deltaMode===0 && (gesture==="pan" || e.deltaX!==0 || Math.abs(e.deltaY)<60);
-      return mode==="pan" || (mode!=="zoom" && precise);
+    // Each window supplies hit testing. A null result leaves the event native.
+    wheelIntent(e, { hand, gesture, background, header, scrollable, allowPan = true }) {
+      // Gecko adapts wheel deltas for legacy listeners. Read deltaMode first.
+      const pixels = e.deltaMode === 0;
+      // On Mac, Control can accompany a physical wheel as well as a pinch.
+      // Only claim it on canvas-owned surfaces or with Option over a page.
+      // Smooth-scroll drivers can emit a one-pixel Option notch or a long
+      // series of integer Control deltas. Native pinch deltas are fractional.
+      const notch = mac && pixels && !e.shiftKey && !e.deltaX && !!e.deltaY &&
+        Math.abs(e.deltaY)<60 && Number.isInteger(e.deltaY) && (e.ctrlKey || e.altKey);
+      const controlZoom = mac && e.ctrlKey && (notch || !preciseScroll(e));
+      const pinch = pixels && e.ctrlKey && !controlZoom;
+      const explicit = e.altKey || hand;
+      const owns = !!(explicit || background || header || gesture);
+      if (e.metaKey || (e.ctrlKey && ((!pinch && !controlZoom) || !owns || e.shiftKey))) return null;
+      if (scrollable && !explicit && !pinch) return null;
+
+      let pan = false;
+      if (allowPan && owns && !e.ctrlKey && !e.shiftKey) {
+        const mode = Services.prefs.getStringPref("cardbrowser.canvasScrolling", "auto");
+        const precise = preciseScroll(e) || (pixels && gesture === "pan");
+        pan = mode === "pan" || (mode !== "zoom" && precise && !notch);
+      }
+      const magnify = !pan && !e.shiftKey && !!(explicit || background || pinch || controlZoom);
+      return { pixels, pinch, explicit, pan, magnify, owns, notch };
+    },
+    // null keeps the native delta. Zero consumes a Control-wheel tail.
+    // Each window owns its clock so input cannot leak between canvases.
+    wheelTicks(clock,e,intent,now=performance.now()){
+      if(!intent.notch||intent.pan){clock.burst=null;return null;}
+      const direction=Math.sign(e.deltaY),size=Math.abs(e.deltaY);
+      const last=clock.burst;
+      if(!e.ctrlKey){
+        // Option sends a single pixel per isolated click. A fast turn
+        // instead produces a smooth ramp at 8–17 ms intervals. Count
+        // every delta in that stream, with 24 pixels per extra step.
+        clock.burst={direction,at:now,ctrl:false};
+        if(last && !last.ctrl && last.direction===direction && now-last.at<25){
+          return Math.min(1,size/24);
+        }
+        return 1;
+      }
+      if(last && now-last.at<50 && last.direction===direction &&
+         last.alt===e.altKey && last.ctrl===e.ctrlKey){
+        // A renewed push or sustained scrolling can start a new notch
+        // without an idle gap. Ignore +/-1 rounding in a decaying tail.
+        const renewed=size>last.size+1 || (now-last.start>=180 && size>=last.peak);
+        last.at=now;
+        last.size=size;
+        last.peak=Math.max(last.peak,size);
+        if(!renewed)return 0;
+      }
+      clock.burst={direction,at:now,start:now,size,peak:size,alt:e.altKey,ctrl:e.ctrlKey};
+      return 1;
     },
     unit(e,width){return e.deltaMode===1?32:e.deltaMode===2?width:1;},
-    wheelDelta(e,delta,pinch){
-      if(pinch || (!e.deltaMode && (e.deltaX || Math.abs(e.deltaY)<60)))return delta;
+    wheelDelta(e,delta,pinch,ticks=null){
+      if(ticks!==null)delta=Math.sign(delta)*96*ticks;
+      // A single accelerated Mac wheel event can span hundreds of pixels.
+      // Bound zoom per event before applying the configured mouse speed.
+      if(mac){
+        const limit=pinch?20:100;
+        delta=Math.max(-limit,Math.min(limit,delta));
+      }
+      if(pinch || (ticks===null && preciseScroll(e)))return delta;
       return delta*Math.min(200,Math.max(25,Services.prefs.getIntPref("cardbrowser.wheelStep",50)))/100;
     },
     aligned(box){return {x:box.x,y:box.y,zoom:1};},
@@ -1666,16 +1768,20 @@
     return null;
   };
   surface.addEventListener("pointerdown",e=>{
-    if (!available() || drag || hand || e.button>1 || !e.isPrimary || model.placing() || model.movingNote) return;
+    // Gecko can report a Mac Control-click as a secondary button press.
+    const controlOption=mac && e.ctrlKey && e.altKey;
+    if (!available() || drag || hand || (e.button>1 && !(controlOption && e.button===2)) ||
+        !e.isPrimary || model.placing() || model.movingNote) return;
     if (e.target.closest?.(".card-grip,.note-grip,.wire-port,button:not(.card-site,.sleep-card),#pins-sidebar")) return;
-    const page=(e.altKey || e.button===1 || model.handActive()) && !e.shiftKey && !e.metaKey && !e.ctrlKey;
+    const page=(e.altKey || e.button===1 || model.handActive()) && !e.shiftKey && !e.metaKey &&
+      (!e.ctrlKey || controlOption);
     if (!page) return;
     const start=origin();
     const note=e.target.closest?.(".canvas-note");
     if(e.button===1 || model.handActive() || note){
       e.preventDefault();e.stopPropagation();
     }
-    hand={id:e.pointerId,mask:e.button===1?4:1,x:e.clientX,y:e.clientY,left:start.x,top:start.y,zoom:start.zoom??1,page,note,moved:false};
+    hand={id:e.pointerId,mask:e.button===1?4:controlOption?3:1,x:e.clientX,y:e.clientY,left:start.x,top:start.y,zoom:start.zoom??1,page,note,moved:false};
   },true);
   surface.addEventListener("mousedown",e=>{
     // Focusing another remote browser during an Alt press can transfer
@@ -1715,6 +1821,7 @@
     if (model.activeSpace().free) {
       let distance=Infinity,nearest;
       for (const b of model.board()) {
+        if(model.cardGroups.hidden(b.t))continue;
         const x=b.x+b.w/2-halfWidth,y=b.y+b.h/2-halfHeight;
         const d=Math.hypot(x-canvas.x,y-canvas.y);
         if (d<distance) {distance=d;nearest={x,y};}
@@ -1765,6 +1872,8 @@
   const clock={out:-Infinity,in:-Infinity};
   let lastWheel=-Infinity,pageScrollUntil=0;
   function setFitted(fit) {
+    // A sidebar-only pin has no aligned card to restore on the canvas.
+    if(!fit&&model.cardGroups.pinHidden(wheelFocus.tab))return model.showLibraryCanvas();
     canvas=null;
     wheelFocus.maximized=fit;
     beginTransition();
@@ -1773,13 +1882,29 @@
     schedule();
   }
   function focusItem(item,x,y,maximized){
-    model.selectCanvasItem(item);
+    if(!item.g)model.selectCanvasItem(item);
     model.restoreCamera(model.canvasInput.aligned(item));
     itemFocus={item,camera:canvas,x,y,maximized};
     model.diagnostics?.event(maximized?"card-maximize":"card-align");
   }
+  model.openGroup=(g,frame)=>{
+    const r=frame||model.cardGroups.frames.find(r=>r.g===g&&r.fold);
+    if(r){model.rememberView();if(g.space)returnView={t:r,canvas:model.camera()};focusItem(r,0,0,true);}
+  };
+  model.openGroupMember=b=>{
+    const previous=model.camera(),group=focusedItem()?.item.g?focusedItem().item:null;
+    if(b.item){model.rememberView();focusItem(b.t,0,0,true);}
+    else align(b.t,true,false,true);
+    returnView={t:b.t,canvas:previous,group};
+  };
   function zoomPastFull(e) {
     const {clientX:x,clientY:y}=e;
+    const stack=e.target.closest?.(".cg-frame[data-fold]");
+    if(stack){
+      const r=model.cardGroups.frames.find(r=>r.g===stack.group&&r.fold);
+      if(r)focusItem(r,x,y,focusedItem()?.item.g===r.g);
+      return;
+    }
     const note=e.target.closest?.(".canvas-note");
     const focus=focusedItem();
     if(focus && (note?.note===focus.item || model.canvasInput.sameTarget(focus,x,y)))
@@ -1818,27 +1943,32 @@
       }
     }
     if (e.target.closest?.("#pins-sidebar")) return;
-    if (model.movingNote || model.placing() || hand || remote?.moved || drag || e.metaKey || (!leavingFly && !available())) return;
-    // Read deltaMode before deltaX/Y: Gecko adapts deltas for legacy listeners.
-    // Precision scrolling includes the OS momentum tail. Never synthesize a
-    // second fling. Keep the canvas as the hit target until input settles.
-    const pixels=e.deltaMode===0;
-    const pinch=pixels && e.ctrlKey;
+    if (model.movingNote || model.placing() || hand || remote?.moved || drag || (!leavingFly && !available())) return;
     const target=e.target;
     const background=target===deck || target===surface || target===shield ||
-      target.closest?.(".sleep-card,#canvas-notes [data-overview] .canvas-note");
+      target.closest?.(".cg-frame[data-fold],.sleep-card,#canvas-notes [data-overview] .canvas-note");
     const header=target.closest?.(".card-strip,.canvas-note header");
-    const explicit=e.altKey || model.handActive();
-    const owns=!!(explicit || background || header || gesture);
-    if(e.ctrlKey && (!pinch || !owns || e.shiftKey))return;
+    const intent = model.canvasInput.wheelIntent(e, {
+      hand: model.handActive(),
+      gesture,
+      background,
+      header,
+      scrollable: target.closest?.(".cg-list"),
+      allowPan: !leavingFly
+    });
+    if (!intent) return;
+    const { pixels, pinch, explicit, pan, magnify } = intent;
     if(!explicit && !gesture && pixels && !e.shiftKey && performance.now()<pageScrollUntil){
       // A page owns this scroll sequence even if the pointer crosses a gap.
       pageScrollUntil=performance.now()+175;
       return;
     }
+    const ticks=model.canvasInput.wheelTicks(clock,e,intent);
+    if(ticks===0){
+      e.preventDefault();e.stopPropagation();return;
+    }
     const unit=model.canvasInput.unit(e,deck.clientWidth);
-    if(model.canvasInput.pan(e,gesture) &&
-        !pinch && !e.shiftKey && owns && !leavingFly){
+    if (pan) {
       if(!e.deltaX && !e.deltaY)return;
       e.preventDefault();e.stopPropagation();
       endEditing();
@@ -1849,7 +1979,6 @@
       schedule(true);
       return;
     }
-    const magnify=!e.shiftKey && (explicit || background || (pinch && owns));
     if (!magnify && (e.altKey || (!e.shiftKey && !target.closest?.(".card-strip")))) return;
     const delta=unit*(!magnify && Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.deltaY);
     if (!delta) return;
@@ -1881,9 +2010,12 @@
       if(!pinch&&delta<0){
         const x=start.x+u/old,y=start.y+v/old;
         const hit=b=>x>=b.x&&x<b.x+b.w&&y>=b.y&&y<b.y+b.h;
-        box=model.noteBoxes().find(hit)||model.board().find(hit);
+        const stack=target.closest?.(".cg-frame[data-fold]")?.group;
+        box=(stack&&model.cardGroups.frames.find(r=>r.g===stack&&r.fold))||
+          model.noteBoxes().find(t=>!model.cardGroups.hidden(t)&&hit(t))||
+          model.board().find(b=>!model.cardGroups.hidden(b.t)&&hit(b));
       }
-      canvas=model.canvasInput.zoomAt(start,old,model.canvasInput.wheelDelta(e,delta,pinch),pinch,u,v,box,rect);
+      canvas=model.canvasInput.zoomAt(start,old,model.canvasInput.wheelDelta(e,delta,pinch,ticks),pinch,u,v,box,rect);
     } else {
       canvas={zoom:old,x:start.x+delta/old,y:start.y};
     }
@@ -1908,6 +2040,10 @@
   }
   function trackRemote(r,inFrame=false) {
     if (remote!==r || !r.moved) return;
+    if (currentInputBrowser(r.source)!==r.browser || !deck.contains(r.browser)) {
+      endRemote();
+      return;
+    }
     const point=pointerPosition();
     if (point.x!==r.point.x || point.y!==r.point.y) r.native=true;
     const dx=r.native ? point.x-r.point.x : r.dx;
@@ -1922,7 +2058,10 @@
     }
     if (!r.ending) requestAnimationFrame(()=>trackRemote(r,true));
   }
-  model.pageInput=(browser,name,data)=>{
+  model.cancelPageInput=source=>{
+    if (remote && remote.source===source) endRemote();
+  };
+  model.pageInput=(browser,name,data,source)=>{
     if (name==="pageWheel"){
       if(!gesture && deck.contains(browser))pageScrollUntil=performance.now()+190;
       return;
@@ -1937,15 +2076,16 @@
       }
       return;
     }
-    if (name==="release" && remote?.browser===browser) {
+    // Only the document that started a pan can move or finish it.
+    if (name==="release" && remote?.browser===browser && remote.source===source) {
       remote.ending=true;
       trackRemote(remote);
-      if (remote.moved) snapAfterDrag();
+      if (remote?.moved) snapAfterDrag();
       endRemote();
       return;
     }
     if (hand || drag) return;
-    if (name==="pan" && remote?.browser===browser) {
+    if (name==="pan" && remote?.browser===browser && remote.source===source) {
       model.diagnostics?.input();
       remote.dx=data.dx;
       remote.dy=data.dy;
@@ -1963,18 +2103,19 @@
     if (name==="press") {
       if(gesture)endGesture();
       endRemote();
-      remote={browser,point:pointerPosition(),...origin()};
+      remote={browser,source,point:pointerPosition(),...origin()};
     } else if (name==="wheel") {
       wheel({...data,target:browser,clientX:data.screenX-window.mozInnerScreenX,
         clientY:data.screenY-window.mozInnerScreenY,preventDefault(){},stopPropagation(){}});
     }
   };
   window.addEventListener("deactivate",endRemote);
+  gBrowser.tabContainer.addEventListener("TabBrowserDiscarded",e=>discardParked(e.target));
   gBrowser.tabContainer.addEventListener("TabClose",e=>{
     discardParked(e.target);
     if (remote?.browser===e.target.linkedBrowser) endRemote();
   });
-  ChromeUtils.importESModule("chrome://browser/content/CardInputParent.sys.mjs").registerCardInput();
+  registerCardInput();
   model.leaveCanvas=()=>{wheelFocus=null;canvas=null;schedule();};
   model.zoomFromFly=(e,tab,source)=>{
     // A new trip through Flows can land on the same zoom as the last
@@ -2023,6 +2164,7 @@
     setFitted(!wheelFocus.maximized);
   };
   window.addEventListener("keydown",e=>{
+    if (model.draggingSidebar?.()) return;
     if (document.getElementById("note-editor")?.open || model.placing() || drag || e.isComposing || e.metaKey ||
         document.querySelector("#card-options:popover-open,.card-popup:popover-open")) return;
     if (document.querySelector("#pinned-cards:popover-open,#card-destinations:popover-open,#card-group-menu:popover-open")) return;

@@ -22,6 +22,9 @@
     return values.includes(v)?v:id==="behavior"?"Always open":values[0];
   };
   let manual=false,config=false,hideTimer,openTimer;
+  // A native macOS full-screen Space keeps the user's normal sidebar layout.
+  const fullscreenAutoHide=()=>Services.appinfo.OS!=="Darwin" && window.fullScreen;
+  let fullscreen=fullscreenAutoHide(), foldedBeforeFullscreen=false;
 
   m.navigationSettings=(parent,canvas)=>{
     el(canvas,"h3","Peek");
@@ -93,7 +96,8 @@
   function prefChanged() {
     by("settings-sidebar")?.dispatchEvent(new Event("navigationchange"));
     manual=false;
-    showSide(get("behavior")==="Always open");
+    foldedBeforeFullscreen=false;
+    showSide(permanent());
     m.renderPins();
     updateHelp();
   }
@@ -233,7 +237,8 @@
     done.focus({preventScroll:true});
   };
   function mark(node) {
-    node.setAttribute("aria-current",String(node.cardTab===gBrowser.selectedTab));
+    const value=String(node.cardTab===gBrowser.selectedTab);
+    if(node.getAttribute("aria-current")!==value)node.setAttribute("aria-current",value);
   }
   function icon(tab) {
     const b=m.pinLink(tab);
@@ -398,10 +403,12 @@
     const pins=m.workspacePins();
     if (pins.length) {
       const folded=foldedPins.has(id);
-      const top=action(sidebar,"",()=>{
+      const header=el(sidebar,"div",null,"qa-heading");
+      const top=action(header,"",()=>{
         if (folded) foldedPins.delete(id);else foldedPins.add(id);
         renderSide();
       },"side-pins-heading");
+      action(header,"Manage",()=>m.cardGroups.managePins(),"qa-manage");
       el(top,"span","Pinned");
       el(top,"small",pins.length);
       top.setAttribute("aria-expanded",String(!folded));
@@ -411,6 +418,8 @@
         for (const t of pins) {
           const b=icon(t);
           m.styleFlow(b,m.find(t));
+          const group=m.cardGroups?.groupOf(t);
+          if(group)b.style.setProperty("--pin-group",group.color);
           tiles.append(b);
         }
       }
@@ -429,12 +438,16 @@
   }
   function renderSide() {
     syncWidth();
-    if (sidebar.hidden || m.draggingPin?.()) return;
+    if (sidebar.hidden || m.draggingPin?.() || m.draggingSidebar?.() || m.waitingForStorage?.()) return;
     if(m.library?.reuse(sidebar)) return;
     const scroll=sidebar.scrollTop;
     const listScroll=sidebar.querySelector(".side-list")?.scrollTop||0;
     const pinScroll=sidebar.querySelector(".pins-grid")?.scrollTop||0;
-    sidebar.replaceChildren();
+    // Keep the activity region connected. Removing a focused notice resets
+    // keyboard focus and restarts its countdown even if we reuse the node.
+    for(const child of [...sidebar.childNodes]){
+      if(child!==m.library?.activityStack)child.remove();
+    }
     const head=el(sidebar,"div",null,"side-heading");
     el(head,"strong",m.activeSpace().name);
     const cards=m.library ? m.library.render(sidebar) : m.noteSidebar(sidebar);
@@ -458,13 +471,24 @@
     syncEdge();
     renderSide();
   }
-  function permanent() {return get("behavior")==="Always open";}
+  // F11 changes the layout of this window only. Never write the temporary
+  // mode to the sidebar preference shared by other windows and Sync.
+  function permanent() {return !fullscreen && get("behavior")==="Always open";}
+  function auto() {return !permanent() && get("behavior")!=="Shortcut";}
+  window.addEventListener("fullscreen",()=>{
+    if (fullscreen===fullscreenAutoHide()) return;
+    fullscreen=fullscreenAutoHide();
+    if (get("behavior")!=="Always open") return;
+    if (fullscreen) foldedBeforeFullscreen=sidebar.hidden;
+    manual=!fullscreen && foldedBeforeFullscreen;
+    showSide(m.library?.expanded || (permanent() && !manual));
+    updateHelp();
+  });
   function syncEdge() {
     edge.hidden=!sidebar.hidden || get("behavior")==="Shortcut";
     edge.toggleAttribute("data-auto",auto());
     edge.title="Open Cards sidebar · "+m.keyLabel("sidebar");
   }
-  function auto() {return get("behavior")==="Auto-hide";}
   edge.onpointerenter=e=>{
     if (auto() && !e.buttons) openTimer=setTimeout(()=>showSide(true),140);
   };
@@ -472,7 +496,7 @@
   sidebar.onpointerenter=()=>clearTimeout(hideTimer);
   sidebar.onpointerleave=()=>{
     if (auto() && !manual && !m.library?.active) hideTimer=setTimeout(()=>{
-      if (!sidebar.matches(":hover") && !by("card-menu") && !by("connections-menu") && !by("sidebar-options") && !by("side-flow-menu") && !resize.matches(":active")) showSide(false);
+      if (!m.draggingSidebar?.() && !sidebar.matches(":hover") && !by("card-menu") && !by("connections-menu") && !by("sidebar-options") && !by("side-flow-menu") && !resize.matches(":active")) showSide(false);
     },350);
   };
   // Keep legacy favorite metadata intact for existing profiles and older clients.
@@ -482,7 +506,7 @@
     sidebar.dataset.side=edge.dataset.side=get("side");
 
     if (!manual && !m.library?.active && get("behavior")==="Shortcut") sidebar.hidden=true;
-    else if (get("behavior")==="Always open" && !manual) sidebar.hidden=false;
+    else if (permanent() && !manual) sidebar.hidden=false;
     syncEdge();
     renderSide();
   };
@@ -566,6 +590,7 @@
   };
   window.addEventListener("keydown",e=>{
     if (!m.ready || e.isComposing || by("kivo-tour")?.open) return;
+    if (e.key==="Escape" && m.draggingSidebar?.()) return;
     if (e.key==="Escape" && sidebar.contains(e.target) && !document.querySelector(".card-popup:popover-open")) {
       e.preventDefault();e.stopImmediatePropagation();
       if (!permanent()) {manual=false;showSide(false);}

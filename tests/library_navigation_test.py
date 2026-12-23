@@ -32,7 +32,13 @@ with ExitStack() as cleanup:
       window.go=command=>window.HandleAppCommandEvent({command,stopPropagation(){},preventDefault(){}});
       window.entry=key=>[...document.querySelectorAll('.kl-entry')].find(x=>x.libraryEntry.key===key);
       window.row=name=>[...document.querySelectorAll('.kl-box')].find(x=>x.querySelector('strong')?.textContent===name+'.bin');
-      window.heading=()=>q('#kivo-library h1')?.textContent;"""
+      window.heading=()=>q('#kivo-library h1')?.textContent;
+      window.openButton=box=>box?.querySelector('[title="Open file"]:not([hidden])');
+      const {Integration}=ChromeUtils.importESModule('resource://gre/modules/Integration.sys.mjs');
+      window.opened=[];
+      Integration.downloads.register(base=>Object.assign(Object.create(base),{
+        async launchDownload(d){opened.push(PathUtils.filename(d.target.path));}
+      }));"""
     with browser(root/"profile") as js:
         js(setup+"m.jumpCard(gBrowser.selectedTab)")
         wait(js,"!gBrowser.selectedTab.hasAttribute('busy') && gBrowser.selectedBrowser.currentURI.spec.endsWith('/first')")
@@ -42,13 +48,20 @@ with ExitStack() as cleanup:
         js.call("Marionette:SetContext",value="chrome")
         wait(js,"gBrowser.selectedBrowser.currentURI.spec.endsWith('/second') && !gBrowser.selectedTab.hasAttribute('busy')")
         wait(js,"gBrowser.selectedBrowser.canGoBack")
-        for name in ["keep","both","list"]:
+        for name in ["keep","both","list","open"]:
             run(js,"""const {Downloads}=ChromeUtils.importESModule('resource://gre/modules/Downloads.sys.mjs');
               const d=await Downloads.createDownload({source:SOURCE,target:TARGET});
               await (await Downloads.getList(Downloads.PUBLIC)).add(d);await d.start();"""
               .replace("SOURCE",json.dumps(base+name+".bin")).replace("TARGET",json.dumps(str(root/(name+".bin")))))
+        wait(js,"openButton(q('.kl-notice.kl-delivery'))")
+        js("""const notice=q('.kl-notice.kl-delivery');
+          window.expected=notice.querySelector('.kl-link').textContent; openButton(notice).click()""")
+        wait(js,"opened.length===1 && expected.includes(opened[0])")
         js("q('.kl-notice .kl-link').click()")
         wait(js,"heading()==='Downloads' && row('keep')")
+        wait(js,"openButton(row('keep'))")
+        js("openButton(row('keep')).click()")
+        wait(js,"opened.length===2 && opened[1]==='keep.bin'")
         assert not js("return !!q('dialog[open]')")
         js("go('Forward');go('Back')")
         wait(js,"!m.library.active")
@@ -97,6 +110,11 @@ with ExitStack() as cleanup:
     with browser(root/"profile",purge=False) as js:
         js(setup+"m.library.open('Downloads')")
         wait(js,"row('keep')?.textContent.includes('File deleted')")
+        assert not js("return !!openButton(row('keep'))")
+        wait(js,"openButton(row('open'))")
+        js("openButton(row('open')).click()")
+        wait(js,"opened.length===1 && opened[0]==='open.bin'")
+        print("PASS Open from notification, Downloads and restored history, hidden for deleted files")
         assert js("""return !row('both')&&!row('list')&&typeof window.DownloadURL==='function'&&
           !row('keep').querySelector('[title="Download again"]').hidden""")
         directory=root/"redownload"

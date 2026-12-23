@@ -11,8 +11,16 @@
     finished=true;
     clearTimeout(timeout);
     cancelAnimationFrame(frame);
+    // The browser chrome can accept input as soon as the cover stops
+    // intercepting it. A timeout or storage error is not a ready sample.
+    if (fade) performance.mark("kivo-interactive");
     if (!fade || matchMedia("(prefers-reduced-motion: reduce)").matches) {
       cover.remove();
+      // On timeout or failure draw the session even without storage.
+      if (!fade) {
+        window.CardFlows?.redrawBoard?.();
+        window.CardFlows?.refreshSidebar?.();
+      }
       return;
     }
     cover.style.pointerEvents="none";

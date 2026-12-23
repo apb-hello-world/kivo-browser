@@ -4,7 +4,7 @@
 #include <sys/file.h>
 #include <unistd.h>
 
-// Private local builds only. The queue is writable only by the installing user.
+// The queue is writable only by the installing user.
 static BOOL owned(NSString *path) {
     struct stat st;
     return !lstat(path.fileSystemRepresentation, &st) && S_ISDIR(st.st_mode)
@@ -27,6 +27,19 @@ static NSString *build(NSString *app) {
     return [NSString stringWithContentsOfFile:[app stringByAppendingPathComponent:@"Contents/Resources/kivo-build"]
                                     encoding:NSUTF8StringEncoding error:nil];
 }
+static BOOL matchingChannel(NSString *app, NSString *next, NSString *version) {
+    NSString *relative=@"Contents/Resources/update.conf";
+    NSString *path=[app stringByAppendingPathComponent:relative];
+    // Local development bundles have no update.conf.
+    if (![[NSFileManager defaultManager] fileExistsAtPath:path]) return YES;
+    NSString *installed=[NSString stringWithContentsOfFile:path encoding:NSASCIIStringEncoding error:nil];
+    NSMutableArray *fields=[[installed componentsSeparatedByString:@"|"] mutableCopy];
+    if (fields.count!=5 || ![fields[3] isEqual:build(app)]) return NO;
+    fields[3]=version;
+    NSString *candidate=[NSString stringWithContentsOfFile:[next stringByAppendingPathComponent:relative]
+                                                  encoding:NSASCIIStringEncoding error:nil];
+    return [candidate isEqual:[fields componentsJoinedByString:@"|"]];
+}
 static void apply(NSString *app, NSString *exe) {
     NSString *parent=app.stringByDeletingLastPathComponent;
     NSString *queue=[parent stringByAppendingPathComponent:@".KivoUpdates.noindex"];
@@ -46,7 +59,7 @@ static void apply(NSString *app, NSString *exe) {
     verify.arguments=@[@"--verify",@"--deep",@"--strict",requirement,next];
     if (![verify launchAndReturnError:nil]) return;
     [verify waitUntilExit];
-    if (verify.terminationStatus || running(exe)) return;
+    if (verify.terminationStatus || !matchingChannel(app,next,version) || running(exe)) return;
     if (renamex_np(app.fileSystemRepresentation,next.fileSystemRepresentation,RENAME_SWAP)) return;
     // execv below starts the swapped runtime. The old app is the rollback copy.
 }

@@ -1,5 +1,5 @@
 param([switch]$Machine,[switch]$Sign,[switch]$StartupProbe,[string]$PreviousStage,
-      [switch]$Install,[switch]$StageUpdate,[switch]$Preview)
+      [switch]$Install,[switch]$StageUpdate,[switch]$Preview,[switch]$Beta)
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
@@ -21,6 +21,7 @@ try {
     $defines = @()
     $name = if ($Machine) { 'KivoSetup-AllUsers' } else { 'KivoSetup' }
     if ($Machine) { $defines += '/DMACHINE' }
+    if ($Beta) { $defines += '/DBETA' }
     if ($Sign) {
         $compiler = '.\dist\nsis-3.13\makensis.exe'
         if (!(Test-Path $compiler)) { throw 'Extract NSIS 3.13 into dist\nsis-3.13 for signed builds.' }
@@ -41,7 +42,7 @@ try {
     python packaging/stage.py @stageArgs
     if ($LASTEXITCODE) { throw "Kivo staging failed" }
     $stage = Get-Content dist/stage.txt
-    $updateArgs=@{Stage=$stage;Machine=$Machine;Sign=$Sign;Preview=$Preview}
+    $updateArgs=@{Stage=$stage;Machine=$Machine;Sign=$Sign;Preview=$Preview;Beta=$Beta}
     & .\packaging\update.ps1 @updateArgs
     if ($Sign) {
         $inputs = Get-Content "$PSScriptRoot\signing-inputs.json" -Raw | ConvertFrom-Json

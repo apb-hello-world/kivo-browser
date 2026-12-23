@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -10,9 +11,12 @@ import sys
 import time
 import uuid
 
+from mac_suite import BROWSER_TESTS
+from check_gecko_inputs import REVISION
+
 ROOT=Path(__file__).resolve().parents[1]
 REPO="apb-hello-world/kivo-browser"
-REMOTE="Developer/macdev/repos/kivo"
+REMOTE=f"Developer/macdev/repos/kivo/engine-{REVISION[:8]}.noindex"
 SSH=["ssh","-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","macdev"]
 
 def run(*args):
@@ -33,7 +37,7 @@ def digest(path):
 def pair(path,scope,channel):
     manifest=path.with_name(path.name+".manifest")
     fields=manifest.read_text().split("|")
-    expected="preview" if channel=="preview" else "github"
+    expected="github" if channel=="stable" else channel
     if (len(fields)!=7 or fields[:3]!=["KIVO1",scope,expected] or
         not re.fullmatch(r"\d{14}",fields[3]) or fields[4]!=str(path.stat().st_size) or
         fields[5]!=digest(path).upper() or not re.fullmatch("[A-F0-9]{128}",fields[6])):
@@ -49,10 +53,39 @@ def windows(opts):
             args+=["-Sign",*opts.flags]
             name+="-Signed"
         ps("packaging/build.ps1",*args)
+        stage = Path((ROOT / "dist/stage.txt").read_text().strip()).resolve()
+        if stage.parent != ROOT / "dist" or not stage.name.startswith("Kivo-"):
+            raise ValueError("Unexpected Windows test stage")
+        for test in ("gecko_baseline_test.py", "beta_gate_test.py"):
+            subprocess.run(
+                [sys.executable, "tests/" + test], cwd=ROOT, check=True,
+                env={**os.environ, "KIVO_TEST_STAGE": str(stage)},
+            )
         path=ROOT/"dist"/(name+".exe")
         for item in ([path] if opts.channel=="local" else pair(path,scope,opts.channel)):
             assets.append(Path(shutil.copy2(item,opts.folder)))
     return assets
+
+def mac_script(notarize):
+    """Run each test as a separate process in the logged-in Keychain session."""
+    commands = [
+        "#!/bin/zsh",
+        "set -eo pipefail",
+        'cd "$(dirname "$0")"',
+        "umask 077",
+        "trap 'echo failed > result' ZERR",
+        "exec > >(tee build.log) 2>&1",
+        "export PATH=/opt/homebrew/bin:$PATH",
+        "python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else \"Python 3.10+ required\")'",
+        "python3 mac_build.py --developer-id",
+        *(f"python3 {name}" for name in BROWSER_TESTS),
+        "python3 mac_update_test.py ~/Applications/Kivo.app",
+    ]
+    if notarize:
+        commands.append("python3 mac_notary.py --submit")
+    commands.append("echo complete > result")
+    return "\n".join(commands) + "\n"
+
 
 def mac(opts):
     # This host already has a verified, pinned ARM.app. Send source only.
@@ -71,29 +104,8 @@ def mac(opts):
     if opts.channel!="local":
         ps("packaging/update.ps1",*config)
         run(*transfer,folder/"update.conf","macdev:"+remote+"/update.conf")
-    # Use the logged-in Keychain session for Apple tools. No secrets over SSH.
-    script=folder/"Build-Kivo.command"
-    script.write_text("""#!/bin/zsh
-set -eo pipefail
-cd "$(dirname "$0")"
-umask 077
-trap 'echo failed > result' ZERR
-exec > >(tee build.log) 2>&1
-python3 mac_build.py --developer-id
-python3 canvas_paste_test.py
-python3 canvas_item_test.py
-python3 canvas_selection_test.py
-python3 canvas_navigation_test.py
-python3 float_workspace_test.py
-python3 float_handoff_test.py
-python3 sidebar_activity_test.py
-python3 vault_backup_test.py
-python3 sync_access_test.py
-python3 sync_rejoin_test.py
-python3 -c 'import demo; demo.EXE=demo.ROOT/"Kivo.app/Contents/MacOS/Kivo";exec(open("sync_trust_test.py").read().replace(",ignore_cleanup_errors=True",""))'
-python3 mac_update_test.py ~/Applications/Kivo.app
-""" + ("python3 mac_notary.py --submit\n" if opts.channel!="local" else "")+
-                      "echo complete > result\n",encoding="utf8",newline="\n")
+    script = folder / "Build-Kivo.command"
+    script.write_text(mac_script(opts.channel != "local"), encoding="utf8", newline="\n")
     run(*transfer,script,"macdev:"+remote+"/")
     run(*SSH,cd+'chmod 700 Build-Kivo.command; open -a Terminal "$PWD/Build-Kivo.command"')
     for _ in range(240):
@@ -119,11 +131,16 @@ TARGETS={"windows":windows,"mac":mac}
 GROUPS={"both":["mac","windows"],"macos":["mac"]}
 
 def release_notes(tag):
-    entries=json.loads((ROOT/"docs/updates.json").read_text(encoding="utf8"))
-    source=(ROOT/"src/platform/KivoUpdate.sys.mjs").read_text(encoding="utf8")
-    if entries[0]["tag"]!=tag or f'export const installedRelease="{tag}";' not in source:
+    entries = json.loads((ROOT / "docs/updates.json").read_text(encoding="utf8"))
+    source = (ROOT / "src/platform/KivoUpdate.sys.mjs").read_text(encoding="utf8")
+    marker = re.search(
+        r"""^export\s+const\s+installedRelease\s*=\s*["']([^"']+)["']""",
+        source,
+        re.MULTILINE,
+    )
+    if not entries or entries[0]["tag"] != tag or not marker or marker[1] != tag:
         raise ValueError("Match the release tag to installedRelease and the first entry in docs/updates.json")
-    entry=entries[0]
+    entry = entries[0]
     if not entry["title"] or not entry["changes"]:
         raise ValueError("Missing release notes")
     return format_notes(entry)
@@ -145,18 +162,20 @@ def publish(opts,assets,commit):
         raise RuntimeError("Source changed during packaging")
     if output("gh","api","repos/"+REPO+"/commits/main","--jq",".sha")!=commit:
         raise RuntimeError("Push this exact commit to main first")
+    run("node","packaging/verify_release.mjs",opts.channel,*assets)
     expected={p.name:"sha256:"+digest(p) for p in assets}
     if len(expected)!=len(assets) or not assets:raise ValueError("Invalid release asset list")
     gh=["gh","release"]
     flags=["--repo",REPO]
     title="Kivo "+opts.channel.title()+" "+opts.version
     run(*gh,"create",tag,*flags,"--target",commit,"--draft","--title",title,
-        "--notes",release_notes(tag)+"\n\nPlatforms: "+", ".join(opts.targets),*(["--prerelease"] if opts.channel=="preview" else []))
+        "--notes",release_notes(tag)+"\n\nPlatforms: "+", ".join(opts.targets),*(["--prerelease"] if opts.channel!="stable" else []))
     run(*gh,"upload",tag,*flags,*assets)
     rid=output(*gh,"view",tag,*flags,"--json","databaseId","--jq",".databaseId")
     release=json.loads(output("gh","api","repos/"+REPO+"/releases/"+rid))
-    if (not release["draft"] or release["target_commitish"]!=commit or
-        release["prerelease"]!=(opts.channel=="preview") or
+    if (not release["draft"] or release["tag_name"]!=tag or release["target_commitish"]!=commit or
+        release["prerelease"]!=(opts.channel!="stable") or
+        any(a["state"]!="uploaded" for a in release["assets"]) or
         {a["name"]:a.get("digest") for a in release["assets"]}!=expected):
         raise RuntimeError("Draft verification failed. Inspect the draft before publishing.")
     print("Verified draft",release["html_url"])
@@ -166,7 +185,7 @@ def publish(opts,assets,commit):
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--platform",type=str.lower,choices=[*TARGETS,*GROUPS],required=True)
-    p.add_argument("--channel",type=str.lower,choices=["preview","stable","local"],required=True)
+    p.add_argument("--channel",type=str.lower,choices=["preview","beta","stable","local"],required=True)
     p.add_argument("--windows-scope",type=str.lower,choices=["user","machine","both"],default="both")
     p.add_argument("--version")
     p.add_argument("--plan",action="store_true")
@@ -176,9 +195,9 @@ def main():
     opts=p.parse_args()
     upload=opts.draft or opts.publish
     if upload and (opts.channel=="local" or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,3}",opts.version or "")):
-        p.error("GitHub requires Preview or Stable and a numeric dotted version")
+        p.error("GitHub requires Preview, Beta or Stable and a numeric dotted version")
     opts.targets=GROUPS.get(opts.platform,[opts.platform])
-    opts.flags=["-Preview"] if opts.channel=="preview" else []
+    opts.flags={"preview":["-Preview"],"beta":["-Beta"]}.get(opts.channel,[])
     print(opts.channel,opts.targets,"scope",opts.windows_scope,"publish" if opts.publish else "draft" if upload else "build only")
     if opts.plan:return
     if upload:release_notes(opts.channel+"-"+opts.version)
@@ -186,11 +205,15 @@ def main():
     if opts.channel!="local" and output("git","status","--porcelain"):
         p.error("Commit the reviewed source before release packaging")
     if upload:
+        if output("gh","api","repos/"+REPO+"/immutable-releases","--jq",".enabled")!="true":
+            p.error("Confirm immutable releases are enabled before uploading")
         if output("gh","api","repos/"+REPO+"/commits/main","--jq",".sha")!=commit:
             p.error("Push the reviewed commit to main first")
         tags=output("gh","release","list","--repo",REPO,"--limit","100","--json","tagName")
         if any(t["tagName"]==opts.channel+"-"+opts.version for t in json.loads(tags)):
             p.error("Release already exists")
+        if output("git","ls-remote","--tags","origin","refs/tags/"+opts.channel+"-"+opts.version):
+            p.error("Release tag already exists")
     opts.folder=ROOT/"dist"/("release-"+commit[:10]+"-"+uuid.uuid4().hex[:10])
     opts.folder.mkdir(parents=True)
     print("Output:",opts.folder)

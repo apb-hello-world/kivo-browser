@@ -47,7 +47,11 @@
   const activeSpace=()=>space;
   let ready = false, destination = null;
   const visible = () => gBrowser.visibleTabs.filter(t=>!t.closing);
-  const find = t => allFlows().find(f=>f.tabs.includes(t));
+  function find(t) {
+    for (const w of spaces) {
+      for (const f of w.flows) if (f.tabs.includes(t)) return f;
+    }
+  }
   const current = () => find(gBrowser.selectedTab.kivoTemporary?model.peek?.source:gBrowser.selectedTab) || flows[0];
   const make = name => ({id:crypto.randomUUID(),name,tabs:[]});
   // Derive the initial ID so independently upgraded profiles create the same
@@ -159,12 +163,13 @@
     });
   }
   const pinSlots=new WeakMap();
-  function togglePin(tab,index) {
+  function togglePin(tab,{index,restore=false,hidden=false}={}) {
     window.CardFlows?.storageChanged?.();
     if (!tab?.isConnected || tab.closing) return;
     tab=pinFor(tab) || members(tab)[0];
     const order=[...pins];
     if (pins.delete(tab)) {
+      model.cardGroups?.setPinVisible(tab,true);
       const slot=order.indexOf(tab);
       pinSlots.set(tab,{slot,left:identity(order[slot-1]),right:identity(order[slot+1])});
       favorite(tab,false);
@@ -180,9 +185,12 @@
       pinSlots.delete(tab);
       order.splice(index??order.length,0,tab);
       setPinOrder(order);
+      model.cardGroups.setPinVisible(tab,restore&&!hidden);
+      if(!restore&&persist)model.cardGroups.explainPin();
     }
     renderPins();
     for (const page of members(tab)) window.CardFlows.updatePin(page);
+    window.CardFlows.redrawBoard?.();
   }
   const grid=toggle("Snap cards to grid and nearby edges",v=>Services.prefs.setBoolPref("cardbrowser.gridSnap",v));
   grid.id="grid-snap";
@@ -314,7 +322,7 @@
     const container=link.parentElement;
     if (container===shortcuts && !e.shiftKey) return;
     const links=[...container.children].filter(n=>n.pinTab && !n.hidden);
-    if (links.length<2) return;
+    if (links.length<2 && !container.closest("#pins-sidebar")) return;
     pinDrag={container,link,links,id:e.pointerId,x:e.clientX,y:e.clientY,from:links.indexOf(link)};
     link.setPointerCapture(e.pointerId);
   }
@@ -357,6 +365,8 @@
     d.clientY=e.clientY;
     cancelAnimationFrame(d.frame);
     previewPin(d);
+    if(d.container.closest("#pins-sidebar"))
+      window.CardFlows.cardGroups.hover(e,[{t:d.link.cardTab}],true);
   };
   function endPinDrag(e) {
     const d=pinDrag;
@@ -366,6 +376,10 @@
     d.marker?.removeAttribute("data-insert");
     d.link.classList.remove("pin-dragging");
     if (d.link.hasPointerCapture(d.id)) d.link.releasePointerCapture(d.id);
+    if(d.link.suppressClick&&d.container.closest("#pins-sidebar")){
+      const m=window.CardFlows,b=m.board().find(b=>b.t===d.link.cardTab);
+      m.cardGroups.drop(e.type==="pointerup"&&b?[b]:null);
+    }
     if (e.type==="pointerup" && d.to!=null) reorderPins(d.links,d.from,d.to);
     if (pendingPins) renderPins();
   }
@@ -401,10 +415,10 @@
     if (!ready || !persist || window.closed) return;
     if(!viewOnly) model.storageChanged?.();
     const state=JSON.stringify(spaces.map(w=>({
-      id:w.id,name:w.name,context:w.context,folded:w.folded,relatedOpen:w.relatedOpen,free:w.free,canvas:w.canvas,accent:w.accent,surface:w.surface,
+      id:w.id,name:w.name,context:w.context,folded:w.folded,relatedOpen:w.relatedOpen,free:w.free,canvas:w.canvas,accent:w.accent,surface:w.surface,quickAccess:w.quickAccess,
       fittedPage:w.fittedPage,selected:w.flows.map(f=>f.tabs.indexOf(w.selected)),
       flows:w.flows.map(f=>({context:f.context,accent:f.accent,unassigned:f.unassigned,
-      id:f.id,name:f.name,layout:f.layout,last:f.tabs.indexOf(f.last),offset:f.offset,collapsed:!!f.collapsed
+      id:f.id,name:f.name,layout:f.layout,cardGroups:f.cardGroups,last:f.tabs.indexOf(f.last),offset:f.offset,collapsed:!!f.collapsed
     }))})));
     if (lastSaved===state) return;
     store.setCustomWindowValue(window,key,state);
@@ -427,6 +441,23 @@
     if (widths.has(tab)) store.setCustomTabValue(tab,widthKey,String(widths.get(tab)));
     else store.deleteCustomTabValue(tab,widthKey);
   }
+  function saveTabPosition(tab,f,i) {
+    const value=JSON.stringify([f.id,i,coordinates.get(tab),links.get(tab)]);
+    if (store.getCustomTabValue(tab,key)!==value) store.setCustomTabValue(tab,key,value);
+  }
+  // A move or lock changes geometry only. Keep the sidebar and connection
+  // graph intact and write the same SessionStore records as a full save.
+  function saveCanvasPositions(boxes) {
+    if (!ready || !persist || window.closed) return;
+    savePositions();
+    for (const box of boxes) {
+      if (box.item) continue;
+      for (const tab of members(box.t)) {
+        const flow=find(tab);
+        if (flow && tab.isConnected && !tab.closing) saveTabPosition(tab,flow,flow.tabs.indexOf(tab));
+      }
+    }
+  }
   function save() {
     if (!ready || window.closed) return;
     for(const w of spaces) unassigned(w);
@@ -437,8 +468,7 @@
     savePositions();
     for (const f of allFlows()) f.tabs.forEach((tab,i)=>{
       if (!tab.isConnected || tab.closing) return;
-      const value=JSON.stringify([f.id,i,coordinates.get(tab),links.get(tab)]);
-      if (store.getCustomTabValue(tab,key)!==value) store.setCustomTabValue(tab,key,value);
+      saveTabPosition(tab,f,i);
       const g=group(tab);
       const data=g?JSON.stringify([g.id,g.name,g.active===tab,g.width,g.weights?.get(tab),g.height]):"";
       if (store.getCustomTabValue(tab,groupKey)!==data) {
@@ -740,6 +770,7 @@
     const browser=tab.linkedBrowser, uri=browser.currentURI;
     if (!["http","https"].includes(uri.scheme) && !["about:blank","about:home","about:newtab"].includes(uri.spec)) return;
     const old=find(tab), g=group(tab), pinned=pins.has(tab);
+    const hidden=pinned&&model.cardGroups.pinHidden(tab);
     const principal=browser.contentPrincipal;
     const triggeringPrincipal=principal?.isContentPrincipal?
       Services.scriptSecurityManager.principalWithOA(principal,{userContextId}):
@@ -776,7 +807,7 @@
       const slot=[...pins].indexOf(tab),star=favorites.has(tab);
       togglePin(tab);
       if (star) favorite(next,true);
-      togglePin(next,slot);
+      togglePin(next,{index:slot,restore:true,hidden});
     }
     if (tab.muted && !next.muted) next.toggleMuteAudio(tab.muteReason);
     gBrowser.selectedTab=next;
@@ -798,7 +829,7 @@
       model.storageChanged?.();
     },
     links,coordinates,wakePage:t=>store.wakeKivoPage(t),wirePins,pageIcon,pinLink,configurePins,reorderPins,workspacePins:()=>[...pins].filter(t=>flows.includes(find(t))),identity,applySelection,savePositions,renderPins,reopen,planDelete,moveCard,moveFlow,moveAllCards,rows,find,current,neighbor,make,save,insert,newCard,picker,
-    widths,saveWidth,remember,fresh,togglePin,isFavorite,toggleFavorite,isPinned:tab=>!!pinFor(tab),group,members,representative,join,ungroup,renameGroup,
+    widths,saveWidth,saveCanvasPositions,remember,fresh,togglePin,isFavorite,toggleFavorite,isPinned:tab=>!!pinFor(tab),group,members,representative,join,ungroup,renameGroup,
     draggingPin:()=>!!pinDrag,get ready(){return ready;}};
   const events=gBrowser.tabContainer;
   // Capture before SessionStore's tabContainer listener. Firefox owns the
@@ -1017,11 +1048,32 @@
 
   }
   events.addEventListener("TabSelect",()=>{if (!model.keepingView && !gBrowser.selectedTab.kivoTemporary) applySelection();});
-  events.addEventListener("TabAttrModified",e=>{
-    if (!e.detail.changed.some(name=>name==="label" || name==="image")) return;
-    if (pinFor(e.target)) renderPins();
+  // Page restores can fill consecutive frames with title, icon and sleep
+  // changes. Refresh on the next frame, then at most every 100 ms during a
+  // burst. Structural changes and tab selection still render immediately.
+  let labelsQueued=false, pinsDirty=false, nextRefresh=0;
+  function paintTabPresentation() {
+    labelsQueued=false;
+    nextRefresh=performance.now()+100;
+    const pinsChanged=pinsDirty;
+    pinsDirty=false;
+    if (pinsChanged) renderPins();
     else if (!pinDrag) model.refreshSidebar?.();
+  }
+  function refreshTabPresentation(e) {
+    if (!ready) return;
+    pinsDirty ||= !!pinFor(e.target);
+    if (labelsQueued) return;
+    labelsQueued=true;
+    const delay=nextRefresh-performance.now();
+    if (delay>0) setTimeout(()=>requestAnimationFrame(paintTabPresentation),delay);
+    else requestAnimationFrame(paintTabPresentation);
+  }
+  events.addEventListener("TabAttrModified",e=>{
+    if (e.detail.changed.some(name=>name==="label" || name==="image")) refreshTabPresentation(e);
   });
+  events.addEventListener("TabBrowserDiscarded",refreshTabPresentation);
+  events.addEventListener("SSTabRestored",refreshTabPresentation);
   events.addEventListener("TabOpen",e=>{
     if (e.detail?.kivoTemporary) {e.target.kivoTemporary=true;return;}
     if (!ready || find(e.target) || model.adoptPeek?.(e)) return;
@@ -1038,14 +1090,17 @@
         Services.prefs.getBoolPref("cardbrowser.autoConnect",true)) {
       links.set(tab,{parent:identity(opener)});
     }
+    const routed=e.detail?.kivoFlow;
+    const target=routed && spaces.flatMap(w=>w.flows).find(f=>f.id===routed);
+    const flow=target || destination || current();
+    if(!model.applyingStorage&&!model.keepingView&&flows.includes(flow))
+      model.planNewCard?.(tab,flow);
     // An automatic row has nowhere to store a detour around a canvas item.
     // Preserve the old slots only if this insertion would cause a collision.
     const checkItems=!space.free && !model.applyingStorage && !model.keepingView &&
       model.board && gBrowser.tabpanels.clientWidth && gBrowser.tabpanels.clientHeight && model.noteBoxes().length;
     const before=checkItems && model.board();
-    const routed=e.detail?.kivoFlow;
-    const target=routed && spaces.flatMap(w=>w.flows).find(f=>f.id===routed);
-    insert(tab,target || destination || current(),null,!before);
+    insert(tab,flow,null,!before);
     if (before) {
       const items=model.noteBoxes();
       const added=model.board().find(b=>b.t===tab);
@@ -1061,6 +1116,7 @@
     if (model.applyingStorage) return;
     if (model.keepingView) model.closedDuringCommand=true;
     const slot=[...pins].indexOf(e.target);
+    const hidden=pins.has(e.target)&&model.cardGroups.pinHidden(e.target);
     const pinned=pins.delete(e.target);
     const g=group(e.target);
     if (g) {
@@ -1071,7 +1127,7 @@
       if (g.pages.length===1) groups.delete(g.pages[0]);
       if (pinned && g.pages.length) {
         if (favorites.has(e.target)) favorite(g.pages[0],true);
-        togglePin(g.pages[0],slot);
+        togglePin(g.pages[0],{index:slot,restore:true,hidden});
       }
     }
     if (pinned || g) renderPins();
@@ -1099,6 +1155,7 @@
   }
   store.promiseAllWindowsRestored.then(()=>{
     if (window.closed) return;
+    performance.mark("kivo-restore-start");
     const stored=persist && store.getCustomWindowValue(window,key);
     if (stored) {
       const saved=JSON.parse(stored);
@@ -1113,6 +1170,7 @@
     if (!flows.length) {
       for(const name of demo?["Web","Development","Explore"]:["Home"]) flows.push(make(name));
     }
+    const byId=new Map(allFlows().map(f=>[f.id,f]));
     const order=new Map();
     all.forEach((t,i)=>{
       const [id,pos,xy,relations]=JSON.parse(store.getCustomTabValue(t,key)||"[]");
@@ -1128,7 +1186,7 @@
       if (Number.isFinite(savedWidth) && savedWidth>=280) widths.set(t,savedWidth);
       const h=Number(store.getCustomTabValue(t,heightKey));
       if (h>=153 && h<=16500) heights.set(t,h);
-      const row=allFlows().find(f=>f.id===id) || flows[demo?Math.min(2,Math.floor(i/4)):0];
+      const row=byId.get(id) || flows[demo?Math.min(2,Math.floor(i/4)):0];
       row.tabs.push(t);
       order.set(t,pos??Infinity);
     });

@@ -1,11 +1,9 @@
 """Float destinations, companion windows and camera isolation."""
-import sys,tempfile,time,json,threading
+import tempfile,time,json,threading
 from http.server import ThreadingHTTPServer,SimpleHTTPRequestHandler
 from pathlib import Path
 from storage_test import demo,browser,wait
 
-if sys.platform=="darwin":
-    demo.EXE=demo.ROOT/"Kivo.app/Contents/MacOS/Kivo"
 class Page(SimpleHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
@@ -43,8 +41,10 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as t,
         assert js("return q('#float-grip').title.includes('127.0.0.1') && q('#float-grip span').clientWidth>100")
         print("PASS rolled page follows document title changes")
         wait(js,"Math.abs(f.innerHeight-q('#nav-bar').clientHeight)<=1 && q('#browser').inert")
+        wait(js,"!f.gBrowser.selectedBrowser.docShellIsActive")
         js("q('#float-roll').click()")
         wait(js,"f.outerHeight>100 && !q('#browser').inert")
+        wait(js,"f.gBrowser.selectedBrowser.docShellIsActive")
         assert js("return !q('#float-keep').clientWidth && q('#float-origin').clientWidth>0")
         js("q('#float-compact').click();q('#float-more').click()")
         wait(js,"q('#float-menu:popover-open button')")
@@ -77,7 +77,9 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as t,
             noteTile().dispatchEvent(new f.WheelEvent('wheel',{deltaY,bubbles:true,
               clientX:r.left+r.width/2,clientY:r.top+r.height/2}));
           };
-          wheelNote(200);wheelNote(-3000);wheelNote(-100)""")
+          wheelNote(200);
+          for(let i=0;i<40 && q('#float-scene').style.getPropertyValue('--font')!=='15px';i++)wheelNote(-100);
+          wheelNote(-100)""")
         assert js("""const r=noteTile().getBoundingClientRect(),v=q('#float-view').getBoundingClientRect();
           return !q('#float-view').hasAttribute('data-full')&&Math.abs(r.x-v.x)<1&&Math.abs(r.y-v.y)<1""")
         js("wheelNote(-100)")
@@ -89,6 +91,23 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as t,
         wait(js,"q('#float-view').getBoundingClientRect().top<1")
         js("wheelNote(100)")
         wait(js,"noteTile().getBoundingClientRect().top>=2 && noteTile().getBoundingClientRect().top<6")
+        # Start aligned at 100%. Exercise real wheel routing on both sides of
+        # each threshold without depending on exact floating point equality.
+        previous = 1
+        for zoom in (.49, .47, .36, .34, .21, .19):
+            js(f"""const tile=noteTile(), body=tile.querySelector('.float-note-body');
+              const deltaY=Math.log({previous}/{zoom})/(.0018*32*.5);
+              const ticks=Math.ceil(deltaY/3);
+              for(let i=0;i<ticks;i++)body.dispatchEvent(new f.WheelEvent('wheel', {{
+                deltaMode:1,deltaY:deltaY/ticks,altKey:true,bubbles:true,cancelable:true
+              }}))""")
+            assert js("""return [noteTile().hasAttribute('data-readable'),
+              noteTile().hasAttribute('data-summary'),q('#float-scene').hasAttribute('data-map')]"""
+            ) == [zoom >= .48, zoom < .20, zoom < .35], zoom
+            previous = zoom
+        assert not js("""return noteTile().querySelector('.float-note-body').dispatchEvent(
+          new f.WheelEvent('wheel',{deltaMode:1,deltaY:1,bubbles:true,cancelable:true}))""")
+        print("PASS Float note and web thresholds, native reading and modifier zoom")
         js("q('#float-compact').click();q('#float-tools button:first-child').click()")
         assert js("return !q('#float-view').hasAttribute('data-full') && JSON.stringify(m.camera())===cam")
         js("""window.dragCanvas=(x,y,dx,dy)=>{

@@ -38,3 +38,19 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
             catch(e){return !await IOUtils.exists(PathUtils.join(folder+"-bad","pending"));}
             return false""")
         print("PASS invalid package did not publish a restart marker")
+        assert run(js,"""const [,old,text,folder]=fixture;
+            let requests=0;
+            await up.download(old,folder+"-large",async()=>{
+                requests++;
+                return new Response(new ReadableStream({start(c){
+                    c.enqueue(new Uint8Array(400));c.enqueue(new Uint8Array(113));c.close();
+                }}))
+            });
+            if(requests!==1||await IOUtils.exists(folder+"-large"))return false;
+            for(const content of ["short","more than nine bytes"]){
+                const dest=folder+"-partial";
+                try{await up.download(old,dest,async url=>new Response(url.endsWith(".manifest")?text:content));return false;}
+                catch{if((await IOUtils.getChildren(dest)).length)return false;}
+            }
+            return true""")
+        print("PASS bounded streamed manifest, partial and oversized package cleanup")

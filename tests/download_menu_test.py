@@ -40,6 +40,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
                 errorObj:{becauseBlockedByReputationCheck:true,reputationCheckVerdict:'Insecure'}});
               await (await Downloads.getList(Downloads.PUBLIC)).add(dl);""".replace("NAME",name))
             wait(js,"q('.kl-notice.kl-blocked')")
+            assert not js("""return !!q('.kl-blocked [title="Open file"]')""")
 
         block("allow")
         js("""window.originalNotice=q('.kl-notice');q('.kl-notice [title="Allow download"]').click()""")

@@ -1,13 +1,9 @@
 """Use only a fresh disposable Kivo Cloud vault. Run publish then join."""
-import json, os, sys, tempfile
+import json, sys, tempfile
 from pathlib import Path
 from storage_test import browser, demo, run, wait
 
-if os.getenv('KIVO_TEST_STAGE'):
-    demo.EXE=Path(os.environ["KIVO_TEST_STAGE"])/"runtime/Kivo.exe"
-    os.environ["XUL_APP_FILE"]=str(demo.EXE.parent/"browser/application.ini")
-if sys.platform=="darwin":
-    demo.EXE=demo.ROOT/"Kivo.app/Contents/MacOS/Kivo"
+demo.use_staged_runtime()
 mode,url=sys.argv[1:]
 assert mode in ('publish','join') and '/v1/smoke-' in url
 demo.SITES=["https://example.invalid/"]

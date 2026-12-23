@@ -17,6 +17,8 @@
   & .mc-connections{margin:14px 0}
   & .mc-stop[hidden]{display:none}
   & .sync-row{gap:10px;overflow-wrap:anywhere}
+  & .sync-activity footer.mc-line{margin:0;padding:10px 13px;border-top:1px solid #ffffff10}
+  & #mc-clear-activity{flex:none}
   & details:not(.sync-activity){margin-top:12px;border-top:1px solid #ffffff20}
   & details:not(.sync-activity) summary{cursor:pointer;padding:12px 0;color:var(--card-text,#7af2db);font-weight:600}
   & svg{display:block;width:16px;height:16px;stroke:currentColor;stroke-width:2;stroke-linecap:round;fill:none}

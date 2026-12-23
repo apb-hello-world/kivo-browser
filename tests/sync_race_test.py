@@ -21,6 +21,10 @@ def bodies(js):
     return sorted(js("return m.canvasItems.all().map(n=>n.body)"))
 
 
+def revisions(js):
+    return run(js, "return (await m.database.noteVersions('race-note')).map(v=>v.body)")
+
+
 def block_publish(js):
     # Hold the real sync pass between SQLite commit and folder publication.
     js("""window.savedApply=m.database.applySync;
@@ -77,11 +81,17 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT, ignore_cleanup_errors=True) as t
         print("PASS disconnect after checkpoint, retry without losing the pending edit")
         sync(a)
         sync(b)
+        # Receiving "retry" checkpoints the previous live body on B after
+        # planning its outgoing replica. Propagate that history before sizing
+        # the file so only the equal-length body changes in the next pass.
+        print("Revisions before size check", revisions(a), revisions(b))
+        sync(a)
+        assert "first" in revisions(b) and revisions(a) == revisions(b)
         stamp = target.stat()
         edit(a, "later")
         sync(a)
         a("m.folderSync.pause()")
-        assert target.stat().st_size == stamp.st_size
+        assert target.stat().st_size == stamp.st_size, (stamp.st_size, target.stat().st_size)
         os.utime(target, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
         for _ in range(65):
             if "later" in bodies(b):

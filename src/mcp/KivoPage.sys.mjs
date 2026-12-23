@@ -20,13 +20,14 @@ export function pageQuery(actor,{origin,name,args:a,describe}){
   };
   const page=()=>({title:trim(d.title),address:url(d.URL),state:d.readyState,
     width:w.innerWidth,height:w.innerHeight,scrollX:w.scrollX,scrollY:w.scrollY});
+  const readable=p=>p&&!p.closest("script,style,template,noscript,textarea,select,input")&&visible(p);
   const text=()=>{
     const walker=d.createTreeWalker(d.body||d.documentElement,4);
     let s="";
     for(let i=0;i<20000&&s.length<50000;i++){
       const node=walker.nextNode();if(!node)break;
       const p=node.parentElement;
-      if(!p||p.closest("script,style,template,noscript,textarea,select,input")||!visible(p))continue;
+      if(!readable(p))continue;
       const t=trim(node.nodeValue,5000);
       if(t)s+=(p.matches("h1,h2,h3")?"\n"+"#".repeat(Number(p.localName[1]))+" ":p.matches("li")?"\n- ":" ")+t+(p.matches("p,h1,h2,h3,li")?"\n":"");
     }
@@ -55,10 +56,20 @@ export function pageQuery(actor,{origin,name,args:a,describe}){
     case "read_selection":{
       const sel=w.getSelection();
       if(!sel.rangeCount||sel.isCollapsed)return {text:""};
-      const r=sel.getRangeAt(0),p=r.commonAncestorContainer;
-      if(!visible(p.nodeType===1?p:p.parentElement)||d.activeElement?.matches("input,textarea,[contenteditable]"))
+      if(d.activeElement?.closest("input,textarea,select,[contenteditable]"))
         return fail("Selection unavailable.");
-      return {text:r.toString().slice(0,12000)};
+      // A selection can span both visible text and excluded descendants.
+      // Only copy the selected portion of each readable text node.
+      const r=sel.getRangeAt(0),root=r.commonAncestorContainer;
+      const walker=d.createTreeWalker(root,4);
+      let node=root.nodeType===3?root:walker.nextNode(),selected="";
+      for(let i=0;node&&i<20000&&selected.length<12000;i++,node=walker.nextNode()){
+        if(!r.intersectsNode(node)||!readable(node.parentElement))continue;
+        const start=node===r.startContainer?r.startOffset:0;
+        const end=node===r.endContainer?r.endOffset:node.length;
+        selected+=node.data.slice(start,Math.min(end,start+12000-selected.length));
+      }
+      return {text:selected};
     }
     case "find_on_page":{
       const s=text(),i=s.toLowerCase().indexOf(a.text.toLowerCase());

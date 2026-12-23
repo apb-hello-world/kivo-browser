@@ -104,24 +104,24 @@
   .card-strip .card-tools {display:flex!important;}
   .card-strip .group-badge:not([hidden]) {display:block!important;}
 }
-#card-menu {
+:is(#card-menu,.cg-menu) {
   width:min(282px,95vw);max-height:calc(100vh - 16px);padding:7px;
   border-radius:13px;background:#151e30;scrollbar-width:thin;
 }
-#card-menu .choice svg {width:16px;height:16px;flex:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;fill:none;}
+:is(#card-menu,.cg-menu) .choice svg {width:16px;height:16px;flex:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;fill:none;}
 #card-menu .choice:is([data-action=delete],[data-action=clear]) {color:#ffaba9;}
 #card-menu .choice,#card-menu .return {border-radius:7px;}
 #card-menu.wide {width:min(368px,95vw);padding:14px;}
-#card-menu :is(strong,.location,h4,.choice span,.choice small) {
+:is(#card-menu,.cg-menu) :is(strong,.location,h4,.choice span,.choice small) {
   display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
-#card-menu strong {margin:6px 10px 0;font-weight:600;}
+:is(#card-menu,.cg-menu) strong {margin:6px 10px 0;font-weight:600;}
 #card-menu .location {margin:1px 10px 8px;color:var(--card-text);}
-#card-menu :is(.choice,.return) {
+:is(#card-menu,.cg-menu) :is(.choice,.return) {
   display:flex;width:100%;align-items:center;gap:9px;text-align:left;
   background:transparent;border:none;min-height:32px;padding:6px 10px;
 }
-#card-menu .choice small {margin-left:auto;max-width:46%;}
+:is(#card-menu,.cg-menu) .choice small {margin-left:auto;max-width:46%;}
 #card-menu .device-visit {display:flex;align-items:center;gap:6px;margin-top:8px;padding:5px 8px 5px 2px;border:1px solid #ffffff15;border-radius:11px;background:#0b132455;}
 #card-menu .device-visit .choice {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px;flex:1;min-width:0;}
 #card-menu .device-visit .choice small {max-width:none;}
@@ -132,8 +132,8 @@
 #card-menu .choice.more::after {color:#b7c7dc;margin-left:auto}
 #card-menu .choice.more:has(small)::after {margin-left:0;}
 #card-menu .return {color:var(--card-text);font-weight:600;}
-#card-menu button:enabled:is(:hover,:focus-visible) {background:#30415c;outline:none;}
-#card-menu hr {border:none;border-top:1px solid #ffffff20;margin:5px 7px;}
+:is(#card-menu,.cg-menu) button:enabled:is(:hover,:focus-visible) {background:#30415c;outline:none;}
+:is(#card-menu,.cg-menu) hr {border:none;border-top:1px solid #ffffff20;margin:5px 7px;}
 #card-menu h4 {font-size:12px;color:#a5bdd6;margin:10px 10px 4px;}
 #card-menu p {margin:8px 10px;}
 #card-menu [data-action=close] {color:#ffaba9;}

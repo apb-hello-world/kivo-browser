@@ -11,6 +11,50 @@
     const p={space:m.activeSpace().id,x:b.x,y:b.y,locked:!!b.locked};
     for (const page of m.members(b.t)) xy.set(page,p);
   }
+  // Tab selection switches to Page before the next layout. Remember the view
+  // that requested the card, without changing any saved or explicit positions.
+  const requests=new WeakMap();
+  m.planNewCard=(tab,flow)=>{
+    const space=m.activeSpace();
+    if(!space.free){
+      const emptyFlow=!flow.tabs.length&&(space.canvas||m.noteBoxes().length);
+      if(emptyFlow||m.workspacePins().length)m.freezeLayout(m.board());
+    }
+    if(space.free)requests.set(tab,{space,view:space.canvas});
+  };
+  function median(values){
+    values.sort((a,b)=>a-b);
+    return (values[Math.floor((values.length-1)/2)]+values[Math.floor(values.length/2)])/2;
+  }
+  function placeNear(b,layout,view,width,height){
+    const viewport=view&&{x:view.x,y:view.y,w:width/view.zoom,h:height/view.zoom};
+    const visible=viewport?layout.filter(a=>intersects(a,viewport)):layout;
+    const flow=m.find(b.t),peers=visible.filter(a=>a.flow===flow);
+    const anchors=peers.length?peers:visible;
+    const available=rect=>!layout.some(a=>intersects(a,rect));
+    if(!anchors.length){
+      const x=viewport?Math.round(viewport.x+(viewport.w-b.w)/2):0;
+      const y=viewport?Math.round(viewport.y+(viewport.h-b.h)/2):0;
+      if(available({...b,x,y})){Object.assign(b,{x,y});return;}
+    }
+    // A distant outlier shouldn't pull the target away from a cluster.
+    const near=anchors.length?anchors:layout;
+    const cx=median(near.map(a=>a.x+a.w/2)),cy=median(near.map(a=>a.y+a.h/2));
+    const candidates=[];
+    for(const a of layout){
+      const gap=a.g&&!a.g.fold?Math.max(48,Math.ceil(12/(view?.zoom||1))):48;
+      for(const [x,y] of [[a.x+a.w+gap,a.y],[a.x,a.y+a.h+gap],[a.x-b.w-gap,a.y],[a.x,a.y-b.h-gap]]){
+        const rect={x,y,w:b.w,h:b.h};
+        const outside=viewport&&!intersects(rect,viewport);
+        const rank=outside?2:peers.length&&a.flow!==flow?1:0;
+        candidates.push({rect,rank,distance:(x+b.w/2-cx)**2+(y+b.h/2-cy)**2});
+      }
+    }
+    candidates.sort((a,b)=>a.rank-b.rank||a.distance-b.distance);
+    // At least the slot beyond the rightmost edge is always available.
+    const {rect}=candidates.find(c=>available(c.rect));
+    b.x=rect.x;b.y=rect.y;
+  }
   function boxes(rows,width,height,cardWidth,cardHeight,arrange=false) {
     const free=m.activeSpace().free;
     const output=[],placed=[],missing=[];
@@ -36,15 +80,25 @@
     }
     // Notes and files occupy workspace coordinates too, even offscreen or
     // in a different flow. Only move cards that still need a position.
-    if (missing.length) placed.push(...m.noteBoxes());
+    let layout,fixed;
     for (const b of missing) {
-      let obstacle;
-      while ((obstacle=placed.find(p=>intersects(p,b)))) {
-        const below=obstacle.y+obstacle.h+48,right=obstacle.x+obstacle.w+48;
-        if (!arrange && below-b.y<right-b.x) b.y=below;
-        else b.x=right;
+      const request=!arrange&&requests.get(b.t);
+      if(!arrange)requests.delete(b.t);
+      if(request&&request.space===m.activeSpace()&&!xy.has(b.t)){
+        layout??=m.cardGroups.placementBoxes(placed);
+        placeNear(b,layout,request.view,width,height);
+      }else{
+        fixed??=placed.concat(m.noteBoxes());
+        let obstacle;
+        while ((obstacle=fixed.find(p=>intersects(p,b)))) {
+          const below=obstacle.y+obstacle.h+48,right=obstacle.x+obstacle.w+48;
+          if (!arrange && below-b.y<right-b.x) b.y=below;
+          else b.x=right;
+        }
       }
       placed.push(b);
+      fixed?.push(b);
+      if(layout)layout.push({...b,flow:m.find(b.t)});
       if (!arrange) {put(b);dirty=true;}
     }
     if (dirty) m.save();
@@ -58,28 +112,31 @@
     space.free=true;
   };
   m.placeResizedCard=put;
-  function visible() {return m.board();}
+  function visible() {return m.board().filter(b=>!m.cardGroups.hidden(b.t));}
   function items(){
-    return m.noteBoxes().map(t=>({t,item:true,x:t.x,y:t.y,w:t.w,h:t.h}));
+    return m.noteBoxes().filter(t=>!m.cardGroups.hidden(t)).map(t=>({t,item:true,x:t.x,y:t.y,w:t.w,h:t.h}));
   }
   function saveLayout(before,changes) {
     const space=m.activeSpace();
     const moved=changes.filter(b=>b.item);
     const previous=moved.map(({t})=>({t,x:t.x,y:t.y}));
     undo.set(space,{free:!!space.free,before,previous,view:m.camera()});
+    // The first manual move stores every previously automatic position.
+    const positions=space.free?changes:before;
     m.freezeLayout(before);
     for(const b of changes){
       if(b.item) Object.assign(b.t,{x:b.x,y:b.y});
       else put(b);
     }
-    if(moved.length) m.canvasItems.change();
-    m.save();
+    if(moved.length) m.canvasItems.savePositions();
+    m.saveCanvasPositions(positions);
+    refreshActions();
+    m.redrawBoard();
   }
   m.moveBoxes=(changes)=>{
     const all=m.board(),local=new Set(m.noteBoxes());
     if(!changes.length||!changes.every(b=>b.item?local.has(b.t):all.some(a=>a.t===b.t&&!a.locked)))return false;
     saveLayout(all,changes);
-    m.redrawBoard();
     return true;
   };
   function revert() {
@@ -97,12 +154,13 @@
     if(state.previous.length){
       const currentItems=new Set(m.noteBoxes());
       for(const {t,x,y} of state.previous) if(currentItems.has(t)) Object.assign(t,{x,y});
-      m.canvasItems.change();
+      m.canvasItems.savePositions();
     }
     m.restoreCamera(state.view);
-    m.save();
+    m.saveCanvasPositions(current);
+    refreshActions();
   }
-  function fit(list=[...visible(),...m.noteBoxes()]) {
+  function fit(list=[...visible(),...items(),...m.cardGroups.frames]) {
     if (!list.length) return;
     m.rememberView();
     m.restoreCamera(m.fitBounds(list,deck.clientWidth,deck.clientHeight));
@@ -170,6 +228,8 @@
   toolbar.setAttribute("aria-label","Canvas selection");
   const count=m.el(toolbar,"strong");
   const fitButton=m.action(toolbar,"Fit",m.fitSelection);
+  m.cardSelection=selection;m.clearCardSelection=clear;
+  m.action(toolbar,"Group",()=>m.cardGroups.create(selection())).id="group-selection";
   m.action(toolbar,"Float",()=>m.floatSelection(selection()));
   fitButton.title="Zoom to fit selection";
   const moveButton=m.action(toolbar,"Move to flow",()=>{
@@ -291,12 +351,88 @@
     for(const t of selected)if(!valid.has(t))selected.delete(t);
     refreshActions();
   });
+  const openSwitcher=()=>document.querySelector("#quick-flow-menu:popover-open");
+  let closingSwitcher=false;
+  const switcher=m.action(m.picker.parentElement,"",e=>{
+    const menu=openSwitcher();
+    if(menu)menu.hidePopover();
+    else if(!e.detail||!closingSwitcher)m.quickFlows();
+    closingSwitcher=false;
+  });
+  // Native light-dismiss may close the popover before click fires.
+  switcher.onpointerdown=()=>{closingSwitcher=!!openSwitcher();};
+  switcher.setAttribute("aria-expanded","false");
+  switcher.id="quick-flows";
+  switcher.title="Switch flow ("+(Services.appinfo.OS==="Darwin"?"Option":"Alt")+" + right-click on canvas)";
+  switcher.setAttribute("aria-label","Switch flow");
+  switcher.setAttribute("aria-haspopup","dialog");
+  m.picker.after(switcher);
+  m.quickFlows=(event=null)=>{
+    if(!m.ready||m.peek)return;
+    const canvas=onCanvas,space=m.activeSpace();
+    const box=m.popup("quick-flow-menu",switcher);
+    switcher.setAttribute("aria-expanded","true");
+    box.addEventListener("beforetoggle",e=>{
+      if(e.newState==="closed")switcher.setAttribute("aria-expanded","false");
+    });
+    box.setAttribute("aria-label","Switch flow");
+    const input=m.el(box,"input");input.placeholder="Find a flow";
+    input.setAttribute("aria-label",input.placeholder);
+    const list=m.el(box,"div",null,"quick-list");
+    const empty=m.el(box,"small","No matching flows");empty.hidden=true;
+    const point=event&&canvas?{x:m.camera().x+(event.clientX-deck.getBoundingClientRect().left)/m.camera().zoom,
+      y:m.camera().y+(event.clientY-deck.getBoundingClientRect().top)/m.camera().zoom}:null;
+    for(const flow of m.flows){
+      const row=m.el(list,"div");
+      const active=flow===m.current();
+      row.toggleAttribute("data-current",active);
+      row.style.setProperty("--tint",m.flowAccent(flow));
+      function choose(fn){
+        return ()=>{
+          box.hidePopover();
+          if(space!==m.activeSpace()||!m.flows.includes(flow))return;
+          m.expandSideFlow(flow.id);
+          m.library?.minimize();m.closeOverview();
+          fn();
+        };
+      }
+      const go=m.action(row,flow.name,choose(()=>{
+        const tab=alive(flow.last)&&flow.tabs.includes(flow.last)?flow.last:flow.tabs.find(alive);
+        if(!tab&&!m.noteBoxes().some(n=>m.canvasItems.itemFlow(n)===flow))return m.newCard(flow);
+        if(!canvas&&tab)return m.jumpCard(tab);
+        if(tab&&tab!==gBrowser.selectedTab)gBrowser.selectedTab=tab;
+        m.cardGroups.fitFlow(flow);
+      }),"quick-go");
+      go.title=flow.name;
+      for(const [label,fn] of [["Note",()=>m.newNote(point,null,flow)],["Card",()=>m.newCard(flow)]]){
+        const add=m.action(row,"+ "+label,choose(fn));
+        add.title="New "+label.toLowerCase()+" in "+flow.name;add.setAttribute("aria-label",add.title);
+      }
+    }
+    input.oninput=()=>{
+      const query=input.value.trim().toLowerCase();
+      for(const row of list.children)row.hidden=!row.firstChild.textContent.toLowerCase().includes(query);
+      empty.hidden=!!list.querySelector("div:not([hidden])");
+    };
+    box.onkeydown=e=>{
+      const rows=[...list.querySelectorAll("div:not([hidden]) .quick-go")];
+      if(e.key==="Enter"&&e.target===input)rows[0]?.click();
+      else if(rows.length&&["ArrowDown","ArrowUp"].includes(e.key)){
+        const i=rows.indexOf(e.target.closest("div")?.querySelector(".quick-go"));
+        rows[(e.key==="ArrowDown"?i+1:i<0?rows.length-1:i+rows.length-1)%rows.length].focus();
+      }else return;
+      e.preventDefault();e.stopPropagation();
+    };
+    box.style.left=Math.max(6,Math.min(event?.clientX??m.picker.getBoundingClientRect().left,innerWidth-box.offsetWidth-8))+"px";
+    box.style.top=Math.max(6,Math.min(event?.clientY??switcher.getBoundingClientRect().bottom+6,innerHeight-box.offsetHeight-8))+"px";
+    input.focus();
+  };
   function commands() {
     const list=selection();
     return [
       ["Auto-organize canvas",m.organize],
       ["Zoom to fit workspace",m.fitCanvas],
-      ...(list.length?[["Zoom to fit selection",()=>fit(list)],["Clear selection",clear]]:[]),
+      ...(list.length?[["Group selection...",()=>m.cardGroups.create(list)],["Zoom to fit selection",()=>fit(list)],["Clear selection",clear]]:[]),
       ...(m.canUndoCanvas()?[["Undo last layout change",revert]]:[]),
       [snap()?"Disable snapping":"Enable snapping",()=>Services.prefs.setBoolPref("cardbrowser.gridSnap",!snap())]
     ];
@@ -332,7 +468,18 @@
     if(!note && !bend){
       const view=m.camera(),rect=deck.getBoundingClientRect();
       const point={x:view.x+(e.clientX-rect.x)/view.zoom,y:view.y+(e.clientY-rect.y)/view.zoom};
+      m.action(box,"Switch flow...",()=>{close();m.quickFlows(e);});
       m.action(box,"New note",()=>{close();m.newNote(point,null,m.current());},"new-note");
+      m.action(box,"New note in flow...",()=>{
+        close();
+        const picker=m.popup("cg-flows",deck);picker.classList.add("cg-menu");
+        m.el(picker,"strong","New note in");
+        for(const flow of m.flows)m.action(picker,flow.name,()=>{
+          picker.hidePopover();if(m.flows.includes(flow))m.newNote(point,null,flow);
+        },"choice");
+        picker.style.left=Math.max(4,Math.min(e.clientX,innerWidth-picker.offsetWidth-8))+"px";
+        picker.style.top=Math.max(4,Math.min(e.clientY,innerHeight-picker.offsetHeight-8))+"px";
+      });
       if(m.files) for(const images of [true,false])
         m.action(box,images?"Add image…":"Add file…",()=>{close();m.files.pick(images,point);});
     }
@@ -354,7 +501,7 @@
     if (x!=null) gx.style.left=(x-view.x)*view.zoom+"px";
     if (y!=null) gy.style.top=(y-view.y)*view.zoom+"px";
   };
-  m.placing=()=>!!drag;
+  m.placing=()=>!!drag||!!m.cardGroups?.dragging;
   m.moveDelta=(d,x,y,z,shift,gx,gy)=>{
     const snapping=snap()&&!shift;
     return {
@@ -362,6 +509,11 @@
       dy:snapping?axis(d,"y","h",y/z,z,gy):y/z,
       snapping
     };
+  };
+  m.guidedMove=(d,x,y,shift)=>{
+    const delta=m.moveDelta(d,x,y,d.view.zoom,shift,gx,gy);
+    guides.hidden=!delta.snapping;
+    return delta;
   };
   function axis(drag,name,size,delta,zoom,guide){
     const anchor=drag.anchor;
@@ -438,6 +590,12 @@
     const t=node.note || m.representative(node.cardTab||node.querySelector(".card-strip")?.cardTab);
     if(node.note && !selected.has(t) && !e.shiftKey && !e.target.closest("header,.canvas-file,[data-overview]"))return;
     if (!t) return;
+    if(e.shiftKey&&onCanvas&&m.cardGroups.groupOf(t)&&!xy.get(t)?.locked){
+      // Defer selection until release so Shift can precede the drag.
+      drag={id:e.pointerId,t,x:e.clientX,y:e.clientY,space:m.activeSpace(),shiftClick:true};
+      suppress=true;e.preventDefault();e.stopPropagation();
+      return;
+    }
     if (e.shiftKey && onCanvas) {
       if (!selected.delete(t)) selected.add(t);
       suppress=true;
@@ -464,13 +622,14 @@
     const x=e.clientX-d.x,y=e.clientY-d.y;
     if (!d.anchor) {
       if (Math.hypot(x,y)<5) return;
+      if(d.shiftClick&&!selected.has(d.t))clear();
       d.all=m.board();
       const boxes=d.all.concat(items());
       d.anchor=boxes.find(b=>b.t===d.t);
       if (!d.anchor) {drag=null;return;}
       d.view=m.camera();
       d.moves=boxes.filter(b=>!b.locked && (b===d.anchor || selected.has(b.t)));
-      d.rest=boxes.filter(b=>!d.moves.includes(b));
+      d.rest=boxes.filter(b=>!d.moves.includes(b)&&!m.cardGroups.hidden(b.t)).concat(m.cardGroups.frames.filter(r=>!r.list.some(b=>d.moves.some(v=>v.t===b.t))));
       d.nodes=m.boardNodes(d.moves.filter(b=>!b.item).map(b=>b.t));
       const movingItems=new Set(d.moves.filter(b=>b.item).map(b=>b.t));
       for(const node of surface.querySelectorAll(".canvas-note"))if(movingItems.has(node.note))d.nodes.push(node);
@@ -480,8 +639,7 @@
       suppress=true;
     }
     const z=d.view.zoom;
-    const delta=m.moveDelta(d,x,y,z,e.shiftKey,gx,gy);
-    guides.hidden=!delta.snapping;
+    const delta=m.guidedMove(d,x,y,e.shiftKey);
     d.dx=delta.dx;d.dy=delta.dy;
     for (const node of d.nodes) {
       node.setAttribute("data-placing","");
@@ -489,6 +647,7 @@
       node.style.translate=d.dx*scale+"px "+d.dy*scale+"px";
     }
     m.moveLines(d.moves,d.dx*z,d.dy*z);
+    m.cardGroups.hover(e,d.moves);
     e.preventDefault();e.stopPropagation();
   }
   function finish(e) {
@@ -508,7 +667,13 @@
       changed();
       return;
     }
-    if (!d.anchor) return;
+    if(!d.anchor){
+      if(d.shiftClick&&commit){
+        if(!selected.delete(d.t))selected.add(d.t);
+        changed();
+      }
+      return;
+    }
     m.moveLines([],0,0);
     guides.hidden=true;
     surface.removeAttribute("data-pan-capture");
@@ -518,9 +683,11 @@
       node.style.removeProperty("translate");
     }
     refreshActions();
+    const layout=d.moves.map(b=>({...b,x:b.x+d.dx,y:b.y+d.dy}));
+    if(m.cardGroups.drop(commit?d.moves:null,e,false,layout))return;
     const notes=new Set(m.noteBoxes());
     if (commit && d.moves.every(b=>b.item?notes.has(b.t):alive(b.t) && m.flows.includes(m.find(b.t)))) {
-      saveLayout(d.all,d.moves.map(b=>({...b,x:b.x+d.dx,y:b.y+d.dy})));
+      saveLayout(d.all,layout);
       m.restoreCamera(d.view);
     }
   }

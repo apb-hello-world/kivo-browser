@@ -62,7 +62,8 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
           const tabs=m.flows.flatMap(f=>f.tabs).slice(0,3);
           for(const t of tabs)if(!m.isPinned(t))m.togglePin(t);
           m.reorderPins(m.workspacePins().map(pinTab=>({pinTab})),2,1);
-          const order=m.workspacePins();m.togglePin(order[1]);m.save();
+          const order=m.workspacePins();m.togglePin(order[1]);
+          m.cardGroups.setPinVisible(order[0],true);m.save();
           return order.map(m.identity)""")
         assert len(expected)>=3
         time.sleep(1)
@@ -72,4 +73,8 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
           if(!middle||m.isPinned(middle))return null;
           m.togglePin(middle);return m.workspacePins().map(m.identity)""")
         assert actual==expected,(actual,expected)
+        assert js("""const [visible,repinned,hidden]=m.workspacePins();
+          return !m.cardGroups.pinHidden(visible) && m.cardGroups.pinHidden(repinned) &&
+            m.cardGroups.pinHidden(hidden) && !document.querySelector('.qa-tip') &&
+            Services.prefs.getBoolPref('kivo.pins.explainedCanvas',false)""")
         print("PASS reorder, unpin, restart, repin with duplicate URLs")

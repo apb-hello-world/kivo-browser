@@ -1,16 +1,19 @@
-// Windows installations and local Mac previews. Local previews make no network requests.
+// Windows and Mac installations. Local previews make no network requests.
 const repository="apb-hello-world/kivo-browser";
 // Resolve each asset independently. A Mac-only tag cannot displace Windows.
 export async function releaseFeed(channel,asset,get){
-  const preview=channel==="preview";
-  const prefix=preview?"preview-":"stable-";
+  if(!["github","preview","beta"].includes(channel))return null;
+  const prefix=channel==="github"?"stable-":channel+"-";
   for(let page=1;page<=10;page++){
     const res=await get("https://api.github.com/repos/"+repository+"/releases?per_page=100&page="+page);
     if(!res.ok)return null;
     const releases=await res.json();
+    if(!Array.isArray(releases))return null;
     for(const r of releases){
-      if(r.draft||r.prerelease!==preview||!r.tag_name.startsWith(prefix)||
-         !/^[a-zA-Z0-9._-]+$/.test(r.tag_name))continue;
+      if(r?.draft!==false||r.prerelease!==(channel!=="github")||
+         (channel==="beta"&&r.immutable!==true)||!Array.isArray(r.assets)||
+         typeof r.tag_name!=="string"||!r.tag_name.startsWith(prefix)||
+         !/^\d+(?:\.\d+){0,3}$/.test(r.tag_name.slice(prefix.length)))continue;
       if([asset,asset+".manifest"].every(name=>r.assets.some(a=>a.name===name&&a.state==="uploaded")))
         return "https://github.com/"+repository+"/releases/download/"+r.tag_name+"/";
     }
@@ -56,8 +59,20 @@ export async function download(config,folder,get){
   const feed=channel==="local"?"":await releaseFeed(channel,asset,get);
   if(feed===null)return;
   const meta=await get(feed+asset+".manifest");
-  if(!meta.ok||Number(meta.headers.get("content-length"))>512)return;
-  const text=await meta.text();
+  if(!meta.ok||!meta.body||Number(meta.headers.get("content-length"))>512)return;
+  const bytes=new Uint8Array(512);
+  let length=0;
+  const manifest=meta.body.getReader();
+  try{
+    for(;;){
+      const {done,value}=await manifest.read();
+      if(done)break;
+      if(value.length>bytes.length-length)return;
+      bytes.set(value,length);
+      length+=value.length;
+    }
+  }finally{await manifest.cancel().catch(()=>{});}
+  const text=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes.subarray(0,length));
   const info=await verifyManifest(crypto,config,text);
   if(!info)return;
   await IOUtils.makeDirectory(folder,{permissions:0o700});
@@ -84,6 +99,27 @@ export async function download(config,folder,get){
     await IOUtils.writeUTF8(marker,text,{tmpPath:tmp,flush:true});
   }finally{await IOUtils.remove(tmp,{ignoreAbsent:true});}
 }
+const macConfig=/^KIVO1\|macos-arm64\|(github|preview|beta)\|\d{14}\|[0-9A-F]{144}$/;
+// Keep restart notices and extraction in sync with matchingChannel in mac_launcher.m.
+// Local developer bundles have no update.conf and use the manual queue only.
+export function compatibleMacUpdate(installed,config,version,candidate){
+  if(!/^\d{14}$/.test(installed)||!/^\d{14}$/.test(version)||version<=installed)return false;
+  if(config===null)return true;
+  if(!macConfig.test(config))return false;
+  const fields=config.split("|");
+  if(fields[3]!==installed)return false;
+  fields[3]=version;
+  return fields.join("|")===candidate;
+}
+async function pendingMacVersion(app,config){
+  const resources=PathUtils.join(app,"Contents","Resources");
+  const stamp=PathUtils.join(resources,"kivo-build");
+  if(!await IOUtils.exists(stamp))return null;
+  const version=await read(stamp);
+  if(version<=Services.appinfo.appBuildID)return null;
+  const candidate=config===null?null:await read(PathUtils.join(resources,"update.conf")).catch(()=>null);
+  return compatibleMacUpdate(Services.appinfo.appBuildID,config,version,candidate)?version:null;
+}
 // Extract only after checking the signed channel, size and digest. The
 // launcher independently enforces Developer ID and team before swapping.
 async function stageMac(zip,folder,config,version){
@@ -99,12 +135,9 @@ async function stageMac(zip,folder,config,version){
       observe(_,topic){if(topic==="process-finished"&&proc.exitValue===0)resolve();else reject(Error("Mac extraction failed"));}
     }));
     const app=PathUtils.join(temp,"Kivo.app");
-    const stamp=path=>read(PathUtils.join(path,"Contents","Resources","kivo-build"));
-    const parts=config.split("|");parts[3]=version;
-    if(await stamp(app)!==version||await read(PathUtils.join(app,"Contents","Resources","update.conf"))!==parts.join("|"))
-      throw Error("Mac release mismatch");
+    if(await pendingMacVersion(app,config)!==version)throw Error("Mac release mismatch");
     if(await IOUtils.exists(next)){
-      if(await stamp(next)>Services.appinfo.appBuildID)return;
+      if(await pendingMacVersion(next,config))return;
       await IOUtils.move(next,PathUtils.join(temp,"Previous.app"),{noOverwrite:true});
     }
     await IOUtils.move(app,next,{noOverwrite:true});
@@ -117,22 +150,21 @@ async function check(){
     const exe=Services.dirsvc.get("XREExeF",Ci.nsIFile);
     if(Services.appinfo.OS==="Darwin"){
       const app=exe.parent.parent.parent;
-      const marker=PathUtils.join(app.parent.path,".KivoUpdates.noindex","Next.app","Contents","Resources","kivo-build");
-      const version=await IOUtils.exists(marker)?await read(marker):"";
-      const next=/^\d{14}$/.test(version)&&version>Services.appinfo.appBuildID?{version}:null;
-      if(current?.version!==next?.version)changed(next);
+      const folder=PathUtils.join(app.parent.path,".KivoUpdates.noindex");
       const path=PathUtils.join(app.path,"Contents","Resources","update.conf");
-      if(!next&&Date.now()>=nextFetch&&await IOUtils.exists(path)){
+      const config=await IOUtils.exists(path)?await read(path):null;
+      const version=await pendingMacVersion(PathUtils.join(folder,"Next.app"),config);
+      const next=version?{version}:null;
+      if(current?.version!==next?.version)changed(next);
+      if(!next&&Date.now()>=nextFetch&&macConfig.test(config)&&config.split("|")[3]===Services.appinfo.appBuildID){
         nextFetch=Date.now()+4*3600000;
-        const config=await read(path);
-        if(/^KIVO1\|macos-arm64\|(github|preview)\|\d{14}\|[0-9A-F]{144}$/.test(config))
-          await download(config,PathUtils.join(app.parent.path,".KivoUpdates.noindex"),request);
+        await download(config,folder,request);
       }
       return;
     }
     const root=exe.parent.parent.path;
     const config=await read(PathUtils.join(root,"update.conf"));
-    if(!/^KIVO1\|(machine|user)\|(github|preview|local)\|\d{14}\|[0-9A-F]{144}$/.test(config))return;
+    if(!/^KIVO1\|(machine|user)\|(github|preview|beta|local)\|\d{14}\|[0-9A-F]{144}$/.test(config))return;
     const [,scope,channel]=config.split("|");
     const local=Services.dirsvc.get("LocalAppData",Ci.nsIFile).path;
     const folder=PathUtils.join(local,"Kivo","Updates",scope+"-"+channel);
@@ -171,7 +203,7 @@ function restart(){
   finally{Services.obs.removeObserver(launch,"quit-application-granted");}
 }
 // The installed release, independent of the next queued package.
-export const installedRelease="preview-51.1";
+export const installedRelease="beta-1";
 
 export function recordRelease(prefs,build,tag=installedRelease){
   if(!/^\d{14}$/.test(build))return false;
@@ -203,7 +235,7 @@ export async function installedNotice(){
   if(!recordRelease(prefs,build))return null;
   const origin=test||prefs.getBoolPref("cardbrowser.updates.localWebsite",false)
     ?"http://127.0.0.1:4173":"https://kivo-browser.app";
-  return {label:installedRelease.replace("preview-","Preview ").replace("stable-",""),
+  return {label:installedRelease.replace("preview-","Preview ").replace("beta-","Beta ").replace("stable-",""),
     url:origin+"/updates#"+installedRelease};
 }
 

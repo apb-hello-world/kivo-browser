@@ -28,11 +28,14 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         wait(js,"matchMedia('(prefers-reduced-motion: reduce)').matches")
         js("""document.body.append(sampleCover);
           window.originalModel=m;
-          window.CardFlows={ready:true,startStorage(){},storageReady:false};
+          window.CardFlows={ready:true,startStorage(){},storageReady:false,
+            redrawBoard(){this.boardDrawn=!sampleCover.isConnected;},
+            refreshSidebar(){this.sideDrawn=!sampleCover.isConnected;}};
           Services.scriptloader.loadSubScript('chrome://browser/content/kivo-startup.js',window)""")
         time.sleep(.35)
         assert js("return sampleCover.isConnected && !sampleCover.getAnimations({subtree:true}).length")
         js("m.storageError='test'")
         wait(js,"!sampleCover.isConnected")
+        assert js("return m.boardDrawn && m.sideDrawn")
         js("window.CardFlows=originalModel")
         print('PASS delayed startup, coverage, dismissal, reduced motion and storage error')

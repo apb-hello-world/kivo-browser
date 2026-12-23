@@ -42,6 +42,7 @@
         register(label.querySelector("select")?label.firstChild.textContent:label.textContent,tab,label.control||label.querySelector("input,select"),({
           "default-card-flow":"workspace routing external links new tab destination",
           "external-float":"external links windows browser",
+          "keep-pinned-awake":"sleep inactive pins automatic memory",
           "confirm-close-cards":"warning prompt confirmation delete",
           "snap-cards":"snap align panning",
           "zoom-to-flows":"minimum zoom scroll wheel navigation"
@@ -124,6 +125,11 @@
         reveal(item,true);
       }
     }));
+    function visibleControls() {
+      const controls = menu.querySelectorAll("button:enabled,input:enabled,select:enabled,textarea:enabled,summary");
+      return Array.from(controls).filter(node => node.getClientRects().length);
+    }
+
     function navigate(e) {
       if (e.isComposing) return;
       const target=document.activeElement, key=e.key;
@@ -134,7 +140,7 @@
         else {menu.hidePopover();document.getElementById("card-settings").focus();}
         return;
       }
-      if (e.ctrlKey && key.toLowerCase()==="f") {
+      if ((e.ctrlKey || e.metaKey) && key.toLowerCase()==="f") {
         e.preventDefault();input.focus();input.select();return;
       }
       if (target===input && results.length) {
@@ -143,14 +149,16 @@
       }
       if (key==="Tab") {
         e.preventDefault();
-        const nodes=[...menu.querySelectorAll("button:enabled,input:enabled,select:enabled,summary")].filter(n=>n.getClientRects().length);
+        const nodes = visibleControls();
         const i=nodes.indexOf(target);
-        nodes[(i+step+nodes.length)%nodes.length].focus();
+        const next = i < 0 ? (e.shiftKey ? nodes.length - 1 : 0) : (i + step + nodes.length) % nodes.length;
+        nodes[next]?.focus();
         return;
       }
       if (key==="Enter" && target.type==="checkbox") {e.preventDefault();target.click();return;}
-      if (!key.startsWith("Arrow") || target===input || target.type==="text" ||
-          (target.type==="range" && (key==="ArrowLeft" || key==="ArrowRight"))) return;
+      // Native controls own their arrows, including number stepping, text
+      // selection and changing the option in a closed select.
+      if (!key.startsWith("Arrow") || target.matches("select,textarea,input:not([type=checkbox])")) return;
       e.preventDefault();
       const horizontal=key==="ArrowLeft" || key==="ArrowRight";
       const group=target.closest("nav,.color-scopes,.swatches,#sleep-delay");
@@ -160,7 +168,7 @@
         next.focus();
         if (!group.matches(".swatches")) next.click();
       } else {
-        const nodes=[...menu.querySelectorAll("button:enabled,input:enabled,select:enabled,summary")].filter(n=>n.getClientRects().length);
+        const nodes = visibleControls();
         const row=n=>n.closest(".setting-line,nav,.color-scopes,#sleep-delay")||n;
         const i=nodes.indexOf(target);
         for (let j=1;j<nodes.length;j++) {

@@ -37,7 +37,7 @@ input.kivo-check[type=checkbox] {
 input.kivo-check:disabled {cursor:default;}
 input.kivo-check:focus-visible {outline:2px solid var(--mint,var(--card-text));outline-offset:2px;}
 #card-options #settings-backups [hidden] {display:none;}
-#card-options :is(#snapshot-count,#vault-count) {width:86px;height:32px;box-sizing:border-box;padding:3px 8px;text-align:center;font-variant-numeric:tabular-nums;}
+#card-options :is(#snapshot-count,#vault-count) {text-align:center;}
 :is(#backup-password,#sync-password,#sync-review,#extension-recovery) {
   width:min(400px,90vw);box-sizing:border-box;padding:24px;margin:auto;border:1px solid #465670;
   color-scheme:dark;color:#edf3ff;background:#151e30;border-radius:16px;
@@ -154,25 +154,26 @@ input.kivo-check:focus-visible {outline:2px solid var(--mint,var(--card-text));o
 #settings-sync small,#sync-password small {overflow-wrap:anywhere;}
 #sync-review {width:min(480px,92vw);max-height:90vh;overflow:auto;}
 /* Shared compact fields in settings dialogs. The real select remains keyboard accessible. */
-:is(#card-options,#sync-review,#sync-password,#backup-password) .dialog-field {
+:is(#card-options,#sync-review,#sync-password,#backup-password,.cg-editor) .dialog-field {
   display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;margin-block:14px;
 }
-:is(#card-options,#sync-review,#sync-password,#backup-password) .dialog-field label {margin:0;}
-#card-options .dialog-field {margin:0;padding:5px;}
-#card-options .dialog-field label {padding:0;cursor:default;flex:none;}
+:is(#card-options,#sync-review,#sync-password,#backup-password,.cg-editor) .dialog-field label {margin:0;}
+#card-options .dialog-field {margin:0;padding:5px 8px;}
+#card-options .dialog-field label {padding:0;cursor:default;max-width:100%;overflow-wrap:anywhere;}
+#card-options .dialog-field :is(select,input):disabled {opacity:.65;cursor:default;}
 #card-options .dialog-field select:focus-visible {outline-color:var(--card-accent);}
-.dialog-select {display:grid;position:relative;align-items:center;height:36px;}
-.dialog-select::before {content:attr(data-value);visibility:hidden;white-space:pre;padding-inline:12px 36px;font:inherit;}
+.dialog-select {display:grid;position:relative;align-items:center;height:36px;min-width:min(100%,108px);max-width:100%;overflow-wrap:anywhere;}
+.dialog-select::before {min-width:0;overflow:hidden;content:attr(data-value);visibility:hidden;white-space:pre;padding-inline:12px 36px;font:inherit;}
 .dialog-select svg {position:absolute;top:10px;z-index:1;inset-inline-end:10px;width:16px;height:16px;pointer-events:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}
-:is(#card-options,#sync-review,#sync-password,#backup-password) .dialog-field :is(input[type=number],select) {
+:is(#card-options,#sync-review,#sync-password,#backup-password,.cg-editor) .dialog-field :is(input[type=number],select) {
   box-sizing:border-box;height:36px;margin:0;padding:0 10px;border:1px solid #465670;border-radius:8px;
   font:inherit;font-variant-numeric:tabular-nums;color:inherit;background:#0c1424;text-align:start;
 }
-:is(#card-options,#sync-review,#sync-password,#backup-password) .dialog-field input[type=number] {width:12ch;min-width:108px;}
-:is(#card-options,#sync-review,#sync-password,#backup-password) .dialog-field select {
+:is(#card-options,#sync-review,#sync-password,#backup-password,.cg-editor) .dialog-field input[type=number] {width:12ch;min-width:108px;}
+:is(#card-options,#sync-review,#sync-password,#backup-password,.cg-editor) .dialog-field select {
   appearance:none;position:absolute;inset:0;width:100%;min-width:0;padding-inline:10px 30px;cursor:pointer;
 }
-:is(#card-options,#sync-review,#sync-password,#backup-password) .dialog-field :is(input,select):is(:hover,:focus) {
+:is(#card-options,#sync-review,#sync-password,#backup-password,.cg-editor) .dialog-field :is(input,select):enabled:is(:hover,:focus) {
   background:#202d42;border-color:var(--card-accent);
 }
 #sync-review small.dialog-hint:not(:empty) {color:#bcc9dd;line-height:1.5;}
@@ -244,15 +245,16 @@ input.kivo-check:focus-visible {outline:2px solid var(--mint,var(--card-text));o
 #sync-password .sync-info {font-size:12px;margin-top:4px;}
 #sync-password form > small:first-of-type {color:#bcc9dd;}
 #settings-sync .sync-providers {margin-top:14px;padding:4px 14px 14px;border-radius:12px;background:#111c2c66;border:1px solid #879eca33;}
-#card-options label:has(#default-card-flow,#canvas-scrolling) {
-  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,48%);
-  align-items:center;min-height:44px;padding:6px 8px;gap:8px;
+/* Allow long workspace names without pushing the control outside the row. */
+#card-options .dialog-field.flow-destination {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(0,48%);
+  padding:6px 8px;
+  gap:8px;
 }
-#canvas-scrolling,#default-card-flow,#settings-sync .sync-providers select {font:inherit;color:inherit;background:#202d42;border:1px solid #465670;border-radius:7px;padding:6px 10px;min-width:135px;}
-#default-card-flow,#canvas-scrolling {justify-self:end;box-sizing:border-box;max-width:100%;min-width:min(150px,100%);margin:0;text-overflow:ellipsis;}
+#default-card-flow {text-overflow:ellipsis;}
 @media (max-width:520px) {
-  #card-options label:has(#default-card-flow,#canvas-scrolling) {grid-template-columns:minmax(0,1fr);min-height:72px;}
-  #default-card-flow,#canvas-scrolling {width:100%;}
+  #card-options .dialog-field.flow-destination {grid-template-columns:minmax(0,1fr);}
 }
 #settings-sync .sync-providers button {margin-top:8px;}
 #settings-sync .sync-bulk {display:flex;gap:8px;flex-wrap:wrap;margin:4px 6px 10px}

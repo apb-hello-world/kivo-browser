@@ -1,9 +1,13 @@
 """Stage the local Firefox artifact without changing the development runtime."""
 from pathlib import Path
+from browser_defaults import render_preferences
+from check_gecko_inputs import verify_revision
 import shutil, tempfile, re, ctypes as c, struct, json, sys
 from ctypes import wintypes as w
 
 root=Path(__file__).resolve().parents[1]
+if '--release' in sys.argv:
+    verify_revision(root / 'firefox')
 dist=root/'dist'
 source=root/'firefox/obj-fly/dist/bin'
 stage=Path(tempfile.mkdtemp(prefix='Kivo-',dir=dist))
@@ -106,21 +110,7 @@ if '--startup-probe' in sys.argv:
     stage_probe(runtime)
 prefs=browser/'defaults/preferences/firefox-branding.js'
 with prefs.open('a',encoding='utf8') as out:
-    for name,value in {'cardbrowser.flyMode':True,'ui.key.menuAccessKeyFocuses':False,
-        'browser.privateWindowSeparation.enabled':False,'browser.firefoxbridge.enabled':False,'browser.shell.checkDefaultBrowser':False,'browser.aboutwelcome.enabled':False,
-        # Suppress Firefox's own first-run terms UI without recording acceptance.
-        'browser.preonboarding.enabled':False,'termsofuse.bypassNotification':True,
-        'browser.startup.homepage_override.mstone':'ignore','browser.startup.firstrunSkipsHomepage':True,
-        'browser.startup.page':3,'browser.tabs.hoverPreview.showThumbnails':True,
-        'browser.startup.preXulSkeletonUI':False,'browser.startup.blankWindow':False,
-        'browser.newtabpage.activity-stream.asrouter.userprefs.cfr.features':False,
-        'app.update.auto':False,'app.update.background.enabled':False,'app.update.url.manual':'about:blank',
-        'app.update.url.details':'about:blank','browser.shell.defaultBrowserAgent.enabled':False,
-        # Firefox's first-run data policy can open a background tab even
-        # with health reports off. Disable submission, never fake consent.
-        'datareporting.policy.dataSubmissionEnabled':False,
-        'datareporting.healthreport.uploadEnabled':False}.items():
-        print('\npref('+json.dumps(name)+', '+json.dumps(value)+');',file=out)
+    out.write(render_preferences(separator="\n\n"))
 (runtime/'distribution').mkdir()
 (runtime/'distribution/policies.json').write_text(json.dumps({'policies':{'DisableAppUpdate':True}}))
 shell=runtime/'moz-src/browser/components/shell/ShellService.sys.mjs'

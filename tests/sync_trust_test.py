@@ -3,9 +3,7 @@ from pathlib import Path
 import tempfile, json, os, base64
 from storage_test import browser, demo, run, wait
 
-if os.getenv("KIVO_TEST_STAGE"):
-    demo.EXE = Path(os.environ["KIVO_TEST_STAGE"]) / "runtime/Kivo.exe"
-    os.environ["XUL_APP_FILE"] = str(demo.EXE.parent / "browser/application.ini")
+demo.use_staged_runtime()
 demo.PREFS+='user_pref("cardbrowser.firstFlight.v1", true);\n'
 demo.SITES=["https://example.invalid/test"]
 phrase="preview old test phrase"

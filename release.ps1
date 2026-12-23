@@ -1,6 +1,6 @@
 param(
     [string]$Platform='Both',
-    [ValidateSet('Local','Preview','Stable')][string]$Channel='Local',
+    [ValidateSet('Local','Preview','Beta','Stable')][string]$Channel='Local',
     [ValidateSet('Both','User','Machine')][string]$WindowsScope='Both',
     [string]$Version,
     [switch]$Draft,

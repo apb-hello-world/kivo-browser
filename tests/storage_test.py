@@ -6,15 +6,20 @@ import demo
 demo.SITES = ["https://example.invalid/one","https://example.invalid/one","https://example.invalid/three"]
 demo.PREFS += 'user_pref("network.dns.localDomains", "example.invalid");\n'
 @contextmanager
-def browser(profile, legacy=False, failed=False, *, purge=True, urls=None):
+def browser(profile, legacy=False, failed=False, *, purge=True, urls=None, on_launch=None):
     port=profile/"MarionetteActivePort"
     port.unlink(missing_ok=True)
     process=demo.launch(profile,True,purge=purge,**({"urls":urls} if urls is not None else {}))
     try:
+        if on_launch:
+            on_launch(process)
         for _ in range(220):
             if port.exists() and port.stat().st_size: break
             if process.poll() is not None: raise RuntimeError(process.returncode)
             time.sleep(.1)
+        # LaunchServices registers even a headless app. Route links back as
+        # soon as the test browser is up, including during long benchmarks.
+        demo.restore_link_handler()
         with socket.create_connection(("127.0.0.1",int(port.read_text())),30) as sock:
             f=sock.makefile("rb")
             def recv():
@@ -76,6 +81,17 @@ if __name__=="__main__":
                 field.dispatchEvent(new window.Event('input'));editor.close();
                 m.logActivity("Test","Storage");m.save()""")
             time.sleep(.7)
+            body = 'Escaped "quotes" and \\ paths\n]},"notes":[] 📝'
+            js("window.savedBody=" + json.dumps(body) + """;window.beforeEdit=m.database.data;
+                const note=m.noteBoxes()[0];note.body=savedBody;m.canvasItems.bodyChanged(note)""")
+            assert run(js, """const current=m.database.data;
+                if(JSON.parse(current).notes[0].body!==savedBody)return false;
+                try {await m.database.applySync(beforeEdit,beforeEdit,"null");return false;}
+                catch(e) {if(!String(e).includes("Workspace changed"))throw e;}
+                try {await m.database.applySync(current,"{}","null");return false;}
+                catch(e) {if(!String(e).includes("Invalid Kivo backup"))throw e;}
+                return m.database.data===current && m.database.syncState===null;""")
+            print("PASS escaped note text and rejected stale or invalid Sync updates")
             print(js("return [m.storageError,JSON.parse(m.database.data).spaces[0].name,String(m.database.error)]"))
             assert run(js,"""Services.prefs.setIntPref("cardbrowser.snapshotCount",2);
                 for(let i=0;i<3;i++) await m.database.snapshot();
@@ -98,6 +114,7 @@ if __name__=="__main__":
             assert js("return m.spaces[0].name")=="Storage test"
             print(js("return [m.noteBoxes().map(n=>n.title),m.workspacePins().length,m.rows().map(r=>r.tabs.length),m.storageError]"))
             assert js("return m.noteBoxes()[0]?.title==='Saved note' && m.workspacePins().length===1 && m.rows()[0].tabs.length===2")
+            assert js("return m.noteBoxes()[0].body")==body
             print("restart OK")
             js("window.other=window.OpenBrowserWindow()")
             wait(js,"window.other?.CardFlows?.storageReady || window.other?.CardFlows?.storageError")
@@ -106,6 +123,7 @@ if __name__=="__main__":
               return [o.storageError,o.spaces.map(w=>w.name),o.flows.flatMap(f=>f.tabs).map(t=>t.hasAttribute('pending')),!!window.other.document.querySelector('#fly')]""")
             print("second window",info)
             assert info==[None,['Storage test'],[True]*3,True]
+            assert js("return window.other.CardFlows.noteBoxes()[0].body")==body
             js("""const o=window.other.CardFlows;
                 window.other.gBrowser.selectedTab=o.flows[0].tabs[0];o.closeOverview()""")
             wait(js,"!window.other.CardFlows.flows[0].tabs[0].hasAttribute('pending')")

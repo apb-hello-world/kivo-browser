@@ -128,7 +128,8 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
   wchar_t self[MAX_PATH];
   DWORD len=GetModuleFileNameW(nullptr,self,MAX_PATH);
   if(!len||len>=MAX_PATH) return 1;
-  const wstring dir=wstring(self).substr(0,wstring(self).find_last_of(L'\\'))+L"\\runtime";
+  const auto root=wstring(self).substr(0,wstring(self).find_last_of(L'\\')+1);
+  const wstring dir=root+L"runtime";
   const wstring exe=dir+L"\\Kivo.exe";
   const wstring ini=dir+L"\\browser\\application.ini";
   int argc;
@@ -145,7 +146,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
     return FAILED(hr)?1:0;
   }
   if(argc==2 && !wcscmp(argv[1],L"--default-settings"))
-    return (INT_PTR)ShellExecuteW(nullptr,L"open",L"ms-settings:defaultapps?registeredAppUser=Kivo",nullptr,nullptr,SW_SHOWNORMAL)>32?0:1;
+    return (INT_PTR)ShellExecuteW(nullptr,L"open",updates::defaultAppsUri(root),nullptr,nullptr,SW_SHOWNORMAL)>32?0:1;
   wstring command=quote(exe);
   const bool restarting=argc==4 && !wcscmp(argv[1],L"--restart-update");
   if(restarting){
@@ -169,7 +170,6 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
     for(int i=1;i<argc;i++) command+=L" "+quote(argv[i]);
   }
   LocalFree(argv);
-  const auto root=wstring(self).substr(0,wstring(self).find_last_of(L'\\')+1);
   // A restart can inherit runtime as its working directory, blocking the swap.
   SetCurrentDirectoryW(root.c_str());
   SetEnvironmentVariableW(L"KIVO_UPDATE_DEFERRED",nullptr);

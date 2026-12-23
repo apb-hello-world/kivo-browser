@@ -13,6 +13,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT) as t:
     app=parent/'Kivo.app'
     profile=Path(t)/'profile'
     subprocess.check_call(['ditto',sys.argv[1],app])
+    previous=stamp(app)
     demo.EXE=app/'Contents/MacOS/Kivo'
     new=stamp(Path('Kivo.app'))
     def pids():
@@ -44,6 +45,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT) as t:
             time.sleep(.2)
         print('RESULT',stamp(app),new,pids(),(profile/'compatibility.ini').read_text()[:80])
         assert stamp(app)==new and pids() and pid not in pids() and new in (profile/'compatibility.ini').read_text()
+        assert stamp(queue/'Next.app')==previous
         print('PASS restart')
     finally:
         for p in pids():os.kill(p,signal.SIGTERM)

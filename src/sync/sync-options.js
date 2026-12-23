@@ -204,7 +204,7 @@
   let connected=false,blocked=false,allKivo,allLocal;
   function paint(){
     if(!panel) return;
-    books.value=fxBooks()?"firefox":p.getStringPref(key+"library","off");
+    m.setDialogSelection(books, fxBooks()?"firefox":p.getStringPref(key+"library","off"));
     books.disabled=working||blocked;
     books.querySelector('[value="kivo"]').disabled=!connected||fxBooks();
     manageBooks.hidden=books.value!=="firefox";
@@ -212,8 +212,8 @@
       books.value==="firefox"?"Enable Bookmarks in Firefox Sync. Kivo Library details stay local.":
       booksEnabled()?"Bookmarks, folders, collections, tags, notes, Read later and saved flows. History and routing stay local.":
       connected?"Choose Kivo Sync to review your Library before merging.":"Unlock folder sync to review and share your Library.";
-    settings.value=syncPrefs()?"kivo":"off";
-    provider.value=firefox()||requestedFx()?"firefox":extensions()?"kivo":"off";
+    m.setDialogSelection(settings, syncPrefs()?"kivo":"off");
+    m.setDialogSelection(provider, firefox()||requestedFx()?"firefox":extensions()?"kivo":"off");
     settings.disabled=provider.disabled=working||blocked;
     const locked=working||blocked||fxBooks()||firefox();
     allKivo.disabled=locked||!connected||[settings,books,provider].every(s=>s.value==="kivo");
@@ -248,14 +248,8 @@
     const bulk=el(panel,"div",null,"sync-bulk");
     allKivo=action(bulk,"Use Kivo Sync for all",()=>setAll(true));
     allLocal=action(bulk,"Keep all local",()=>setAll(false));
-    const select=(title,id,options)=>{
-      const row=el(panel,"label",null,"sync-row");
-      el(row,"span",title);
-      const box=el(row,"select");
-      box.id="sync-provider-"+id;
-      for(const [k,v] of Object.entries(options)) el(box,"option",v).value=k;
-      return box;
-    };
+    const select = (title, id, options) =>
+      m.dialogField(panel, "sync-provider-" + id, title, Object.entries(options));
     settings=select("Kivo settings","settings",{kivo:"Kivo Sync",off:"Local only"});
     el(panel,"small","Sidebar behavior and edge, appearance, shortcuts and canvas controls. Window sizes, sleep, startup, Trash and backups stay local.");
     const openFx=()=>window.openPreferences("paneSync");
@@ -299,7 +293,7 @@
   }
   m.syncOptions={setup,apply,preferences,inventory,scan,
     render(on,busy){connected=on;blocked=busy;paint();},
-    booksEnabled,fxBooks,
+    booksEnabled,fxBooks,extensionsEnabled:extensions,
     canIncludeAll:()=>!fxBooks()&&!firefox()&&!requestedFx()&&!(booksEnabled()&&syncPrefs()&&extensions()),
     enabled:()=>[syncPrefs(),extensions(),booksEnabled(),fxBooks()]};
 })();

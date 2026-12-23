@@ -4,6 +4,13 @@
   const m=window.CardFlows, db=m.database, {el,action}=m;
   const {captureLibrary,recoverLibrary}=ChromeUtils.importESModule("chrome://browser/content/LibrarySync.sys.mjs");
   const encoder=new TextEncoder(), magic=encoder.encode("KIVO1");
+  const overhead=49; // KIVO1 header and authentication tag.
+  const workspaceLimit=128*1024*1024;
+  class WorkspaceTooLarge extends Error {}
+  function checkLength(length){
+    if(length<overhead)throw Error("Incomplete workspace backup");
+    if(length>workspaceLimit+overhead)throw new WorkspaceTooLarge("Workspace data exceeds 128 MiB.");
+  }
   async function crypt(input,password,encrypt) {
     if(!password) throw Error("Enter a backup password.");
     const header=encrypt?crypto.getRandomValues(new Uint8Array(33)):input.slice(0,33);
@@ -25,18 +32,18 @@
     await db.flush();
     const state=JSON.parse(db.data),files=m.files.unique(state);
     state.library=await captureLibrary();
-    const data=JSON.stringify(state);
-    const bytes=await crypt(encoder.encode(data),password,true);
+    const data=encoder.encode(JSON.stringify(state));
+    checkLength(data.length+overhead);
+    const bytes=await crypt(data,password,true);
     const tmpPath=path+"."+crypto.randomUUID()+".tmp";
-    if(!files.length) return IOUtils.write(path,bytes,{tmpPath,flush:true});
     // The authenticated workspace lists each unique payload's length and digest.
     // Write independently encrypted records so memory scales with one file.
     const header=new Uint8Array(9);
     header.set(encoder.encode("KIVOF"));
     new DataView(header.buffer).setUint32(5,bytes.length);
     try {
-      await IOUtils.write(tmpPath,header);
-      await IOUtils.write(tmpPath,bytes,{mode:"append"});
+      if(files.length)await IOUtils.write(tmpPath,header,{mode:"create"});
+      await IOUtils.write(tmpPath,bytes,{mode:files.length?"append":"create",flush:!files.length});
       for(const a of files)
         await IOUtils.write(tmpPath,await crypt(await m.files.read(a),password,true),{mode:"append",flush:true});
       await IOUtils.move(tmpPath,path);
@@ -44,31 +51,42 @@
   }
   async function readFile(path,password,confirmFiles=null) {
     const decode=bytes=>new TextDecoder("utf-8",{fatal:true}).decode(bytes);
+    const size=(await IOUtils.stat(path)).size;
+    async function record(offset,length){
+      const bytes=await IOUtils.read(path,{offset,maxBytes:length});
+      if(bytes.length!==length)throw Error("Incomplete file backup");
+      return crypt(bytes,password,false);
+    }
     const header=await IOUtils.read(path,{maxBytes:9});
     const format=decode(header.slice(0,5));
-    if(format==="KIVO1")return decode(await crypt(await IOUtils.read(path),password,false));
-    if(format!=="KIVOF" || header.length!==9)throw Error("Unknown backup format.");
-    const size=(await IOUtils.stat(path)).size;
-    const length=new DataView(header.buffer,header.byteOffset,9).getUint32(5);
-    if(length<49 || length>size-9)throw Error("Invalid backup length");
-    const data=decode(await crypt(await IOUtils.read(path,{offset:9,maxBytes:length}),password,false));
-    const state=JSON.parse(data),files=m.files.unique(state);
-    let expected=9+length;
-    for(const a of files){
-      if(!Number.isSafeInteger(a.size)||a.size<0||a.size>m.files.limit||!/^[a-f0-9]{64}$/.test(a.hash))
-        throw Error("Invalid attachment");
-      expected+=a.size+49;
-    }
+    if(header.length!==9 || !["KIVO1","KIVOF"].includes(format))throw Error("Unknown backup format.");
+    const hasFiles=format==="KIVOF";
+    const start=hasFiles?9:0;
+    const length=hasFiles?new DataView(header.buffer,header.byteOffset,9).getUint32(5):size;
+    checkLength(length);
+    if(length>size-start)throw Error("Incomplete workspace backup");
+    const data=decode(await record(start,length));
+    const state=db.validateWorkspace(data),files=m.files.unique(state);
     // Check the entire layout before prompting or importing any payload.
-    if(expected!==size)throw Error("Incomplete file backup");
+    const expected=files.reduce((total,a)=>total+a.size+overhead,start+length);
+    if(expected!==size || (files.length>0)!==hasFiles)throw Error("Incomplete file backup");
+    if(!files.length)return data;
     if(confirmFiles && !confirmFiles(state))return null;
-    let offset=9+length;
-    for(const a of files){
-      const encrypted=await IOUtils.read(path,{offset,maxBytes:a.size+49});
-      await m.files.store(await crypt(encrypted,password,false),a.hash);
-      offset+=a.size+49;
+    // A damaged later record must not leave earlier plaintext in the profile.
+    // Re-read one record at a time to avoid staging plaintext or holding the
+    // whole archive in memory. store() rechecks the digest on the write pass.
+    async function processFiles(save){
+      let offset=start+length;
+      for(const a of files){
+        const bytes=await record(offset,a.size+overhead);
+        if(save)await m.files.store(bytes,a.hash);
+        else await m.files.verifyBytes(a,bytes);
+        offset+=a.size+overhead;
+      }
+      if(offset!==(await IOUtils.stat(path)).size)throw Error("Incomplete file backup");
     }
-    if(offset!==(await IOUtils.stat(path)).size) throw Error("Incomplete file backup");
+    if(files.length>1)await processFiles(false);
+    await processFiles(true);
     return data;
   }
   async function exportData(parent){
@@ -80,7 +98,6 @@
     try{
       const paths={};
       for(const asset of m.files.unique(data)){
-        if(!/^[a-f0-9]{64}$/.test(asset.hash))throw Error("Invalid attachment");
         const name=asset.hash+".bin";
         await IOUtils.write(PathUtils.join(folder,name),await m.files.read(asset),{mode:"create",flush:true});
         paths[asset.hash]=name;
@@ -129,7 +146,10 @@
         return confirmed;
       });
     }
-    catch {return "Could not unlock this backup. Check the password and file.";}
+    catch(error){
+      if(error instanceof WorkspaceTooLarge)throw error;
+      return "Could not unlock this backup. Check the password and file.";
+    }
     if(data) return restore(data,confirmed);
   }
   function confirmRestore(state) {
@@ -160,7 +180,11 @@
         buttons.forEach(b=>b.disabled=true);
         status.textContent="Working…";
         try {status.textContent=await run()||"";await list();}
-        catch(error) {console.error(error);status.textContent="Backup operation failed. Check available space and try again.";}
+        catch(error) {
+          status.textContent=error instanceof WorkspaceTooLarge
+            ?"The workspace and Library exceed the 128 MiB backup limit. Attachments are counted separately."
+            :"Backup operation failed. Check available space and try again.";
+        }
         finally {buttons.forEach(b=>b.disabled=false);}
       });
     }
@@ -168,19 +192,16 @@
     m.vaultBackups.settings(section,button);
     el(section,"h3","Local snapshots");
     el(section,"small","Includes workspaces and Library bookmarks, collections and saved flows. Automatic snapshots rotate hourly when changes are made. A merge can also create a snapshot.");
-    const label=el(section,"label","Snapshots to keep (1–100)");
-    const count=el(label,"input");
-    count.type="number";count.min="1";count.max="100";
-    count.id="snapshot-count";
+    const count = m.dialogField(section, "snapshot-count", "Snapshots to keep (1\u2013100)");
+    count.min = 1;
+    count.max = 100;
     count.value=Services.prefs.getIntPref("cardbrowser.snapshotCount",10);
     count.onchange=()=>{
       count.value=Math.max(1,Math.min(100,Math.floor(Number(count.value)||10)));
       Services.prefs.setIntPref("cardbrowser.snapshotCount",Number(count.value));
     };
     button("Create snapshot now",async()=>{await db.snapshot();return "Snapshot saved.";});
-    const select=el(section,"select");
-    select.setAttribute("aria-label","Snapshot to restore");
-    select.style.cssText="padding:6px;margin:4px 0;border-radius:6px";
+    const select = m.dialogField(section, "snapshot-restore", "Snapshot to restore", []);
     async function list() {
       if(!m.storageReady) return;
       usage.textContent=await m.files.usage();
@@ -189,22 +210,22 @@
         const time=Number(PathUtils.filename(file).slice(9,-5));
         el(select,"option",new Date(time).toLocaleString()).value=file;
       }
+      m.setDialogSelection(select, select.value);
     }
     button("Restore selected snapshot",async()=>select.value?restore(await IOUtils.readUTF8(select.value)):"No snapshots yet.");
     el(section,"h3","Canvas files");
     const usage=el(section,"small");
     el(section,"h3","Trash");
-    const trash=el(section,"label","Keep notes and files in Trash");
-    const days=el(trash,"select");
-    days.id="trash-days";
-    for(const d of [7,30,90,0]) el(days,"option",d?d+" days":"Never delete automatically").value=d;
+    const days = m.dialogField(section, "trash-days", "Keep notes and files in Trash",
+      [7, 30, 90, 0].map(d => [d, d ? d + " days" : "Never delete automatically"]));
     const key="cardbrowser.trashDays";
-    days.value=Services.prefs.getIntPref(key,30);
+    m.setDialogSelection(days, Services.prefs.getIntPref(key, 30));
     days.onchange=()=>{
       const old=Services.prefs.getIntPref(key,30),next=Number(days.value);
       if(next && (!old || next<old) && !Services.prompt.confirm(window,"Shorten Trash retention?",
         "This can permanently delete older items across all workspaces now. Continue?")){
-        days.value=old;return;
+        m.setDialogSelection(days, old);
+        return;
       }
       Services.prefs.setIntPref(key,next);
     };

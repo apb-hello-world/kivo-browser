@@ -1,24 +1,30 @@
 """Frame callback pacing, compositor intervals and panel churn."""
 import time
 
-def static_sites():
+def static_sites(*, count=None, extra_html=b""):
     # Same tab count and preview eligibility without external scripts or network.
     import demo
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     from threading import Thread
+    class FixtureServer(ThreadingHTTPServer):
+        # Gecko opens many tabs on startup. The default listen backlog can
+        # reject local connections before the request handlers start on macOS.
+        request_queue_size = max(32, count or len(demo.SITES))
+
     class Page(BaseHTTPRequestHandler):
         def log_message(self,*args):
             pass
         def do_GET(self):
             body=b"<!doctype html><title>Test</title><style>body{padding:5vw;font:20px sans-serif}</style>"+b"<p>Static card content.</p>"*100
+            body += extra_html
             self.send_response(200)
             self.send_header("Content-Type","text/html")
             self.send_header("Content-Length",str(len(body)))
             self.end_headers()
             self.wfile.write(body)
-    server=ThreadingHTTPServer(("127.0.0.1",0),Page)
+    server=FixtureServer(("127.0.0.1",0),Page)
     Thread(target=server.serve_forever,daemon=True).start()
-    demo.SITES[:]=[f"http://127.0.0.1:{server.server_port}/{i}" for i in range(len(demo.SITES))]
+    demo.SITES[:]=[f"http://127.0.0.1:{server.server_port}/{i}" for i in range(count or len(demo.SITES))]
 
 def zoom_burst(js):
     """Measure toolbar reuse and layout time across repeated viewport crossings."""
@@ -51,15 +57,29 @@ def zoom_burst(js):
     print("Zoom burst",result)
     assert result["mounts"]>20 and result["layouts"]>=40
     assert result["distinctHeaders"]<=js("return window.gBrowser.visibleTabs.length")
-    assert js("""return [...document.querySelectorAll('.live-card')].every(panel=>
-      panel.querySelectorAll(':scope > .card-strip').length===1 &&
-      panel.querySelectorAll(':scope > .card-grip').length===4)""")
+    # One toolbar, pane divider, four edges and four corners must survive repeated mounts.
+    # The original right edge is the only grip without a directional class.
+    controls = js("""return [...document.querySelectorAll('.live-card')].map(panel => {
+      const grips = [...panel.querySelectorAll(':scope > .card-grip')];
+      return [panel.querySelectorAll(':scope > .card-strip').length,
+        grips.map(grip => [...grip.classList].find(c => c.endsWith('-grip') &&
+          c !== 'card-grip') || 'right-grip').sort()];
+    })""")
+    expected = sorted(side + "-grip" for side in (
+        "left", "right", "top", "bottom", "top-left", "top-right", "bottom-left", "pane", "corner"
+    ))
+    assert controls and all(row == [1, expected] for row in controls), controls
+
 
 def measure(js,call,press):
     def start():
         js("""const d=window.gBrowser.tabpanels;
           const s=window.perfSample={record:window.windowUtils.startFrameTimeRecording(),times:[],handoff:0,translate:0,other:0,changes:0};
-          s.inputs=0;s.textures=0;
+          s.inputs=0;s.textures=0;s.parents=new Map();
+          // A live mount adds one toolbar, plus a varying number of other nodes.
+          s.mounted=0;s.detached=0;
+          s.live=d.querySelectorAll('.live-card').length;
+          s.peak=s.live;
           s.count=()=>s.inputs++;
           window.addEventListener("pointermove",s.count,true);
           const tick=()=>{
@@ -70,7 +90,21 @@ def measure(js,call,press):
           window.requestAnimationFrame(tick);
           s.observer=new window.MutationObserver(entries=>{
             for(const m of entries) {
-              if(m.type==='childList'){s.changes++;if(m.addedNodes[0]?.classList?.contains('pan-frame'))s.textures++;}
+              if(m.type==='childList'){
+                s.changes++;
+                const parent=m.target.classList[0] || m.target.localName;
+                s.parents.set(parent,(s.parents.get(parent) || 0)+1);
+                for(const node of m.addedNodes) {
+                  if(node.classList?.contains('pan-frame'))s.textures++;
+                  if(node.classList?.contains('card-strip')) {
+                    s.mounted++;
+                    s.peak=Math.max(s.peak,++s.live);
+                  }
+                }
+                for(const node of m.removedNodes) {
+                  if(node.classList?.contains('card-strip')) {s.detached++;s.live--;}
+                }
+              }
               else if(m.target.style.translate) {
                 s.translate++;
                 const elapsed=window.performance.now()-s.begin;
@@ -99,14 +133,29 @@ def measure(js,call,press):
           return {previewMoves:s.handoff,presented:intervals.length,present95:intervals.length?Math.round(intervals[Math.floor((intervals.length-1)*.95)]*10)/10:null,
               presentOver33:intervals.filter(x=>x>33.4).length,frames:t.length,p50:q(.5),p95:q(.95),worst:q(1),over33:dt.filter(x=>x>33.4).length,
               textures:s.textures,translations:s.translate,first500:s.first,secondHalfAfter1s:s.later,
-              styles:s.other,tree:s.changes,live:document.querySelectorAll('.live-card').length}"""))
+              mounted:s.mounted,detached:s.detached,peak:s.peak,
+              styles:s.other,tree:s.changes,parents:Object.fromEntries(s.parents),live:document.querySelectorAll('.live-card').length}"""))
     def wheel(delta,target):
         js("""const node=document.querySelector('"""+target+"""'),r=node.getBoundingClientRect();
           node.dispatchEvent(new window.WheelEvent('wheel',{bubbles:true,cancelable:true,
           clientX:r.x+r.width/2,clientY:r.y+r.height/2,altKey:true,deltaY:"""+str(delta)+"""}))""")
-    def drag(label):
+    def set_view(zoom):
+        # Center every sample on the same card, independent of the Flows fit.
+        js(f'''const model=window.CardFlows, deck=window.gBrowser.tabpanels;
+          const box=model.board().find(b=>b.t===window.gBrowser.selectedTab);
+          model.restoreCamera({{zoom:{zoom},x:box.x+(box.w-deck.clientWidth/{zoom})/2,
+            y:box.y+(box.h-deck.clientHeight/{zoom})/2}});''')
+        time.sleep(.5)
+        check_view(zoom)
+
+    def check_view(zoom):
+        scale, live = js('''return [Number(window.gBrowser.tabpanels.style.getPropertyValue('--canvas-scale')),
+            document.querySelectorAll('.live-card').length]''')
+        assert scale == zoom and (live > 0) == (zoom >= .35), (zoom, scale, live)
+
+    def drag(label, zoom):
         time.sleep(.1)
-        print(label,"scale",js("return window.gBrowser.tabpanels.style.getPropertyValue('--canvas-scale')"))
+        check_view(zoom)
         start()
         call("WebDriver:PerformActions",actions=[dict(type="key",id="mods",actions=[dict(type="keyDown",value="\ue00a")])])
         actions=[dict(type="pointerMove",duration=0,x=420,y=400,origin="viewport"),dict(type="pointerDown",button=0)]
@@ -115,8 +164,15 @@ def measure(js,call,press):
         actions.append(dict(type="pointerUp",button=0))
         call("WebDriver:PerformActions",actions=[dict(type="pointer",id="mouse",parameters={"pointerType":"mouse"},actions=actions)])
         call("WebDriver:PerformActions",actions=[dict(type="key",id="mods",actions=[dict(type="keyUp",value="\ue00a")])])
+        # Release schedules the final layout. Include detachments in this
+        # sample even when the WebDriver call returns before the next paint.
+        call("WebDriver:ExecuteAsyncScript",script="""
+          const done=arguments[arguments.length-1];
+          window.requestAnimationFrame(()=>window.requestAnimationFrame(()=>done(true)));
+        """,args=[],newSandbox=True)
         report(label)
         time.sleep(.15)
+        check_view(zoom)
         assert js("return !window.gBrowser.tabpanels.style.translate && !window.gBrowser.tabpanels.parentElement.hasAttribute('panning')")
     print("renderer",js("return [Services.appinfo.OS,Services.appinfo.is64Bit,window.devicePixelRatio]"))
     press('F8')
@@ -124,10 +180,14 @@ def measure(js,call,press):
     start()
     wheel(-100,"#fly-card-5 .preview")
     time.sleep(.65)
-    report('Fly to live')
+    report('Flows to canvas')
     time.sleep(1)
     assert js("return !document.querySelector('#fly') && window.gBrowser.selectedTab===window.gBrowser.visibleTabs[5]")
     import sys
+    if "--burst" not in sys.argv:
+        set_view(.10)
+        drag("10%", .10)
+    set_view(.35)
     if "--burst" in sys.argv:
         if "--startup" in sys.argv:
             wheel(-192,".live-card[data-current] .card-site")
@@ -157,7 +217,8 @@ def measure(js,call,press):
                 }
                 if(elapsed>duration*.4 && !window.frameCheck){
                   const list=[...document.querySelectorAll('.pan-frame')];
-                  window.frameCheck=[list.length,list.every(c=>{
+                  const pixels=list.reduce((sum,c)=>sum+c.width*c.height,0);
+                  window.frameCheck=[list.length,pixels,list.every(c=>{
                     const b=c.parentNode.querySelector("browser[type=content]");
                     const a=c.getBoundingClientRect(), r=b.getBoundingClientRect();
                     return b!==window.gBrowser.selectedBrowser && c.width>0 && c.height>0 &&
@@ -169,13 +230,16 @@ def measure(js,call,press):
               },4);""".replace("DURATION","2200" if compare else "7500"))
             time.sleep(2.55 if compare else 8.2)
             report("burst "+str(trial))
-            held,aligned=js("const check=window.frameCheck;window.frameCheck=null;return check")
-            print("input count",js("return window.perfSample.inputs"),"held frames",held,"aligned",aligned)
+            held,pixels,aligned=js("const check=window.frameCheck;window.frameCheck=null;return check")
+            print("input count",js("return window.perfSample.inputs"),"held frames",held,"pixels",pixels,"aligned",aligned)
             assert held>0 and aligned
+            assert pixels <= 12 * 1024 * 1024, pixels
             assert js("return !document.querySelector('.pan-frame,[data-pan-frame]')")
         return
-    drag('zoomed')
-    drag('repeat')
+    drag("35%", .35)
+    drag("35% repeat", .35)
+    set_view(1)
+    drag("100% centered", 1)
     js("document.querySelector('#canvas-controls button').click()")
     time.sleep(.5)
-    drag('100%')
+    drag("100% aligned", 1)

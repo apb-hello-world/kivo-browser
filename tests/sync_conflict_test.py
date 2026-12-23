@@ -30,10 +30,35 @@ def choose(js, label):
         b=>b.textContent===""" + json.dumps(label) + ").click()")
 
 
-def apply(js):
+def hold_background_check(js):
+    # Reproduce a directory notification or focus check starting just
+    # before the user opens a review. Suspend only this profile's pass.
+    js("""
+        const db=m.database, flush=db.flush;
+        window.releaseCheck=null;
+        db.flush=async function(){
+            this.flush=flush;
+            await flush.call(this);
+            await new Promise(resolve=>window.releaseCheck=resolve);
+        };
+        window.dispatchEvent(new window.Event("activate"));
+    """)
+    wait(js, "!!window.releaseCheck")
+
+
+def apply(js, during_check=False):
     js("document.querySelector('.sync-compare .primary').click()")
-    wait(js, """!document.querySelector('.sync-compare') &&
-        document.querySelector('.sync-state').textContent!=='Syncing…'""")
+    if during_check:
+        accepted = js("""const accepted=document.querySelector('.sync-compare .primary').disabled;
+            window.releaseCheck();window.releaseCheck=null;return accepted""")
+        assert accepted, "Apply ignored during background Sync"
+    try:
+        wait(js, """!document.querySelector('.sync-compare') &&
+            document.querySelector('.sync-state').textContent!=='Syncing…'""")
+    except AssertionError as timeout:
+        raise AssertionError(js("""return [m.folderSync.status,
+            document.querySelector('.sync-compare .decision-hint')?.textContent,
+            document.querySelector('.sync-compare .primary')?.disabled]""")) from timeout
     assert not js("return m.folderSync.status"), js("return m.folderSync.status")
 
 
@@ -92,8 +117,21 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT, ignore_cleanup_errors=True) as t
         a("document.querySelector('.sync-compare footer button').click()")
         wait(a, "!document.querySelector('.sync-compare')")
         print("PASS cancel and stale review preserve newer edit")
-        for name, choice in [("Budget","Keep A"),("Tasks","Keep B"),("Ideas","Keep both"),
-                             ("Travel","Merge"),("Sample.txt","Keep B")]:
+        # Exercise each decision against stable inputs. The second profile's
+        # directory watcher can otherwise publish during an unrelated review.
+        # Concurrent writers are covered above and in sync_race_test.py.
+        b("m.folderSync.pause()")
+        cases = [
+            ("Budget", "Keep A"),
+            ("Tasks", "Keep B"),
+            ("Ideas", "Keep both"),
+            ("Travel", "Merge"),
+            ("Sample.txt", "Keep B"),
+        ]
+        pending = "return document.querySelectorAll('.sync-conflicts .sync-row').length"
+        for index, (name, choice) in enumerate(cases, start=1):
+            if name == "Tasks":
+                hold_background_check(a)
             review(a, name)
             assert a("return document.querySelectorAll('.versions span').length===2")
             versions = a("return [...document.querySelectorAll('.sync-compare pre')].map(v=>v.textContent)")
@@ -106,19 +144,21 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT, ignore_cleanup_errors=True) as t
                 a("""document.querySelector('.merge-fields input').value='Trip';
                     document.querySelector('.merge-fields textarea').value='Combined itinerary'""")
                 time.sleep(.25)
+                (demo.ROOT / "dist").mkdir(exist_ok=True)
                 (demo.ROOT/'dist/conflict-review.png').write_bytes(base64.b64decode(
                     a.call("WebDriver:TakeScreenshot",full=False)["value"]))
-            apply(a)
-            sync(b)
+            apply(a, during_check=name == "Tasks")
+            sync(b, connect)
+            assert b(pending) == len(cases) - index, name
+            b("m.folderSync.pause()")
             sync(a)
+            assert a(pending) == len(cases) - index, name
             assert drafts(a) == drafts(b), (drafts(a),drafts(b))
             if name in ("Budget","Tasks","Travel"):
                 current = next(n for n in drafts(b) if n[0]=='test-'+name)
                 assert current[2] == ("Combined itinerary" if name=="Travel" else versions[int(choice=="Keep B")])
                 assert not current[3]
             print("PASS",name,choice)
-        assert not a("return document.querySelector('.sync-conflicts .sync-row')")
-        assert not b("return document.querySelector('.sync-conflicts .sync-row')")
         assert sum(n[3] for n in drafts(a)) == 4
         assert run(b,"return new TextDecoder().decode(await m.files.read(m.canvasItems.all().find(n=>n.asset&&!n.archived).asset))")=="test data"
         assert not any(b'Combined itinerary' in f.read_bytes() for f in folder.iterdir())

@@ -22,15 +22,20 @@ Name "Kivo"
 OutFile "${OUTPUT}"
 InstallDir "${TARGET}"
 SetCompressor /SOLID zlib
-VIProductVersion "0.1.0.51"
+VIProductVersion "0.1.1.2"
 VIAddVersionKey "ProductName" "Kivo"
 VIAddVersionKey "FileDescription" "Kivo Setup"
-VIAddVersionKey "FileVersion" "0.1.0.51.1"
+VIAddVersionKey "FileVersion" "0.1.1.2"
 VIAddVersionKey "LegalCopyright" "Kivo contributors"
 !define MUI_ICON "..\branding\kivo.ico"
 !define MUI_UNICON "..\branding\kivo.ico"
+!ifdef BETA
+!define MUI_WELCOMEPAGE_TITLE "Install Kivo Beta"
+!define MUI_WELCOMEPAGE_TEXT "Install Kivo for ${SCOPE}. Keep your invitation code handy for your first launch.$\r$\n$\r$\nKivo checks for signed beta updates. Restart when prompted to install them.$\r$\n$\r$\nClose Kivo before installing."
+!else
 !define MUI_WELCOMEPAGE_TITLE "Install Kivo Preview"
 !define MUI_WELCOMEPAGE_TEXT "Install Kivo for ${SCOPE} alongside your other browsers. Kivo starts with its own profile.$\r$\n$\r$\nThis preview has no automatic security updates. Use it for testing.$\r$\n$\r$\nClose Kivo before installing."
+!endif
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipOnUpdate
 !insertmacro MUI_PAGE_WELCOME
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW ShowUpdate
@@ -51,9 +56,11 @@ VIAddVersionKey "LegalCopyright" "Kivo contributors"
 !define CAP "${CLIENT}\Capabilities"
 !define UN "Software\Microsoft\Windows\CurrentVersion\Uninstall\Kivo"
 !define TASK "Software\Mozilla\Kivo\TaskBarIDs"
+!ifndef MACHINE
 Function Settings
   ExecShell "open" "ms-settings:defaultapps?registeredAppUser=Kivo"
 FunctionEnd
+!endif
 Function SkipOnUpdate
   StrCmp $Updating 1 0 +2
   Abort
@@ -117,61 +124,12 @@ FunctionEnd
   WriteRegStr ${ROOTKEY} "Software\Classes\${ID}\DefaultIcon" "" '"$INSTDIR\Kivo.exe",0'
   WriteRegStr ${ROOTKEY} "Software\Classes\${ID}\shell\open\command" "" '"$INSTDIR\Kivo.exe" --open "%1"'
 !macroend
+!include "install_files.nsh"
 Section
-  SetOutPath "$INSTDIR"
-  ; Unpack before switching. The old launcher may be waiting for us.
-  GetTempFileName $R8 "$INSTDIR"
-  IfErrors swapFailed
-  Delete "$R8"
-  CreateDirectory "$R8"
-  IfErrors swapFailed
-  SetOutPath "$R8"
-  File /r "${STAGE}\*"
-  IfErrors swapFailed
-  SetOutPath "$INSTDIR"
-  IfFileExists "$INSTDIR\previous-runtime\*.*" swapFailed
-  Delete "$INSTDIR\previous-launcher.exe"
-  Delete "$INSTDIR\previous-update.conf"
-  ClearErrors
-  IfFileExists "$INSTDIR\runtime\Kivo.exe" 0 +2
-  Rename "$INSTDIR\runtime" "$INSTDIR\previous-runtime"
-  IfErrors swapFailed
-  IfFileExists "$INSTDIR\Kivo.exe" 0 +2
-  Rename "$INSTDIR\Kivo.exe" "$INSTDIR\previous-launcher.exe"
-  IfErrors restoreRuntime
-  IfFileExists "$INSTDIR\update.conf" 0 +2
-  Rename "$INSTDIR\update.conf" "$INSTDIR\previous-update.conf"
-  IfErrors restoreLauncher
-  Rename "$R8\runtime" "$INSTDIR\runtime"
-  IfErrors restoreConfig
-  Rename "$R8\update.conf" "$INSTDIR\update.conf"
-  IfErrors undoRuntime
-  Rename "$R8\Kivo.exe" "$INSTDIR\Kivo.exe"
-  IfErrors undoConfig
-  RMDir "$R8"
-  IfFileExists "$INSTDIR\previous-runtime\Kivo.exe" 0 +2
-  RMDir /r "$INSTDIR\previous-runtime"
-  Delete "$INSTDIR\previous-launcher.exe"
-  Delete "$INSTDIR\previous-update.conf"
-  Goto swapped
-  undoConfig:
-  Delete "$INSTDIR\update.conf"
-  undoRuntime:
-  Rename "$INSTDIR\runtime" "$R8\runtime"
-  restoreConfig:
-  Rename "$INSTDIR\previous-update.conf" "$INSTDIR\update.conf"
-  restoreLauncher:
-  Rename "$INSTDIR\previous-launcher.exe" "$INSTDIR\Kivo.exe"
-  restoreRuntime:
-  Rename "$INSTDIR\previous-runtime" "$INSTDIR\runtime"
-  swapFailed:
-  SetErrorLevel 2
-  Abort
-  swapped:
-  WriteUninstaller "$INSTDIR\Uninstall.exe"
+  !insertmacro InstallKivoFiles
   WriteRegStr ${ROOTKEY} "${UN}" "InstallLocation" "$INSTDIR"
   WriteRegStr ${ROOTKEY} "${UN}" "DisplayName" "Kivo"
-  WriteRegStr ${ROOTKEY} "${UN}" "DisplayVersion" "0.1.0.51.1"
+  WriteRegStr ${ROOTKEY} "${UN}" "DisplayVersion" "0.1.1.2"
   WriteRegStr ${ROOTKEY} "${UN}" "Publisher" "Kivo"
   WriteRegStr ${ROOTKEY} "${UN}" "DisplayIcon" "$INSTDIR\Kivo.exe,0"
   WriteRegStr ${ROOTKEY} "${UN}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
@@ -200,8 +158,6 @@ Section
   System::Call 'shell32::SHChangeNotify(i 0x08000000,i 0,p 0,p 0)'
 SectionEnd
 Section "Uninstall"
-  Delete "$INSTDIR\update.conf"
-  Delete "$INSTDIR\previous-launcher.exe"
   Delete "$SMPROGRAMS\Kivo.lnk"
   DeleteRegValue ${ROOTKEY} "Software\RegisteredApplications" "Kivo"
   DeleteRegValue ${ROOTKEY} "${TASK}" "$INSTDIR\runtime"
@@ -211,14 +167,6 @@ Section "Uninstall"
   DeleteRegKey ${ROOTKEY} "Software\Classes\KivoURL"
   DeleteRegKey ${ROOTKEY} "${CLIENT}"
   DeleteRegKey ${ROOTKEY} "${UN}"
-  !include "${STAGE}.nsh"
-  Delete "$INSTDIR\Uninstall.exe"
-  RMDir "$INSTDIR"
+  !insertmacro RemoveKivoFiles
   System::Call 'shell32::SHChangeNotify(i 0x08000000,i 0,p 0,p 0)'
 SectionEnd
-
-
-
-
-
-

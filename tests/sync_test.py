@@ -35,13 +35,28 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
           SessionStore.setCustomWindowValue(window,"kivo-connection-bends-v1",JSON.stringify([route]));
           m.receiveRoutes([route]);
           n.flow=m.flows[0].id;
+          m.flows[0].cardGroups=[{id:"test-group",name:"Research",color:"#ffb472",icon:"folder",
+            fold:false,side:true,ids:["p:"+target,"n:shared-note"]}];
           m.canvasItems.all().push({id:'shared-note',flow:n.flow,title:'Original',body:'private-body-123 [Go](kivo:card:'+target+')',
             x:100,y:120,w:400,h:300,space:n.space});
           m.canvasItems.save()""")
         b("m.activeSpace().name='Laptop test';m.save()")
+        run(a,"await m.database.rememberNote('shared-note','Original','private-history-123')")
         check(a,connect(True))
         assert not run(b,"return await "+connect(password='wrong password'))
         assert b("return m.spaces.length===1")
+        # A partial folder copy must not apply a workspace or publish a peer.
+        asset=next(shared.glob("*.asset"))
+        original=asset.read_bytes()
+        try:
+            for incomplete in (original[:-1],original+b"X"):
+                asset.write_bytes(incomplete)
+                assert not run(b,"return await "+connect())
+                assert b("return m.spaces.length===1 && !m.database.syncState && !m.canvasItems.all().length")
+                assert len(list(shared.glob("*.replica")))==1
+        finally:
+            asset.write_bytes(original)
+        print("PASS incomplete and oversized attachments left the joining profile unchanged")
         b("window.gBrowser.tabpanels.style.maxWidth='740px';window.gBrowser.tabpanels.style.maxHeight='500px'")
         for accept in (False,True):
             b("window.joinResult=null;"+connect().replace(",()=>true)",")")+".then(ok=>window.joinResult=ok)")
@@ -67,6 +82,21 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         print("Joined",a("return m.spaces.map(w=>w.name)"),b("return m.spaces.map(w=>w.name)"))
         assert a("return m.spaces.length") == b("return m.spaces.length")==2
         assert notes(a)==notes(b)
+        revisions="return (await m.database.noteVersions('shared-note')).map(v=>v.body)"
+        assert run(b,revisions)==['private-history-123']
+        for js,value in ((a,'desktop version'),(b,'laptop version')):
+            run(js,"await m.database.rememberNote('shared-note','Original',"+json.dumps(value)+")")
+        check(a)
+        check(b)
+        check(a)
+        check(b)
+        assert run(a,revisions)==run(b,revisions)
+        assert sorted(run(a,revisions))==['desktop version','laptop version','private-history-123']
+        assert notes(a)==notes(b)
+        print("PASS encrypted history, independent revisions, deduplication and unchanged draft")
+        assert b("""const f=m.flows[0],g=f.cardGroups?.[0];
+          return g?.name==="Research" && g.side && m.cardGroups.groupOf(m.noteBoxes().find(n=>!n.asset))===g &&
+            f.tabs.some(t=>m.cardGroups.groupOf(t)===g)""")
         assert b("return m.noteBoxes().length===2 && m.noteBoxes().every(n=>m.canvasItems.itemFlow(n)===m.flows[0])")
         b("m.canvasItems.assign(m.noteBoxes().find(n=>!n.asset),null)")
         check(b)
@@ -89,7 +119,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         assert b("return JSON.parse(m.database.data).history.some(e=>e.title==='Test sync')")
         assert b("return JSON.parse(m.database.data).spaces.flatMap(w=>w.flows[0].pages).some(p=>p.pin && p.favorite)")
         for f in shared.iterdir():
-            for token in (b'private-body-123',b'Desktop test',b'private-content-123',b'example.invalid',b'confidential.txt',b'temporary test phrase'):
+            for token in (b'private-history-123',b'private-body-123',b'Desktop test',b'private-content-123',b'example.invalid',b'confidential.txt',b'temporary test phrase'):
                 assert token not in f.read_bytes()
         print("Merged both directions, encrypted files, passphrase rejection and layout OK")
         b("m.folderSync.pause()")

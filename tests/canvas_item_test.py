@@ -3,8 +3,6 @@ from storage_test import demo, browser, wait, run
 from pathlib import Path
 import sys, tempfile, time
 
-if sys.platform=="darwin":
-    demo.EXE=demo.ROOT/"Kivo.app/Contents/MacOS/Kivo"
 demo.SITES=["about:blank"]
 demo.PREFS+='user_pref("cardbrowser.firstFlight.v1",true);\n'
 with tempfile.TemporaryDirectory(dir=demo.ROOT) as t, browser(Path(t)/"profile") as js:
