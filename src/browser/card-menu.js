@@ -168,7 +168,7 @@
     }
     const glyphs={
       "new-group":"folder","card-group":"folder",float:"out","float-copy":"page",send:"send",fit:"expand",sleep:"clock",wake:"play",pin:"pin",library:"bookmark",note:"note",attach:"folder",
-      connections:"route",move:"out",group:"grid",duplicate:"page",layout:"rows",settings:"settings",
+      "sleep-site":"clock",connections:"route",move:"out",group:"grid",duplicate:"page",layout:"rows",settings:"settings",
       close:"x",delete:"trash",new:"plus",overview:"flow",canvas:"grid",save:"bookmark",default:"check",
       fold:"down",rename:"edit",pause:"pause",resume:"play",history:"reset",clear:"trash",import:"download",export:"out"
     };
@@ -223,7 +223,7 @@
       el(box,"hr");
       if(flow.tabs.some(t=>!t.hasAttribute("pending")))item("sleep","Sleep all cards",async()=>{
         const pages=[...flow.tabs].sort((a,b)=>Number(a.selected)-Number(b.selected));
-        for(const t of pages)if(m.find(t)===flow&&!t.hasAttribute("pending"))await m.sleepPage(t);
+        for(const t of pages)if(m.find(t)===flow&&!t.hasAttribute("pending"))await m.sleepBulkPage(t);
       });
       if(flow.tabs.some(t=>t.hasAttribute("pending")))item("wake","Wake all cards",()=>{
         for(const t of [...flow.tabs])if(t.hasAttribute("pending"))m.togglePageSleep(t);
@@ -232,6 +232,22 @@
       el(box,"hr");
       item("settings","Flow settings…",()=>m.flowSettings(heading,flow));
       if(!flow.unassigned)item("delete","Delete flow…",()=>m.confirmDelete(flow));
+    }
+    function websiteSleep(pages) {
+      const sites=new Map();
+      for (const t of pages) {
+        const host=m.sleepHost(t);
+        if (host && !sites.has(host)) sites.set(host,t);
+      }
+      function choice(t,host) {
+        const keep=!m.keepsSiteAwake(host);
+        const label=keep?"Never sleep this website":"Allow sleep for this website";
+        item("sleep-site",sites.size===1?label:host,()=>m.setSiteAwake(t,host,keep),
+          sites.size===1?"":keep?"Never sleep":"Allow sleep").title=label+" · "+host;
+      }
+      if (sites.size===1) sites.forEach(choice);
+      else if (sites.size>1) item("sleep-site","Website sleep exceptions",()=>
+        page("Website sleep exceptions",()=>sites.forEach(choice)),"",true);
     }
     function main() {
       box.replaceChildren();
@@ -274,6 +290,7 @@
       const asleep=whole?group.pages.every(t=>t.hasAttribute("pending")):tab.hasAttribute("pending");
       item(asleep?"wake":"sleep",(asleep?"Wake ":"Sleep ")+(whole?"split card":group?"page":"card"),
         ()=>whole?m.toggleTileSleep(tab):m.togglePageSleep(tab),m.keyLabel("sleep"));
+      websiteSleep(whole?group.pages:[tab]);
       item("pin",(m.isPinned(tab)?"Unpin ":"Pin ")+(group?"split card":"card"),()=>m.togglePin(tab));
       el(box,"hr");
       if(m.library?.canBookmark(tab))item("library","Bookmark & Library",()=>page("Bookmark & Library",()=>{

@@ -34,13 +34,17 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT, ignore_cleanup_errors=True) as t
         check()
         js("m.jumpCard(m.flows[0].tabs[0]);m.togglePageSleep(subject)")
         js("""window.sleepLink=()=>[...document.querySelectorAll('#pins-sidebar .nav-card')].find(b=>b.cardTab===subject);
-            window.sleepStyle=()=>{const b=sleepLink(),img=b?.querySelector('img');
+            window.sleepStyle=(gray=false)=>{const b=sleepLink(),img=b?.querySelector('img');
                 if(!img)return false;
                 const css=window.getComputedStyle(img);
                 return b.title.includes('Sleeping') && b.getAttribute('aria-label').includes('Sleeping') &&
-                  !b.querySelector('i') && css.filter.includes('grayscale') && Number(css.opacity)<1;
+                  !b.querySelector('i') && css.filter.includes('grayscale')===gray && Number(css.opacity)<1;
             }""")
         wait(js,"subject.hasAttribute('pending') && sleepStyle() && sleepLink().closest('.pins-grid')")
+        js("document.querySelector('#gray-sleeping-icons').click()")
+        wait(js,"sleepStyle(true) && subject.hasAttribute('pending')")
+        js("document.querySelector('#gray-sleeping-icons').click()")
+        wait(js,"sleepStyle() && subject.hasAttribute('pending')")
         js("m.togglePin(subject)")
         wait(js,"sleepStyle() && sleepLink().closest('.tree-row')")
         js("m.togglePin(subject)")

@@ -1,6 +1,21 @@
 // World coordinates describe the saved layout. Screen coordinates describe
 // visible CSS pixels after zoom. These calculations never touch a DOM node.
 
+// The work area is in desktop pixels. Gecko scales window features from
+// the opener's CSS coordinates, including negative monitor origins.
+export function floatBounds(area, scale) {
+  const availableWidth = area.width / scale;
+  const availableHeight = area.height / scale;
+  const height = Math.max(1, Math.min(Math.round(availableHeight * .75),
+    Math.floor((availableWidth - 32) * 9 / 16)));
+  const width = Math.min(1600, Math.round(height * 16 / 9));
+  return {
+    width, height,
+    left: Math.round(area.left / scale + (availableWidth - width) / 2),
+    top: Math.round(area.top / scale + (availableHeight - height) / 2)
+  };
+}
+
 export function panLimits(boxes, viewWidth, viewHeight, margin) {
   let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
   for (const { x, y, w, h } of boxes) {

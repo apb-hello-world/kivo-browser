@@ -1,5 +1,23 @@
 # Kivo changelog
 
+## Beta 1.2 · Keep favorite sites awake and organize notes more easily
+
+### New features
+
+- Right-click a web card and choose Never sleep this website to keep cards on the same host awake. Manage exceptions in Settings → General. You can still put an individual card to sleep manually.
+- Use Flow in a note’s header to move it. Right-click the header and choose Link to note or card to add a reference.
+
+### Improvements
+
+- Sleeping cards keep their icon colors by default. You can turn grayscale back on in Settings → General.
+- Group headers now have a visible grip to show where to drag the group.
+
+### Bug fixes
+
+- Fixed right-click Paste in the invitation code field during first launch.
+- Fixed Float windows opening partly off-screen on setups with multiple monitors or different display scales.
+- Selecting and copying text in a note’s reading view now stays within that note.
+
 ## Beta 1.1 · Automatic updates on Windows and Mac
 
 ### Bug fixes

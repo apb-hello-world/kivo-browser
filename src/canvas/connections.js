@@ -642,7 +642,7 @@
         option("Organize branch",()=>m.arrangeBranch(branch));
         option("Sleep branch",async()=>{
           for (const p of pages.sort((a,b)=>Number(a.selected)-Number(b.selected))) {
-            if (p.isConnected&&!p.hasAttribute("pending")) await m.sleepPage(p);
+            if (p.isConnected&&!p.hasAttribute("pending")) await m.sleepBulkPage(p);
           }
           m.refreshSidebar();
         });

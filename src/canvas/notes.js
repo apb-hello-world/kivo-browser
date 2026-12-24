@@ -170,6 +170,62 @@
   // Only literal text has a one-to-one position in the Markdown source.
   // Generated link captions and embedded files deliberately have no mapping.
   const sourceOffsets=new WeakMap();
+  // Gecko shares one document selection across all cards, including those
+  // outside the viewport. Bound a drag to the reader where it started.
+  let selectionY=null;
+  function readerSelection(){
+    const selection=window.getSelection();
+    if(!selection?.anchorNode)return null;
+    const anchor=selection.anchorNode;
+    const root=(anchor.nodeType===Node.ELEMENT_NODE?anchor:anchor.parentElement)
+      ?.closest(".canvas-note > .note-markdown:not([inert])");
+    if(!root)return null;
+    if(!root.contains(selection.focusNode)){
+      const bounds=document.createRange();
+      bounds.selectNodeContents(root);
+      // Absolutely positioned neighbors can be in the opposite DOM order
+      // from the drag. Prefer the physical edge crossed by the pointer.
+      const rect=root.getBoundingClientRect();
+      const before=selectionY!==null && (selectionY<rect.top || selectionY>rect.bottom)
+        ? selectionY<rect.top : bounds.comparePoint(selection.focusNode,selection.focusOffset)<0;
+      selection.extend(root,before?0:root.childNodes.length);
+    }
+    return root;
+  }
+  function trackSelection(e){selectionY=e.clientY;}
+  function stopTracking(e){
+    window.removeEventListener("pointermove",trackSelection,true);
+    window.removeEventListener("pointerup",stopTracking,true);
+    window.removeEventListener("pointercancel",stopTracking,true);
+    if(e.type==="pointerup"){
+      trackSelection(e);
+      readerSelection();
+    }
+    selectionY=null;
+  }
+  function startTracking(e){
+    if(e.button || e.target.closest("button,input"))return;
+    e.currentTarget.focus({preventScroll:true});
+    trackSelection(e);
+    window.addEventListener("pointermove",trackSelection,true);
+    window.addEventListener("pointerup",stopTracking,true);
+    window.addEventListener("pointercancel",stopTracking,true);
+  }
+  document.addEventListener("selectionchange",readerSelection);
+  document.addEventListener("copy",readerSelection,true);
+  function copyText(text){
+    Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper).copyString(text);
+  }
+  function readerShortcut(e){
+    if(e.target!==e.currentTarget || !(e.ctrlKey||e.metaKey) || e.altKey || e.shiftKey)return;
+    const key=e.key.toLowerCase(),selection=window.getSelection();
+    if(key==="a")selection.selectAllChildren(e.currentTarget);
+    else if(key==="c" && readerSelection()===e.currentTarget && !selection.isCollapsed)
+      copyText(selection.toString());
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
   function readerRange(root,event,body,selection){
     const doc=root.ownerDocument;
     if(!selection.isCollapsed){
@@ -226,7 +282,7 @@
     const range=readerRange(root,event,body,selection);
     const current=()=>all().includes(n)&&!n.archived&&!editors.has(n);
     const ready=()=>range && root.isConnected && current() && n.body===body;
-    const copy=()=>Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper).copyString(text);
+    const copy=()=>copyText(text);
     function replace(value){
       if(!ready())return;
       const [start,end,before="",after=""]=range;
@@ -591,16 +647,18 @@
       suggestions.hidden=true;
     }
     const blocks=[["Heading","# "],["Subheading","## "],["Bullet list","- "],["Numbered list","1. "],["Task","- [ ] "],["Quote","> "],["Code block","\x60\x60\x60\n\n\x60\x60\x60",4]];
-    let keepSelection=false;
+    let keepSelection=false,appendReference=false;
     function insertLink(link){
       if(keepSelection&&start!==end){
         start=end;
         link=" "+link;
       }
+      if(appendReference && start>0 && source.value[start-1]!=="\n")link="\n"+link;
       insert(link);
     }
-    function suggest(kind,query,fromToolbar=false){
+    function suggest(kind,query,fromToolbar=false,append=false){
       keepSelection=fromToolbar;
+      appendReference=append;
       options=[];
       const add=(text,detail,run)=>{
         if((text+" "+detail).toLowerCase().includes(query.toLowerCase())) options.push({text,detail,run});
@@ -821,7 +879,7 @@
       release();
       done?.();
     };
-    function edit(n){
+    function edit(n,{link=false}={}){
       if(n.asset) return m.files.open(n);
       if(dialog.open || n.archived) return;
       if(editors.has(n)){editors.get(n).focus();return;}
@@ -833,7 +891,12 @@
       showIcons(false);
       loadDraft(n);
       if(floating)dialog.show();else dialog.showModal();
-      (n.title?source:name).focus();
+      if(link){
+        start=end=source.value.length;
+        source.focus();
+        source.setSelectionRange(start,end);
+        suggest("@","",true,true);
+      }else (n.title?source:name).focus();
     }
     function loadDraft(n){
       paintIcon();
@@ -1174,6 +1237,7 @@
   }
   m.noteCommands=n=>n.asset?m.files.commands(n):[
     ["Edit note",()=>m.editNote(n)],
+    ["Link to note or card…",()=>m.editNote(n,{link:true})],
     ["Open in new Float window",()=>m.floatItem(n)],
     ["Move to group...",()=>m.cardGroups.membership(n,deck)],
     ["Focus on canvas",()=>m.jumpNote(n)],
@@ -1201,9 +1265,16 @@
     glyph(bar,iconFor(n));
     el(bar,"strong",title(n));
     action(bar,"Edit",()=>m.editNote(n));
+    const flow=action(bar,"Flow",()=>chooseFlow(n));
+    flow.title="Move to flow · "+(itemFlow(n)?.name??"Unassigned");
+    flow.setAttribute("aria-label",flow.title);
     action(bar,"Float",()=>m.floatItem(n));
     gesture(node,n);
     const content=el(node,"div",null,"note-markdown");
+    // Keep keyboard copy in the reader instead of the last active webpage.
+    content.tabIndex=-1;
+    content.onpointerdown=startTracking;
+    content.onkeydown=readerShortcut;
     markdown(n,content);
     node.onclick=e=>{
       if(!moved && !e.target.closest("button,.note-grip") && plane.hasAttribute("data-overview")) m.jumpNote(n);

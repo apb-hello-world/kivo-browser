@@ -13,15 +13,35 @@
   for (const name of ["TabOpen","SSTabRestored","TabSelect"]) {
     gBrowser.tabContainer.addEventListener(name,e=>m.leftView(e.target));
   }
-  function blocker(t,single) {
+  // Match the current page on each pass. Navigating away must not transfer
+  // an exception to another site or save any path, query or credentials.
+  const sitePref="cardbrowser.sleepExceptions";
+  const privateWindow=PrivateBrowsingUtils.isWindowPrivate(window);
+  let sites=new Set();
+  m.sleepHost=t=>{
+    const uri=t?.linkedBrowser?.currentURI;
+    return uri && ["http","https"].includes(uri.scheme) ? uri.asciiHost.toLowerCase().replace(/\.$/,"") : "";
+  };
+  m.keepsSiteAwake=host=>sites.has(host);
+  m.setSiteAwake=(t,host,keep)=>{
+    if (!host || (t && m.sleepHost(t)!==host)) return;
+    if (keep) sites.add(host);
+    else sites.delete(host);
+    if (privateWindow) renderSites();
+    else Services.prefs.setStringPref(sitePref,JSON.stringify([...sites]));
+    if (keep && t?.hasAttribute("pending")) m.togglePageSleep(t);
+    notify((keep?"Keeping awake · ":"Sleep allowed · ")+host+(privateWindow?" · This private window only":""));
+  };
+  function blocker(t,scope="inactive") {
     if(m.floatBrowser?.(t))return "Page is open in Float";
     const b=t.linkedBrowser;
     if (!t.isConnected || t.closing || t.pinned || t.splitview ||
         t.undiscardable || !t.linkedPanel || !b?.isConnected || !b.isRemoteBrowser ||
         t.hasAttribute("pending")) return "Firefox cannot unload this tab";
     if (t.hasAttribute("busy")) return "Page is still loading";
-    // The pin preference covers the timer and bulk command. Users can
-    // still explicitly sleep an individual Kivo shortcut.
+    // Only an explicit single-page command overrides a site exception.
+    const single=scope!=="inactive";
+    if (scope!=="page" && sites.size && sites.has(m.sleepHost(t))) return "This website stays awake";
     if (!single && m.keepPinnedAwake() && m.isPinned(t)) return "Pinned cards stay awake";
     if (!single && m.members(t).some(p=>p===gBrowser.selectedTab || m.mounted(p))) return "Card is visible";
     if (!["http","https"].includes(b.currentURI.scheme)) return "Only web pages can sleep";
@@ -35,7 +55,7 @@
     return null;
   }
   function eligible(t,manual,now) {
-    if (blocker(t,false)) {m.leftView(t);return false;}
+    if (blocker(t)) {m.leftView(t);return false;}
     return manual || (delay()>0 && now-Math.max(since.get(t)??started,t.lastAccessed||0)>=delay()*60000);
   }
   const menu=document.getElementById("card-options");
@@ -80,6 +100,47 @@
     Services.prefs.setBoolPref(pinPref,keepPins.checked);
     renderStatus();
   };
+  const grayPref="cardbrowser.grayscaleSleepingIcons";
+  const grayRow=m.el(menu,"label",null,"setting-line");
+  const grayscale=m.checkbox(grayRow);
+  grayscale.id="gray-sleeping-icons";
+  m.el(grayRow,"span","Show sleeping card icons in grayscale");
+  function renderIcons(){
+    grayscale.checked=Services.prefs.getBoolPref(grayPref,false);
+    document.documentElement.toggleAttribute("data-gray-sleepers",grayscale.checked);
+  }
+  grayscale.onchange=()=>Services.prefs.setBoolPref(grayPref,grayscale.checked);
+  Services.prefs.addObserver(grayPref,renderIcons);
+  window.addEventListener("unload",()=>Services.prefs.removeObserver(grayPref,renderIcons),{once:true});
+  renderIcons();
+  const exceptions=m.el(menu,"details");
+  exceptions.id="sleep-exceptions";
+  const summary=m.el(exceptions,"summary");
+  m.el(exceptions,"small","Right-click a web card and choose “Never sleep this website” to keep cards on that exact host awake."+
+    (privateWindow?" Changes apply only in this private window.":""));
+  const list=m.el(exceptions,"div");
+  function renderSites() {
+    summary.textContent="Website sleep exceptions · "+sites.size;
+    list.replaceChildren();
+    for (const host of [...sites].sort()) {
+      const row=m.el(list,"div",null,"setting-line");
+      m.el(row,"span",host);
+      const remove=m.action(row,"Remove",()=>m.setSiteAwake(null,host,false));
+      remove.setAttribute("aria-label","Allow sleep for "+host);
+    }
+  }
+  function readSites() {
+    let saved;
+    try { saved=JSON.parse(Services.prefs.getStringPref(sitePref,"[]")); }
+    catch { saved=[]; }
+    sites=new Set(Array.isArray(saved)?saved.filter(host=>typeof host==="string" && host):[]);
+    renderSites();
+  }
+  readSites();
+  if (!privateWindow) {
+    Services.prefs.addObserver(sitePref,readSites);
+    window.addEventListener("unload",()=>Services.prefs.removeObserver(sitePref,readSites),{once:true});
+  }
   const button=m.action(menu,"Sleep inactive cards now",()=>{menu.hidePopover();m.closeOverview();sleep(true);});
   const status=m.el(menu,"small");
   function renderStatus() {
@@ -87,7 +148,7 @@
     const n=Array.from(gBrowser.tabs).filter(t=>t.hasAttribute("pending")).length;
     status.textContent=n+" sleeping · "+(keepPins.checked?"Skipping pinned cards":"Including inactive pinned cards");
   }
-  for (const node of [label,choices,pinRow,button,status,startup]) menu.insertBefore(node,next);
+  for (const node of [label,choices,pinRow,grayRow,exceptions,button,status,startup]) menu.insertBefore(node,next);
   menu.addEventListener("beforetoggle",e=>{
     if (e.newState!=="open") return;
     renderDelay();
@@ -147,18 +208,19 @@
     const reasons=[];
     for (const page of awake) {
       if (document.getElementById("fly")!==overview || m.group(page)!==group) return;
-      await m.sleepPage(page,true);
+      await m.sleepBulkPage(page);
       if (!page.hasAttribute("pending")) reasons.push(toast.textContent);
     }
     const n=pages.filter(p=>p.hasAttribute("pending")).length;
     const reason=reasons.find(r=>r.includes("Unsaved"))||reasons[0];
     notify(n===pages.length?"Split card sleeping · "+n+" pages":n+" of "+pages.length+" sleeping · "+reason);
   };
-  m.sleepPage=async (t,shortcut=false)=>{
+  m.sleepBulkPage=t=>m.sleepPage(t,false,"bulk");
+  m.sleepPage=async (t,shortcut=false,scope="page")=>{
     if (running) return notify("Sleep is already running");
     const confirmation=warnings.get(t);
     warnings.delete(t);
-    const reason=blocker(t,true);
+    const reason=blocker(t,scope);
     if (reason) return notify(reason);
     const selected=gBrowser.selectedTab, browser=t.linkedBrowser;
     const overview=document.getElementById("fly"), url=browser.currentURI.spec;
@@ -168,7 +230,7 @@
       await m.prepareSleepPreview(t);
       await gBrowser.prepareDiscardBrowser(t);
       if (window.closed || selected!==gBrowser.selectedTab || !m.find(t) ||
-          t.linkedBrowser!==browser || blocker(t,true) ||
+          t.linkedBrowser!==browser || blocker(t,scope) ||
           browser.browsingContext.currentWindowGlobal!==page || browser.currentURI.spec!==url ||
           document.getElementById("fly")!==overview) {
         return notify("Page changed · Sleep cancelled");

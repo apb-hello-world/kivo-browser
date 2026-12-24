@@ -30,6 +30,7 @@
     if(pages.MCP)register("MCP connections","MCP",q("#mcp-create"),"agent permissions codex tools");
     const delay=q("#sleep-delay");
     register("Sleep inactive cards after","General",delay,"timer minutes automatic idle memory timeout");
+    register("Website sleep exceptions","General",q("#sleep-exceptions summary"),"never sleep site domain host keep awake");
     for (const tab of ["General","Canvas","Sidebar",...(pages.Backups?["Backups","Sync"]:[])]) {
       const section=pages[tab].section;
       if(tab==="Sync"){
@@ -43,6 +44,7 @@
           "default-card-flow":"workspace routing external links new tab destination",
           "external-float":"external links windows browser",
           "keep-pinned-awake":"sleep inactive pins automatic memory",
+          "gray-sleeping-icons":"sleep inactive pinned tabs gray grey colour color favicons",
           "confirm-close-cards":"warning prompt confirmation delete",
           "snap-cards":"snap align panning",
           "zoom-to-flows":"minimum zoom scroll wheel navigation"

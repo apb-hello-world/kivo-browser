@@ -785,7 +785,8 @@
     node.rows=null;node.replaceChildren();node.group=g;node.className="cg-frame";
     node.toggleAttribute("data-fold",fold);node.style.setProperty("--cg",g.color);
     const bar=el(node,"div",null,"cg-title");
-    icon(bar,g.icon);el(bar,"strong",g.name).title=g.name;el(bar,"small",list.length+"");
+    if(!focus)bar.title="Drag to move group";
+    icon(bar,g.icon);el(bar,"strong",g.name).title=focus?g.name:g.name+" · Drag to move group";el(bar,"small",list.length+"");
     control(bar,"search","Search group",e=>search(g,e.currentTarget));
     const button=control(bar,"focus",focus?"Exit focus":"Focus group",()=>fit(g,true));
     if(!fold)el(button,"span",focus?"Exit focus":"Focus");

@@ -29,7 +29,38 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
     lengths=[r[0] for r in samples]
     assert lengths==sorted(lengths) and lengths[-1]>30 and all(not r[1] and r[3]<=1 for r in samples),samples
     print("PASS upward drag across paragraph gaps")
+    # All notes share the chrome document. Drag beyond both ends with other
+    # readers present in DOM order but outside the visible canvas.
+    js("""window.beforeNote=root.closest('.canvas-note').cloneNode(true);
+        beforeNote.querySelector('.note-markdown').textContent='Other private note';
+        beforeNote.style.left='6000px';
+        window.afterNote=beforeNote.cloneNode(true);
+        root.closest('.canvas-note').before(beforeNote);
+        root.closest('.canvas-note').after(afterNote)""")
+    for start,end,expect in [(ys[5],ys[0]-50,"Top untouched"),(ys[1],ys[0]+489,"Last item")]:
+        js("window.getSelection().removeAllRanges()")
+        mouse(move(start),dict(type="pointerDown",button=0),move(end),dict(type="pointerUp",button=0))
+        wait(js,f"window.getSelection().toString().includes('{expect}')")
+        assert js("""const s=window.getSelection();
+            return !s.toString().includes('Other private note') && root.contains(s.focusNode)""")
+    def shortcut(key):
+        modifier="\ue03d" if js("return Services.appinfo.OS==='Darwin'") else "\ue009"
+        js.call("WebDriver:PerformActions",actions=[dict(type="key",id="kbd",actions=[
+            dict(type="key"+k,value=v) for k,v in [("Down",modifier),("Down",key),("Up",key),("Up",modifier)]])])
+    shortcut("a")
+    assert js("""const s=window.getSelection();
+        return s.toString().startsWith('Top untouched') && s.toString().endsWith('Last item')
+          && root.contains(s.getRangeAt(0).commonAncestorContainer)""")
     assert js("""return Cc['@mozilla.org/gfx/info;1'].getService(Ci.nsIGfxInfo).isHeadless""")
+    shortcut("c")
+    assert js("""const tr=Cc["@mozilla.org/widget/transferable;1"].createInstance(Ci.nsITransferable);
+        tr.init(null); tr.addDataFlavor("text/plain");
+        Services.clipboard.getData(tr,Ci.nsIClipboard.kGlobalClipboard,window.browsingContext.currentWindowContext);
+        const data={};tr.getTransferData("text/plain",data);
+        const text=data.value.QueryInterface(Ci.nsISupportsString).data.trim();
+        return text.startsWith("Top untouched") && text.endsWith("Last item") && !text.includes("Other private note")""")
+    js("beforeNote.remove();afterNote.remove()")
+    print("PASS selection and clipboard stay in one note across both boundaries and Select All")
     js("""window.original=n.body;
         window.sel=window.getSelection();
         window.selectText=(selector,end)=>{
@@ -66,3 +97,27 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
     wait(js,"q('#note-reader-menu')?.state==='open'")
     assert js("""n.body='Newer edit';applyCommand('Delete');return n.body==='Newer edit'""")
     print("PASS native copy, paste, cut, delete, undo, select all and stale edit guard")
+    js("q('.canvas-note header button[aria-label^=\"Move to flow\"]').click()")
+    wait(js,"q('#item-destination[open] button:enabled')")
+    js("q('#item-destination button:enabled').click()")
+    wait(js,"n.flow===m.flows[0].id")
+    print("PASS move a note from its visible header")
+    js("""window.linkFromMenu=()=>m.noteCommands(n).find(([label])=>label.startsWith('Link to note'))[1]();
+       window.other=m.newNote(null,null,null,{floating:true});
+       other.title='Reference fixture';
+       window.originalBody=n.body;
+       linkFromMenu()""")
+    wait(js,"q('#note-editor[open] .note-suggestions:not([hidden]) button')")
+    js("q('#note-editor').close()")
+    wait(js,"!q('#note-editor[open]')")
+    assert js("return n.body===originalBody")
+    for kind in ("Note", "Card"):
+        js("linkFromMenu()")
+        wait(js,"q('#note-editor[open] .note-suggestions:not([hidden]) button')")
+        js(f"""[...document.querySelectorAll('.note-suggestions button')].find(
+            b=>b.querySelector('small').textContent.startsWith('{kind}')).click();
+            q('#note-editor').close()""")
+        wait(js,f"n.body.includes('(kivo:{kind.lower()}:')")
+    assert js("return n.body.startsWith(originalBody+'\\n') && m.canvasItems.links(n).size===2")
+    wait(js,"document.querySelectorAll('#connection-lines .note-reference').length===2")
+    print("PASS note menu links to notes and cards without changing text on cancel")

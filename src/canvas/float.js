@@ -1,7 +1,7 @@
 // One temporary, always-on-top Gecko window per originating Kivo window.
 // miniWindow keeps it out of session restore and recently closed windows.
 (()=>{
-  const { floatPanel, floatStripHeight } =
+  const { floatBounds, floatPanel, floatStripHeight } =
     ChromeUtils.importESModule("chrome://browser/content/CanvasGeometry.sys.mjs");
   const m=window.CardFlows;
   const {URILoadingHelper}=ChromeUtils.importESModule("resource:///modules/URILoadingHelper.sys.mjs");
@@ -243,12 +243,15 @@
   m.floatSelection=(list,group=null)=>{if(list.length)board({list,group});};
   m.floatFlow=flow=>board({flow});
   function launch(url,params,spec,host=window){
-    const {screen,devicePixelRatio}=host;
-    const scale=devicePixelRatio/host.desktopToDeviceScale;
-    const height=Math.min(Math.round(screen.availHeight*.75),Math.floor((screen.availWidth-32)*9/16));
-    const width=Math.min(1600,Math.round(height*16/9));
-    const left=Math.round((screen.availLeft+(screen.availWidth-width)/2)*scale);
-    const top=Math.round((screen.availTop+(screen.availHeight-height)/2)*scale);
+    const scale=host.devicePixelRatio/host.desktopToDeviceScale;
+    const screens=Cc["@mozilla.org/gfx/screenmanager;1"].getService(Ci.nsIScreenManager);
+    const screen=screens.screenForRect(host.screenX*scale,host.screenY*scale,
+      host.outerWidth*scale,host.outerHeight*scale);
+    const x={},y={},w={},h={};
+    screen.GetAvailRectDisplayPix(x,y,w,h);
+    const {left,top,width,height}=floatBounds({
+      left:x.value,top:y.value,width:w.value,height:h.value
+    },scale);
     URILoadingHelper.openLinkIn(host,url,"window",{
       ...params,private:privateWindow,miniWindow:true,
       features:"alwaysontop=1,suppressinitialfullscreen,outerWidth="+width+",outerHeight="+height+",screenX="+left+",screenY="+top,

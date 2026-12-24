@@ -21,6 +21,16 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as di
         a.call("WebDriver:PerformActions",actions=[dict(type="key",id="kbd",actions=[
             dict(type=kind,value=char) for char in "abcd" for kind in ("keyDown","keyUp")])])
         assert a("return document.querySelector('#kivo-beta input').value==='abcd'")
+        a("""window.codeField=document.querySelector('#kivo-beta input');
+          codeField.select();
+          Cc['@mozilla.org/widget/clipboardhelper;1'].getService(Ci.nsIClipboardHelper).copyString('ABCD-EFGH-JKLM-NPQR-STUV');
+          codeField.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,screenX:240,screenY:220,button:2}))""")
+        wait(a,"document.getElementById('textbox-contextmenu')?.state==='open'")
+        a("""document.getElementById('edit-contextmenu-paste').doCommand();
+          document.getElementById('textbox-contextmenu').hidePopup()""")
+        wait(a,"codeField.value==='ABCD-EFGH-JKLM-NPQR-STUV'")
+        assert a("return !document.getElementById('cmd_newNavigatorTab').dispatchEvent(new Event('command',{cancelable:true,bubbles:true}))")
+        print("PASS native Paste menu with unrelated commands still blocked")
         a("document.querySelector('#kivo-beta').dispatchEvent(new Event('cancel',{cancelable:true}))")
         assert a("return !!"+gate)
     with browser(profile,urls=[]) as a:

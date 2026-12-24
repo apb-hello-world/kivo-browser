@@ -22,10 +22,10 @@ Name "Kivo"
 OutFile "${OUTPUT}"
 InstallDir "${TARGET}"
 SetCompressor /SOLID zlib
-VIProductVersion "0.1.1.3"
+VIProductVersion "0.1.1.4"
 VIAddVersionKey "ProductName" "Kivo"
 VIAddVersionKey "FileDescription" "Kivo Setup"
-VIAddVersionKey "FileVersion" "0.1.1.3"
+VIAddVersionKey "FileVersion" "0.1.1.4"
 VIAddVersionKey "LegalCopyright" "Kivo contributors"
 !define MUI_ICON "..\branding\kivo.ico"
 !define MUI_UNICON "..\branding\kivo.ico"
@@ -129,7 +129,7 @@ Section
   !insertmacro InstallKivoFiles
   WriteRegStr ${ROOTKEY} "${UN}" "InstallLocation" "$INSTDIR"
   WriteRegStr ${ROOTKEY} "${UN}" "DisplayName" "Kivo"
-  WriteRegStr ${ROOTKEY} "${UN}" "DisplayVersion" "0.1.1.3"
+  WriteRegStr ${ROOTKEY} "${UN}" "DisplayVersion" "0.1.1.4"
   WriteRegStr ${ROOTKEY} "${UN}" "Publisher" "Kivo"
   WriteRegStr ${ROOTKEY} "${UN}" "DisplayIcon" "$INSTDIR\Kivo.exe,0"
   WriteRegStr ${ROOTKEY} "${UN}" "UninstallString" '"$INSTDIR\Uninstall.exe"'

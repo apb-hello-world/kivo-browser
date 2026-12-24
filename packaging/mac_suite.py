@@ -3,6 +3,7 @@
 BROWSER_TESTS = (
     "gecko_baseline_test.py",
     "beta_gate_test.py",
+    "site_sleep_test.py",
     "canvas_paste_test.py",
     "canvas_item_test.py",
     "canvas_previews_test.py",

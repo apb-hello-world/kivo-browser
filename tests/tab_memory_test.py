@@ -96,6 +96,11 @@ def check_sleep(js, *, settle, control):
         m.togglePin(window.pin);
     """)
     assert js("return m.isPinned(window.pin) && !m.mounted(window.pin)")
+    # New pins live in the sidebar by default. This test pans to the card
+    # and verifies that its browser mounts in place on explicit wake.
+    assert js("return m.cardGroups.hidden(window.pin)")
+    js("m.cardGroups.setPinVisible(window.pin,true)")
+    wait(js, "!m.cardGroups.hidden(window.pin)")
     if settle or control:
         time.sleep(10)
     assert sample(js, "Loaded")["sleeping"] == 0

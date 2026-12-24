@@ -38,6 +38,8 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
                 }) && qf('#float-return').getBoundingClientRect().left-qf('#urlbar').getBoundingClientRect().right<24;
             }""")
             assert js("return centered()")
+            assert js("""return Math.abs(f.screenX+(f.outerWidth-screen.availWidth)/2-screen.availLeft)<=2 &&
+                Math.abs(f.screenY+(f.outerHeight-screen.availHeight)/2-screen.availTop)<=2""")
             assert js("return qf('#float-welcome').clientWidth>0 && f.gURLBar.focused")
             assert js("""return !f.CardFlows && f.document.documentElement.hasAttribute('mini-window')
               && gBrowser.tabs.length===count && qf('#float-keep').disabled && !f.gURLBar.inputField.readOnly""")

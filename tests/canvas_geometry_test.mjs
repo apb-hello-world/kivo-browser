@@ -1,8 +1,22 @@
 import assert from "node:assert/strict";
 import {
-  floatPanel, floatStripHeight, limitPanBatch, mediaFrame,
+  floatBounds, floatPanel, floatStripHeight, limitPanBatch, mediaFrame,
   paneBounds, panLimits, playerLayout, portAt, reachablePorts
 } from "../src/canvas/CanvasGeometry.sys.mjs";
+
+for (const area of [
+  {left: -2560, top: -280, width: 2560, height: 1400},
+  {left: 0, top: 0, width: 1920, height: 1032},
+  {left: 1984, top: 80, width: 1200, height: 1880}
+]) {
+  for (const scale of [1, 1.25, 1.5, 2]) {
+    const {left, top, width, height} = floatBounds(area, scale);
+    assert.ok(left * scale >= area.left && (left + width) * scale <= area.left + area.width);
+    assert.ok(top * scale >= area.top && (top + height) * scale <= area.top + area.height);
+    assert.ok(Math.abs((left + width / 2) * scale - area.left - area.width / 2) <= 1);
+    assert.ok(Math.abs((top + height / 2) * scale - area.top - area.height / 2) <= 1);
+  }
+}
 
 const boxes = [
   { x: -100, y: 20, w: 50, h: 80 },

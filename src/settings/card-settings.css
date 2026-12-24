@@ -74,6 +74,9 @@ input.kivo-check:focus-visible {outline:2px solid var(--mint,var(--card-text));o
 #card-options #new-tab-setting::after {margin-left:0}
 #card-options .setting-line {min-height:42px;padding:2px 6px;gap:10px;}
 #card-options .setting-line > span {margin-right:auto;}
+#sleep-exceptions {padding:6px;overflow-wrap:anywhere;}
+#sleep-exceptions summary {cursor:pointer;padding-block:6px;}
+#sleep-exceptions .setting-line {padding-inline:0;}
 #card-options .swatches {gap:5px;}
 #card-options .swatches button {width:21px;height:21px;border-radius:50%;border:1px solid #ffffff50;}
 #card-options .swatches [aria-pressed=true] {outline:1px solid white;outline-offset:2px;}

@@ -46,6 +46,11 @@
 .cg-title {height:44px;box-sizing:border-box;padding:0 12px 0 17px;gap:8px;pointer-events:auto;cursor:grab;flex:none;
   zoom:var(--cg-scale);font-size:16px;border-radius:inherit;}
 .cg-title small {font-size:12px;background:color-mix(in srgb,var(--cg) 14%,transparent);padding:2px 7px;border-radius:7px;}
+.cg-frame:not([data-full],[data-fold]) .cg-title::before {
+  content:"";flex:none;width:10px;height:15px;opacity:.8;
+  background:radial-gradient(circle,currentColor 1.3px,transparent 1.5px) 0 0/5px 5px;
+}
+.cg-frame:not([data-full],[data-fold]) .cg-title:hover::before {opacity:1;}
 .cg-frame:not([data-fold]) {background:linear-gradient(color-mix(in srgb,var(--cg) 9%,transparent),transparent) top/100% calc(44px * var(--cg-scale)) no-repeat;}
 .cg-frame[data-compact] {background-size:100% var(--cg-band);}
 .cg-frame[data-compact] .cg-title {font-size:12px;height:calc(var(--cg-band) / var(--cg-scale));gap:5px;padding:0 10px;}

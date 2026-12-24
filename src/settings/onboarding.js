@@ -56,7 +56,10 @@
       const quit=el(form,"button","Close window");
       quit.type="button";quit.style.cssText="border:0;background:none;color:#76f4cf;cursor:pointer;padding:10px";
       quit.onclick=()=>window.close();
+      const editCommands=new Set(["cmd_undo","cmd_redo","cmd_cut","cmd_copy","cmd_paste","cmd_delete","cmd_selectAll"]);
       const block=e=>{
+        // Gecko routes the textbox menu through the window's edit command set.
+        if(e.type==="command" && document.activeElement===input && editCommands.has(e.target.id))return;
         if(e.type==="command" || !d.contains(e.target) || e.key==="Escape" ||
            ((e.ctrlKey||e.metaKey)&&!["a","c","x","v","z","y"].includes(e.key.toLowerCase())))
           e.preventDefault();

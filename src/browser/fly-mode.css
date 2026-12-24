@@ -807,7 +807,8 @@
 }
 #pins-sidebar .side-link>img.peek-badge {left:16px;right:auto;width:10px;height:10px;padding:1px;}
 /* Dim monochrome favicons too, without muting labels or selection outlines. */
-:is(#pins-sidebar,#pinned-cards,#flow-dock) img[data-sleeping] {filter:grayscale(1);opacity:.55;}
+:is(#pins-sidebar,#pinned-cards,#flow-dock) img[data-sleeping] {opacity:.76;}
+:root[data-gray-sleepers] :is(#pins-sidebar,#pinned-cards,#flow-dock) img[data-sleeping] {filter:grayscale(1);opacity:.55;}
 #pins-sidebar .pins-grid button[data-insert=before] {box-shadow:-3px 0 var(--card-accent);}
 #pins-sidebar .pins-grid button[data-insert=after] {box-shadow:3px 0 var(--card-accent);}
 #pins-sidebar .side-list {min-height:0;flex:1;overflow:auto;scrollbar-width:thin;padding:0 2px 10px;border-top:1px solid #ffffff14;}
