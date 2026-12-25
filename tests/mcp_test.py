@@ -1,5 +1,5 @@
 """End-to-end MCP test using only a disposable profile and synthetic data."""
-import base64, json, os, queue, subprocess, tempfile, threading
+import base64, json, os, queue, subprocess, tempfile, threading, time
 from contextlib import contextmanager
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,6 +22,44 @@ class Fixture(BaseHTTPRequestHandler):
         self.wfile.write(b"""<!doctype html><title>Background test</title><script>console.log("fixture")</script>
           <h1>Preview fixture</h1><button onclick="this.textContent='Clicked'">Run</button>
           <a href="/safe?token=hidden">Docs</a><div style="height:4000px">Tall</div>""")
+        if self.path == "/application":
+            self.wfile.write(b"""
+              <form id="application" onsubmit="event.preventDefault();document.title='Submitted'">
+                <label for="app">App Name</label><input id="app" name="app">
+                <span id="bundleLabel">Bundle ID</span><input aria-labelledby="bundleLabel" id="bundle">
+                <label>Website</label><div><input type="url" id="website"></div>
+                <label>Comments <textarea id="details">private initial text</textarea></label>
+                <label><input id="tips" type="checkbox">Show tips</label>
+                <label><input id="terms" type="checkbox">I agree to the terms</label>
+                <fieldset><legend>Grant administrator access?</legend>
+                  <label><input id="grant" type="checkbox" aria-label="Option">I confirm</label>
+                </fieldset>
+                <label><input id="unknown" type="checkbox" required>Continue</label>
+                <button type="button" onclick="document.title='Deleted'">Delete account</button>
+                <button type="button" onclick="document.title='Ordered'">Place order</button>
+                <fieldset><legend>Published?</legend>
+                  <label><input type="radio" name="published" id="yes">Yes</label>
+                  <label><input type="radio" name="published" id="no">No</label>
+                </fieldset>
+                <label>Team <select id="team"><option>Choose</option><option>Example</option></select></label>
+                <button type="button" onclick="document.title='Reviewed'">Review</button>
+                <div role="switch" aria-checked="false" onclick="this.setAttribute('aria-checked','true')">Alerts</div>
+                <label>Start date <input type="date" id="start"></label>
+                <button type="button" onclick="history.pushState({}, '', '/application/next')">Next step</button>
+                <button>Send application</button>
+              </form>
+              <form id="sensitive">
+                <input aria-label="Other form">
+                <input autocomplete="cc-number"><input type="password"><input autocomplete="one-time-code">
+                <input placeholder="API key"><button>Protected submission</button>
+              </form>
+            """)
+            self.wfile.write(b"""<script>const tips=document.querySelector('#tips');
+            document.body.dataset.events='';
+            for (const name of ['click','input','change'])
+                tips.addEventListener(name,()=>document.body.dataset.events+=name+',');
+            document.querySelector('#yes').addEventListener('click',()=>document.body.dataset.published=true);
+            tips.addEventListener('click',()=>document.body.dataset.validPlatform=tips.checked);</script>""")
         if self.path == "/form":
             self.wfile.write(b"""<input placeholder="Search" oninput="document.title=this.value"><input type=password value="hidden">
               <select><option>First</option><option>Second</option></select>
@@ -73,6 +111,47 @@ def client(token):
                 p.kill()
 
 
+def check_inbox(js,token):
+    # Use independent authenticated transports. A single connection already
+    # serializes requests before they reach the approval UI.
+    js("""q('#mcp-create').click();const d=q('#mcp-config');
+      d.querySelector('input').value='Queue test';
+      d.querySelector('.mc-scopes input').click();
+      d.querySelector('details select').value='ask';
+      d.querySelector('.mc-primary').click()""")
+    wait(js,"document.querySelectorAll('.mc-panel')[1]?.querySelector('small')?.textContent==='Ready'")
+    second=run(js,"""const g=JSON.parse(Services.prefs.getStringPref("cardbrowser.mcp.connections.v1"))[1];
+      const b=await Components.classes["@mozilla.org/security/oskeystore;1"].getService(Components.interfaces.nsIOSKeyStore).asyncDecryptBytes("Kivo MCP "+g.id,g.wrapped);
+      return Array.from(b,x=>x.toString(16).padStart(2,'0')).join('')""")
+    def send(proc,method,i,**params):
+        msg=dict(jsonrpc="2.0",method=method,params=params)
+        if i: msg["id"]=i
+        proc.stdin.write(json.dumps(msg)+"\n")
+        proc.stdin.flush()
+    with client(token) as first,client(second) as other:
+        js("""window.sizes=[];
+            window.onInbox=()=>sizes.push(m.mcp.pendingApprovals().length);
+            window.addEventListener('KivoMCPApprovalsChanged',onInbox)""")
+        for i,proc in enumerate((first,other),1):
+            send(proc,"initialize",1,protocolVersion="2025-11-25")
+            send(proc,"notifications/initialized",None)
+            send(proc,"tools/call",2,name="list_flows",arguments={})
+            wait(js,"m.mcp.pendingApprovals().length==="+str(i))
+        assert js("""const [a,b]=m.mcp.pendingApprovals();
+          return a.id!==b.id&&b.agent==='Queue test'&&q('#mcp-indicator').textContent==='MCP · 2'&&
+            document.querySelectorAll('#mcp-request').length===1&&q('#mcp-request h2').textContent.startsWith(a.agent)""")
+        send(first,"notifications/cancelled",None,requestId=2)
+        wait(js,"q('#mcp-request h2')?.textContent.startsWith('Queue test')")
+        js("q('#mcp-request .mc-primary').click()")
+        wait(js,"!q('#mcp-request') && !m.mcp.pendingApprovals().length")
+        assert js("window.removeEventListener('KivoMCPApprovalsChanged',onInbox);return sizes.join()==='1,2,1,0'")
+    wait(js,"Array.from(document.querySelectorAll('.mc-panel')).every(d=>d.querySelector('small').textContent==='Ready')")
+    js("""const cmd=t=>Array.from(document.querySelectorAll('.mc-panel')[1].querySelectorAll('button')).find(x=>x.textContent===t).click();
+       cmd('Revoke');cmd('Confirm revoke')""")
+    wait(js,"document.querySelectorAll('.mc-panel').length===1")
+    print("PASS simultaneous requests, cancellation and next approval")
+
+
 def exercise(js,site):
     js("""m.closeOverview();window.q=s=>document.querySelector(s);
       const work=m.make('Kivo Work');m.flows.splice(m.flows.length-1,0,work);m.save();
@@ -86,6 +165,9 @@ def exercise(js,site):
       q('#mc-site-mode').value='approved';
       d.querySelector("textarea").value='SITE';
       d.querySelectorAll('details select')[2].value='allow';
+      const cleanup=Array.from(d.querySelectorAll('details select')).at(-1);
+      if(cleanup.value!=='deny'||q('#mc-routine-mode').checked)throw Error("Unsafe defaults");
+      cleanup.value='allow';
       [...d.querySelectorAll('input')].find(x=>x.value===work.id).click();
       d.querySelector('.mc-primary').click()""".replace('SITE',site))
     ready="q('#settings-mcp .mc-panel small')?.textContent==='Ready'"
@@ -131,7 +213,9 @@ def exercise(js,site):
                             dict(type="keyDown",value="x"),dict(type="keyUp",value="x")])])
                     finally:
                         js.call("Marionette:SetContext",value="chrome")
-                if button=="block-site":
+                if callable(button):
+                    button()
+                elif button=="block-site":
                     js("Services.prefs.setStringPref(m.mcpSites.globalKey,JSON.stringify(['localhost']))")
                 else:
                     js("q('#mcp-request "+button+"').click()")
@@ -158,9 +242,21 @@ def exercise(js,site):
         call("list_cards",True,flowId=js("return m.flows[0].id"))
         call("update_card",True,id=js("return orig"),pinned=True)
         call("open_card",True,flowId=flow,url="file:///C:/")
+        assert "close_temporary_card" in names
+        extra=call("open_card",flowId=flow,url=site+"/extra")
+        wait(js,"m.flows.find(f=>f.name==='Kivo Work').tabs[0]?.label==='Background test'")
+        assert js("""window.tree=()=>{const root=document.createElement('div');
+          m.renderTree(root,m.flows.find(f=>f.name==='Kivo Work'));return root};
+          return tree().querySelectorAll('.mc-temporary .tree-row').length===1""")
+        assert call("close_temporary_card",id=extra["id"])["requested"]
+        wait(js,"!tree().querySelector('.mc-temporary')")
         card=call("open_card",flowId=flow,url=site+"/")
         cid=card["id"]
         wait(js,"m.flows.find(f=>f.name==='Kivo Work').tabs[0]?.label==='Background test'")
+        js("tree().querySelector('.mc-temporary-head button').click()")
+        assert js("return !tree().querySelector('.mc-temporary')")
+        call("close_temporary_card",True,id=cid)
+        print("PASS temporary section, scoped cleanup and Keep all")
         js("""const input=q('#settings-search');input.focus();input.value='still typing';input.setSelectionRange(3,3);
             window.kept=()=>document.activeElement===input&&input.selectionStart===3&&input.value==='still typing'""")
         assert js("return kept()")
@@ -213,16 +309,212 @@ def exercise(js,site):
         assert len([e for e in controls if e['tag']=='input'])==1,controls
         call("fill_field",button=".mc-primary",id=cid,ref=next(e["ref"] for e in controls if e["tag"]=="input"),text="test")
         assert call("get_page_info",id=cid)["title"]=="test"
-        call("select_option",button=".mc-primary",id=cid,ref=next(e["ref"] for e in controls if e["tag"]=="select"),index=1)
+        def review_changes(count=1, deny=False, expected=None, mutate=None):
+            assert js("""const d=q('#mcp-request');
+                return !d.querySelector('.mc-page,.mc-routine') && d.querySelector('.mc-primary').disabled &&
+                    d.querySelectorAll('.mc-confirm input:not(:checked)').length===COUNT""".replace("COUNT",str(count)))
+            if expected:
+                assert expected in js("return q('#mcp-request').textContent")
+            if count==2 and os.environ.get("KIVO_REVIEW_SCREENSHOT"):
+                time.sleep(.2)
+                Path(os.environ["KIVO_REVIEW_SCREENSHOT"]).write_bytes(base64.b64decode(
+                    js.call("WebDriver:TakeScreenshot",full=False)["value"]))
+            for i in range(count):
+                assert js("return q('#mcp-request .mc-primary').disabled")
+                js("q('#mcp-request .mc-confirm input:not(:checked)').click()")
+            assert not js("return q('#mcp-request .mc-primary').disabled")
+            if mutate:
+                foreground(mutate)
+            if deny:
+                js("q('#mcp-request button:not(.mc-primary)').click()")
+            else:
+                js("q('#mcp-request .mc-primary').click()")
+        call("select_option",button=review_changes,id=cid,ref=next(e["ref"] for e in controls if e["tag"]=="select"),index=1)
         call("go_back",button=".mc-primary",id=cid)
         wait(js,"m.flows.find(f=>f.name==='Kivo Work').tabs[0].linkedBrowser.currentURI.pathQueryRef==='/'")
         call("go_forward",button=".mc-primary",id=cid)
         wait(js,"m.flows.find(f=>f.name==='Kivo Work').tabs[0].linkedBrowser.currentURI.pathQueryRef==='/form'")
+        call("navigate_card",button=".mc-primary",id=cid,url=site+"/application")
+        wait(js,"m.flows.find(f=>f.name==='Kivo Work').tabs[0].linkedBrowser.currentURI.pathQueryRef==='/application'")
+        assert foreground("""const t=document.getElementById('typing');
+          return document.activeElement===t&&t.value==='forexground'&&t.selectionStart===5""")
+        def switch(index):
+            js.call("Marionette:SetContext",value="content")
+            try:
+                handles=js.call("WebDriver:GetWindowHandles")
+                js.call("WebDriver:SwitchToWindow",handle=handles[index])
+            finally:
+                js.call("Marionette:SetContext",value="chrome")
+        index=js("return Array.from(gBrowser.tabs).indexOf(gBrowser.selectedTab)")
+        switch(js("return Array.from(gBrowser.tabs).indexOf(m.flows.find(f=>f.name==='Kivo Work').tabs[0])"))
+        wait(js,"gBrowser.selectedBrowser.currentURI.pathQueryRef==='/application'")
+        def form_refs():
+            data=call("inspect_page",id=cid)
+            assert "private initial text" not in json.dumps(data)
+            assert len([e for e in data if e["tag"]=="input"])==11,data
+            assert next(e for e in data if e["label"]=="No")["group"]=="Published?"
+            return {e["label"]:e["ref"] for e in data}
+        refs=form_refs()
+        edits=[dict(ref=refs["App Name"],text="Example browser"),dict(ref=refs["Bundle ID"],text="example.browser"),
+               dict(ref=refs["Website"],text="https://example.org"),dict(ref=refs["Comments"],text="Testing"),
+               dict(ref=refs["No"],checked=True),dict(ref=refs["Show tips"],checked=True),dict(ref=refs["Team"],index=1)]
+        def approve(mutation=None):
+            assert js("""const prompt=q('#mcp-request');
+                return prompt.querySelectorAll('.mc-review>div').length===7 &&
+                 prompt.textContent.includes('Current card') && prompt.textContent.includes('Example browser') &&
+                 !prompt.textContent.includes('private initial text')""")
+            if mutation:
+                foreground(mutation)
+            js("q('#mcp-request .mc-primary').click()")
+        call("scroll_page",True,id=cid,delta=40)
+        call("fill_form",True,id=cid,fields=edits+[edits[0]])
+        call("fill_form",True,id=cid,fields=edits+[dict(ref=refs["Other form"],text="blocked")])
+        call("fill_form",True,"button:not(.mc-primary)",id=cid,fields=edits)
+        call("fill_form",True,lambda:approve("document.querySelector('#bundle').value='manual'"),id=cid,fields=edits)
+        assert foreground("return document.querySelector('#app').value===''&&document.querySelector('#bundle').value==='manual'")
+        foreground("const e=document.querySelector('#bundle');e.focus();e.setSelectionRange(1,1)")
+        def wait_for_approval():
+            # A ping must work while a decision blocks further tool calls.
+            p.stdin.write(json.dumps(dict(jsonrpc="2.0",id="health",method="ping"))+"\n")
+            p.stdin.flush()
+            pong=out.get(timeout=5)
+            assert pong["id"]=="health" and pong["result"]=={},pong
+            if os.environ.get("KIVO_TEST_LONG_APPROVAL"):
+                time.sleep(48)
+                assert out.empty() and js("return !!q('#mcp-request .mc-primary')")
+                print("PASS form review still pending after 48 seconds")
+            approve()
+        call("fill_form",button=wait_for_approval,id=cid,fields=edits)
+        assert foreground("""const q=s=>document.querySelector(s);
+            return q('#app').value==='Example browser' && q('#no').checked && q('#tips').checked &&
+              q('#team').selectedIndex===1 && q('#details').value==='Testing' && document.activeElement===q('#bundle')""")
+        call("set_checked",button=".mc-primary",id=cid,ref=refs["Show tips"],checked=False)
+        assert foreground("return !document.querySelector('#tips').checked")
+        # One page grant covers legacy single-field requests and native controls.
+        call("fill_field",button=".mc-page",id=cid,ref=refs["App Name"],text="One prompt")
+        refs=form_refs()
+        call("fill_field",id=cid,ref=refs["Bundle ID"],text="example.new")
+        call("click_element",id=cid,ref=refs["Show tips"])
+        call("set_checked",id=cid,ref=refs["Yes"],checked=True)
+        call("select_option",id=cid,ref=refs["Team"],index=0)
+        call("fill_form",id=cid,fields=[dict(ref=refs["Start date"],text="2026-12-24")])
+        assert foreground("""const q=s=>document.querySelector(s);
+            return q('#app').value==='One prompt' && q('#bundle').value==='example.new' &&
+              q('#tips').checked && q('#yes').checked && q('#team').selectedIndex===0 &&
+              q('#start').value==='2026-12-24'""")
+        # Neither an existing page grant nor using the legacy click tool
+        # substitutes for reviewing commitments. A mixed batch is atomic.
+        mixed=[dict(ref=refs["App Name"],text="Mixed batch"),
+               dict(ref=refs["I agree to the terms"],checked=True),
+               dict(ref=refs["Option"],checked=True)]
+        call("fill_form",True,lambda:review_changes(2,True,"Grant administrator access?"),id=cid,fields=mixed)
+        call("fill_form",True,lambda:review_changes(2,False,"I confirm",
+            "document.querySelector('#grant').closest('fieldset').querySelector('legend').textContent='Grant owner access?'"),
+            id=cid,fields=mixed)
+        assert foreground("return document.querySelector('#app').value==='One prompt' && !document.querySelector('#terms').checked")
+        call("fill_form",button=lambda:review_changes(2,False,"Grant owner access?"),id=cid,fields=mixed)
+        assert foreground("return document.querySelector('#app').value==='Mixed batch' && document.querySelector('#terms').checked && document.querySelector('#grant').checked")
+        call("click_element",True,lambda:review_changes(1,True,"Declaration or agreement"),id=cid,ref=refs["I agree to the terms"])
+        call("set_checked",True,lambda:review_changes(1,True,"Required or unclear"),id=cid,ref=refs["Continue"],checked=True)
+        assert foreground("return !document.querySelector('#unknown').checked")
+        call("set_checked",button=review_changes,id=cid,ref=refs["Continue"],checked=True)
+        call("fill_field",True,lambda:review_changes(1,True,"Changes billing contact"),id=cid,
+             ref=refs["App Name"],text="Other",reviewReason="Changes billing contact")
+        for label,warning in [("Delete account","Deletion"),("Place order","Money")]:
+            call("click_element",True,lambda:review_changes(1,True,warning),id=cid,ref=refs[label])
+        assert foreground("return !['Deleted','Ordered'].includes(document.title)")
+        print("PASS grouped confirmations, changed statement, legacy clicks, agent escalation, purchase and deletion")
+        def approve_widget():
+            assert js("return !q('#mcp-request .mc-page')")
+            js("q('#mcp-request .mc-primary').click()")
+        call("click_element",button=approve_widget,id=cid,ref=refs["Alerts"])
+        assert foreground("return document.querySelector('[role=switch]').getAttribute('aria-checked')==='true'")
+        call("click_element",button=".mc-primary",id=cid,ref=refs["Review"])
+        call("click_element",True,id=cid,ref=refs["Send application"])
+        call("submit_form",True,id=cid,ref=refs["Protected submission"])
+        call("submit_form",True,"button:not(.mc-primary)",id=cid,ref=refs["Send application"])
+        assert foreground("return document.title==='Reviewed'")
+        def change_before_submit():
+            assert js("return q('#mcp-request .mc-primary').textContent==='Submit once'")
+            review_changes(mutate="document.querySelector('#bundle').value='manually.changed'")
+        call("submit_form",True,change_before_submit,id=cid,ref=refs["Send application"])
+        assert foreground("return document.title==='Reviewed'")
+        call("submit_form",button=review_changes,id=cid,ref=refs["Send application"])
+        assert foreground("return document.title==='Submitted'")
+        js("q('#mcp-indicator').click()")
+        assert js("""const menu=q('#mcp-activity:popover-open');
+            const bounds=s=>menu.querySelector(s).getBoundingClientRect();
+            menu.querySelector('.mc-page-access small').textContent='https://developer.apple.com';
+            return bounds('.mc-client > button').bottom+8<=bounds('.mc-end-page').top &&
+              bounds('.mc-page-access small').right+8<=bounds('.mc-end-page').left &&
+              menu.scrollWidth<=menu.clientWidth""")
+        if os.environ.get("KIVO_ACTIVITY_SCREENSHOT"):
+            time.sleep(.25)
+            Path(os.environ["KIVO_ACTIVITY_SCREENSHOT"]).write_bytes(base64.b64decode(
+                js.call("WebDriver:TakeScreenshot",full=False)["value"]))
+        # Emulate native light dismissal before the second mouse click.
+        js("""const trigger=q('#mcp-indicator');
+            trigger.dispatchEvent(new PointerEvent('pointerdown',{button:0}));
+            q('#mcp-activity:popover-open')?.hidePopover();
+            trigger.dispatchEvent(new MouseEvent('click',{detail:1}))""")
+        wait(js,"!q('#mcp-activity')")
+        assert js("return q('#mcp-indicator').getAttribute('aria-expanded')==='false'")
+        js("q('#mcp-indicator').click();q('#mcp-indicator').click()")
+        wait(js,"!q('#mcp-activity')")
+        js("q('#mcp-indicator').click();q('#mcp-activity:popover-open .mc-end-page').click()")
+        print("PASS activity menu spacing, mouse and keyboard toggle")
+        call("set_checked",True,"button:not(.mc-primary)",id=cid,ref=refs["Show tips"],checked=False)
+        assert foreground("return document.querySelector('#tips').checked")
+        call("set_checked",button=".mc-page",id=cid,ref=refs["Show tips"],checked=False)
+        foreground("history.pushState({}, '', '/application/step2');history.replaceState({}, '', '/application')")
+        call("set_checked",True,"button:not(.mc-primary)",id=cid,ref=refs["Show tips"],checked=True)
+        # The same URL after a full reload also needs fresh permission.
+        call("set_checked",button=".mc-page",id=cid,ref=refs["Show tips"],checked=True)
+        old_window=js("return gBrowser.selectedBrowser.browsingContext.currentWindowGlobal.innerWindowId")
+        foreground("location.reload()")
+        wait(js,f"gBrowser.selectedBrowser.browsingContext.currentWindowGlobal?.innerWindowId!=={old_window} && !gBrowser.selectedBrowser.webProgress.isLoadingDocument")
+        refs=form_refs()
+        call("set_checked",True,"button:not(.mc-primary)",id=cid,ref=refs["Show tips"],checked=True)
+        # Gecko may restore the prior checked state on reload.
+        foreground("document.querySelector('#tips').checked=false;document.querySelector('#no').checked=true")
+        # Framework-style validation listens for click, not just change.
+        call("set_checked",button=".mc-routine",id=cid,ref=refs["Show tips"],checked=True)
+        call("set_checked",id=cid,ref=refs["Show tips"],checked=True)
+        observed=foreground("return [document.body.dataset.validPlatform,document.body.dataset.events]")
+        assert observed==["true","click,input,change,"],observed
+        call("fill_form",id=cid,fields=[dict(ref=refs["Yes"],checked=True)])
+        assert foreground("return document.body.dataset.published==='true' && document.querySelector('#yes').checked")
+        result=call("click_element",id=cid,ref=refs["Next step"])
+        assert result["clicked"] and foreground("return location.pathname==='/application/next'")
+        print("PASS approved click advancing a same-document form")
+        refs=form_refs()
+        call("fill_field",id=cid,ref=refs["App Name"],text="Second step")
+        call("click_element",id=cid,ref=refs["Show tips"])
+        assert foreground("return document.body.dataset.validPlatform==='false' && document.body.dataset.events==='click,input,change,click,input,change,'")
+        foreground("document.querySelector('#tips').addEventListener('click',e=>e.preventDefault(),{once:true})")
+        call("set_checked",True,id=cid,ref=refs["Show tips"],checked=True)
+        assert foreground("return !document.querySelector('#tips').checked && document.body.dataset.events.endsWith('change,click,')")
+        print("PASS native checkbox and radio activation, idempotent requests and site veto")
+        for label,warning in [("Delete account","Deletion"),("Place order","Money"),("I agree to the terms","Declaration")]:
+            call("click_element",True,lambda:review_changes(1,True,warning),id=cid,ref=refs[label])
+        call("click_element",True,"button:not(.mc-primary)",id=cid,ref=refs["Review"])
+        call("submit_form",True,lambda:review_changes(1,True,"Send or publish"),id=cid,ref=refs["Send application"])
+        assert foreground("return document.querySelector('#app').value==='Second step' && document.title==='Background test'")
+        print("PASS page edits, legacy toggles, custom switch, revocation, navigation and reload")
+        switch(index)
+        wait(js,"orig===m.identity(gBrowser.selectedTab)")
+        print("PASS selected form, labels, single approval, stale edit, protected fields and separate submit")
+        call("navigate_card",True,"button:not(.mc-primary)",id=cid,url=site+"/delete-account")
+        call("navigate_card",id=cid,url=site+"/application")
+        wait(js,"m.flows.find(f=>f.name==='Kivo Work').tabs[0].linkedBrowser.currentURI.pathQueryRef==='/application' && !m.flows.find(f=>f.name==='Kivo Work').tabs[0].linkedBrowser.webProgress.isLoadingDocument")
+        refs=form_refs()
+        call("set_checked",id=cid,ref=refs["Show tips"],checked=True)
+        js("q('#mcp-indicator').click();q('#mcp-activity:popover-open .mc-end-site').click()")
+        call("set_checked",True,"button:not(.mc-primary)",id=cid,ref=refs["Show tips"],checked=False)
+        print("PASS routine site actions across steps and documents, individual risk checks and revocation")
         call("navigate_card",button=".mc-primary",id=cid,url=site+"/redirect")
         wait(js,"m.flows.find(f=>f.name==='Kivo Work').tabs[0].linkedBrowser.currentURI.host==='localhost'")
         call("read_page",True,id=cid)
-        assert foreground("""const t=document.getElementById('typing');
-          return document.activeElement===t&&t.value==='forexground'&&t.selectionStart===5""")
         print("PASS background inspection, diagnostics, scroll, click, screenshot, form, focus, redirect isolation")
         assert js("return orig===m.identity(gBrowser.selectedTab)")
         assert call("list_cards")[0]["id"]==card["id"]
@@ -262,20 +554,44 @@ def exercise(js,site):
           await ask('http://127.0.0.1')==='ask' && await ask('http://192.168.0.1')==='ask' &&
           await ask('https://[::1]')==='ask' && await ask('https://1.1.1.1')==='allow' &&
           await p.decision({sites:p.parse('localhost')},new URL('http://localhost:4312'),new Set())==='allow'""")
-    js("""cmd('Edit');q('#mc-site-mode').value='ask';
+    def initialize():
+        threading.Thread(target=reader,daemon=True).start()
+        rpc("initialize",dict(protocolVersion="2025-11-25"))
+        rpc("notifications/initialized")
+    js("""cmd('Edit');q('#mc-routine-mode').click();
+       q('#mcp-config').querySelectorAll('details select')[2].value='ask';
+       q('#mcp-config .mc-primary').click()""")
+    wait(js,ready)
+    with client(token) as p:
+        out=queue.Queue()
+        initialize()
+        auto=call("open_card",flowId=flow,url=site+"/application")["id"]
+        wait(js,"tree().querySelector('.mc-temporary .tree-row')?.cardTab?.label==='Background test'")
+        assert call("read_page",id=auto)["title"]=="Background test"
+        fields={e["label"]:e["ref"] for e in call("inspect_page",id=auto)}
+        call("fill_field",id=auto,ref=fields["App Name"],text="Routine")
+        call("close_temporary_card",True,id=auto)
+        call("click_element",True,lambda:review_changes(1,True,"Deletion"),id=auto,ref=fields["Delete account"])
+        call("submit_form",True,lambda:review_changes(1,True,"Send or publish"),id=auto,ref=fields["Send application"])
+        call("open_card",True,"button:not(.mc-primary)",flowId=flow,url=site+"/checkout")
+        js("gBrowser.removeTab(tree().querySelector('.mc-temporary .tree-row').cardTab,{animate:false})")
+        stale=call("open_card",flowId=flow,url=site+"/extra")["id"]
+        wait(js,"tree().querySelector('.mc-temporary .tree-row')?.cardTab?.label==='Background test'")
+    wait(js,ready)
+    js("""cmd('Edit');if(!q('#mc-routine-mode').checked)throw Error("Missing saved policy");
+       q('#mc-routine-mode').click();q('#mc-site-mode').value='ask';
        q('#mcp-config textarea').value='';
        q('#mcp-config').querySelectorAll('details select')[2].value='ask';
        q('#mcp-config .mc-primary').click();
        window.flashes=0;const request=window.getAttention.bind(window);
        window.getAttention=()=>{window.flashes++;request()};""")
     wait(js,ready)
-    def initialize():
-        threading.Thread(target=reader,daemon=True).start()
-        rpc("initialize",dict(protocolVersion="2025-11-25"))
-        rpc("notifications/initialized")
     with client(token) as p:
         out=queue.Queue()
         initialize()
+        call("close_temporary_card",True,id=stale)
+        js("gBrowser.removeTab(tree().querySelector('.mc-temporary .tree-row').cardTab,{animate:false})")
+        print("PASS routine opt-in, mandatory review, edited cards and expired cleanup ownership")
         call("read_page",True,"button:not(.mc-primary)",id=cid)
         assert call("read_page",button=".mc-primary",id=cid)["title"]=="Background test"
         call("read_page",button=".mc-session",id=cid)
@@ -294,37 +610,29 @@ def exercise(js,site):
         js("Services.prefs.clearUserPref(m.mcpSites.globalKey)")
         call("read_page",True,"button:not(.mc-primary)",id=cid)
         assert call("list_flows")[0]["cards"]==len(call("list_cards"))==1
-        call("open_card",button=".mc-primary",flowId=flow,url=site.replace('127.0.0.1','localhost')+"/extra")
+        call("open_card",button=".mc-routine",flowId=flow,url=site.replace('127.0.0.1','localhost')+"/extra")
+        call("read_page",id=cid)
+        call("open_card",True,"button:not(.mc-primary)",flowId=flow,url="http://localhost:5555/")
     wait(js,ready)
     with client(token) as p:
         out=queue.Queue()
         initialize()
-        # Shorten only the approval deadline in this disposable browser.
-        js("""window.realTimer=window.setTimeout.bind(window);
-           window.setTimeout=(fn,ms,...args)=>window.realTimer(fn,ms===45000?300:ms,...args)""")
-        call("read_page",True,id=cid)
-        assert js("return !q('#mcp-request') && !!q('.mc-expired') && !q('#mcp-indicator').hidden")
-        js("Services.prefs.setStringPref(m.mcpSites.globalKey,JSON.stringify(['localhost']))")
-        assert js("return !q('.mc-expired')")
-        js("Services.prefs.clearUserPref(m.mcpSites.globalKey)")
-        call("read_page",True,id=cid)
-        js("q('.mc-expired button:last-child').click()")
-        assert js("return !q('.mc-expired')")
-        # Different local origins generate distinct notices. None are approved.
-        for port in range(31000,31011):
-            call("open_card",True,flowId=flow,url=f"http://localhost:{port}/")
-        assert js("""const notices=[...document.querySelectorAll('.mc-expired')];
-            const limited=notices.length===10 && !notices.some(n=>n.textContent.includes(':31000'))
-              && notices.some(n=>n.textContent.includes(':31010'));
-            for(const n of notices)n.querySelector('button:last-child').click();
-            return limited;""")
-        print("PASS expired website notices capped at ten per connection")
-        call("read_page",True,id=cid)
-        js("""window.setTimeout=window.realTimer;
-           q('.mc-expired .kl-link').click();
-           [...document.querySelectorAll('dialog.mc-dialog .mc-primary')].find(x=>x.textContent==='Allow future access').click()""")
-        assert js("return !q('.mc-expired')")
+        # A client cancellation clears the pending request without authorizing a site.
+        p.stdin.write(json.dumps(dict(jsonrpc="2.0",id="cancel-me",method="tools/call",
+            params=dict(name="read_page",arguments=dict(id=cid))))+"\n")
+        p.stdin.flush()
+        wait(js,"!!q('#mcp-request .mc-session')")
+        assert js("""const items=m.mcp.pendingApprovals(),a=items[0];
+          return items.length===1&&Object.isFrozen(a)&&a.kind==='website'&&a.tool==='read_page'&&
+            Object.keys(a).sort().join()==='agent,createdAt,id,kind,tool,version'""")
+        rpc("notifications/cancelled",dict(requestId="cancel-me"))
+        wait(js,"!q('#mcp-request') && !q('.mc-pending')")
+        assert js("return !m.mcp.pendingApprovals().length")
+        cancelled=out.get(timeout=5)
+        assert cancelled["id"]=="cancel-me" and cancelled["result"]["isError"],cancelled
+        call("read_page",button=".mc-always",id=cid)
         call("read_page",id=cid)
+        print("PASS cancelled review dismissed without granting access")
         js("""q('#mc-global-edit').click();q('#mc-global textarea').value='localhost';
            q('#mc-global .mc-primary').click()""")
         call("read_page",True,id=cid)
@@ -359,6 +667,10 @@ def exercise(js,site):
         call("read_note",True,id=note["id"])
         call("create_note",True,title="Denied",flowId=flow)
         assert len(call("list_notes"))==1
+    wait(js,ready)
+    js("""cmd('Edit');q('#mcp-config details select').value='ask';q('#mcp-config .mc-primary').click()""")
+    wait(js,ready)
+    check_inbox(js,token)
     js("cmd('Revoke');cmd('Confirm revoke')")
     wait(js,"!q('.mc-panel')")
     assert run(js,"""const store=Components.classes["@mozilla.org/security/oskeystore;1"].getService(Components.interfaces.nsIOSKeyStore);

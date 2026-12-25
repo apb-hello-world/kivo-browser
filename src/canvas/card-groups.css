@@ -174,3 +174,5 @@
 #quick-flow-menu button {width:auto;flex:none;padding:7px 6px;font-size:12px;border:0;background:none;color:#c2cde2;}
 #quick-flow-menu button.quick-go {flex:1;text-align:left;font:600 13px system-ui;color:var(--tint);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 #quick-flow-menu button:hover {background:#ffffff15;}
+.cg-frame[data-picked] {outline:3px solid var(--card-accent,#7af2db);outline-offset:3px;}
+.cg-frame[data-small]:not([data-tiny]) .cg-title [data-cmd=search] {display:none;}

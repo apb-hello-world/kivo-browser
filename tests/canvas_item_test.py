@@ -104,12 +104,13 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT) as t, browser(Path(t)/"profile")
         metrics=js("""const n=item(),c=getComputedStyle(n),g=n.querySelector('[data-side="se"]');
             const a=getComputedStyle(g,'::after');
             return [parseFloat(c.borderBottomRightRadius),parseFloat(c.borderRightWidth),
-              parseFloat(a.borderBottomRightRadius),parseFloat(getComputedStyle(g).width),parseFloat(a.width),
-              c.borderRightColor,n.hasAttribute('data-current')]""")
-        radius,stroke,arc,box,width,color,active=metrics
+              parseFloat(a.borderBottomRightRadius),g.getBoundingClientRect().width,parseFloat(a.width),
+              c.borderRightColor,n.hasAttribute('data-current'),Math.min(18,n.clientWidth*m.camera().zoom/4)]""")
+        radius,stroke,arc,box,width,color,active,expected=metrics
         assert not active and color!='rgb(67, 83, 110)',metrics
-        assert abs(radius-stroke-(box-width)/2-arc)<.15 and arc>0,metrics
-    print("PASS inactive note tint and concentric resize handle at five zoom levels")
+        # Corner controls now have the same screen-space shape on every type.
+        assert radius>stroke and abs(box-expected)<.5 and abs(width-min(10,expected*.6))<.2 and arc==5,metrics
+    print("PASS inactive note tint and fixed-size resize handle at five zoom levels")
     js("m.restoreCamera({x:-500,y:-500,zoom:.25})")
     time.sleep(.4)
     x,y=js("const r=gBrowser.tabpanels.getBoundingClientRect();return [Math.round(r.x+45),Math.round(r.y+60)]")
@@ -120,7 +121,9 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT) as t, browser(Path(t)/"profile")
         time.sleep(.1)
         assert js("""const d=gBrowser.tabpanels,s=d.parentNode,clip=q('.canvas-grid-clip'),grid=clip.firstChild;
           const v=s.getBoundingClientRect(),r=grid.getBoundingClientRect(),cam=m.camera();
-          const phase=(n,offset)=>Math.abs((Math.round(-n*cam.zoom)-offset)%20)<.1;
+          const pitch=parseFloat(grid.style.getPropertyValue('--grid-step'));
+          const phase=(n,offset)=>Math.abs((-n*cam.zoom-offset)/pitch-Math.round((-n*cam.zoom-offset)/pitch))<.01;
+          if(!Number.isInteger(pitch/(32*cam.zoom)))return false;
           return s.hasAttribute('panning') && !clip.hidden && getComputedStyle(grid).backgroundImage.includes('radial-gradient')
             && r.left<=v.left && r.right>=v.right && r.top<=v.top && r.bottom>=v.bottom
             && phase(cam.x,r.x-v.x) && phase(cam.y,r.y-v.y)""")

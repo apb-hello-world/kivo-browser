@@ -19,6 +19,19 @@ Upstream [mozilla-firefox/firefox](https://github.com/mozilla-firefox/firefox/co
 - Run `./build.ps1 -Fast` after editing frontend assets in `src/`. The script copies them into the Firefox tree and applies the browser hooks.
 - Run `python tests/canvas_navigation_test.py` for a quick browser check. See the [test guide](../tests/README.md) for more coverage.
 
+## Restart into a local Windows update
+
+For testing in an existing machine-wide Kivo installation on the `local` channel, run these commands from the project root after reviewing the changes.
+
+```powershell
+.\build.ps1 -Fast
+.\packaging\build.ps1 -Machine -StageUpdate
+```
+
+The first command builds the development runtime. The second packages Kivo, runs the upgrade checks when a previous stage exists and queues a signed local update. Leave Kivo running. Within about 15 seconds, look for **Kivo update ready** in Cards sidebar activity. Choose **Restart now** and approve the Windows prompt when ready. A queued update also applies on the next full launch.
+
+Use the installed `Kivo.exe` launcher for this workflow. Opening `firefox/obj-fly/dist/bin/firefox.exe` directly bypasses Kivo's launcher and update handling. Local updates require a matching installation scope, channel and local signing key. Omit `-Machine` for a per-user local install. See [staged Windows updates](history/PREVIEW-40-UPDATES.md) for details.
+
 ## Development launcher
 
 Double-click **scripts/Launch Fly Mode.cmd**. On its first launch the local Nightly build opens 12 public sites in Web, Development, and Explore. Later launches use Firefox session restore in flows-profile. Older demo profiles are independent. Use public test pages only. This development snapshot retains browsing data and has no managed update channel.

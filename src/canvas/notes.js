@@ -147,6 +147,7 @@
       if(old.body!==n.body||old.title!==n.title)checkpoint(old,true);
       if(!n.archived){delete old.archived;delete old.removedAt;}
       if(!n.flow) delete old.flow;
+      if(!n.canvasLinks) delete old.canvasLinks;
       index.delete(old);
       return Object.assign(old,n);
     });
@@ -438,15 +439,34 @@
     }
     return index.get(n);
   }
+  // A drawn connection is layout data, never an edit to the user's Markdown.
+  // Keep one owner even when the drag starts at the web card.
+  const drawnLinks=n=>Array.isArray(n.canvasLinks)?n.canvasLinks:[];
+  m.linkNote=(from,to,removeKey=null)=>{
+    if(from.localName)[from,to]=[to,from];
+    const notes=m.noteBoxes(),graph=m.graph();
+    if(from===to||!notes.includes(from)||!(to.localName?graph.cards:notes).includes(to))return false;
+    if(removeKey){
+      if(!drawnLinks(from).includes(removeKey))return false;
+      from.canvasLinks=drawnLinks(from).filter(k=>k!==removeKey);
+    }else{
+      if(m.noteEdges(graph).some(e=>e.from===from&&e.to===to||e.from===to&&e.to===from))return false;
+      const id=to.localName?"card:"+m.identity(to):"note:"+to.id;
+      from.canvasLinks=[...drawnLinks(from),id];
+    }
+    change();
+    return true;
+  };
   // Keep Markdown references out of the browser's parent/child tree.
   let edgeGraph,edges;
   m.noteEdges=graph=>{
     if(edgeGraph===graph) return edges;
     const notes=m.noteBoxes(), byId=new Map(notes.map(n=>[n.id,n]));
     edges=[];
-    const seen=new Set();
+    const seen=new Set(),pairs=new Map();
     for(const from of notes) {
       const targets=new Set();
+      pairs.set(from,targets);
       for(const key of links(from)){
         const [type,id]=key.split(":");
         const to=type==="note"?byId.get(id):graph.lookup.get(id);
@@ -456,6 +476,15 @@
         edges.push({from,to,note:true});
       }
       seen.add(from);
+    }
+    // Authored references take precedence over a coincident drawn line.
+    for(const from of notes)for(const key of drawnLinks(from)){
+      if(typeof key!=="string"||!/^(note|card):[\w-]+$/.test(key))continue;
+      const [type,id]=key.split(":");
+      const to=type==="note"?byId.get(id):graph.lookup.get(id);
+      if(!to||to===from||pairs.get(from).has(to)||pairs.get(to)?.has(from))continue;
+      pairs.get(from).add(to);
+      edges.push({from,to,directNote:key});
     }
     edgeGraph=graph;
     return edges;
@@ -1348,8 +1377,10 @@
         node.style.setProperty("--note-title-size",(h<58||w<96?11:12)/view.zoom+"px");
       }
       if(!n.asset){
-        const detail = mode === "excerpt" && !!n.body?.trim();
+        const width=(n.w-m.gap)*view.zoom;
+        const detail = mode === "excerpt" && (!!n.body?.trim()||width>=160);
         node.toggleAttribute("data-excerpt",detail);
+        node.toggleAttribute("data-narrow",width<300);
         node.querySelector(".note-markdown").inert=overview;
       }
       const fitted=full && focus.item===n;

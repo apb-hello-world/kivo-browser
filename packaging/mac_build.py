@@ -19,7 +19,7 @@ r=c/'Resources'
 info=c/'Info.plist'
 p=plistlib.loads(info.read_bytes())
 p.update(CFBundleName='Kivo',CFBundleDisplayName='Kivo',CFBundleIdentifier='day.aterrible.kivo.preview',
-         CFBundleExecutable='Kivo',CFBundleShortVersionString='54.0.4',CFBundleIconFile='kivo.icns')
+         CFBundleExecutable='Kivo',CFBundleShortVersionString='54.0.5',CFBundleIconFile='kivo.icns')
 p.pop('CFBundleIconName',None)
 from datetime import datetime, timezone
 build=datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')

@@ -3,6 +3,29 @@
 (()=>{
   const m=window.CardFlows,items=m.canvasItems;
   const registry=new Map();
+  // Per-window labels, never page-supplied IDs or saved ownership. "owner"
+  // is a fresh opaque object each time a bridge client connects.
+  const temporary=new WeakMap();
+  function keep(...tabs){
+    let changed=false;
+    for(const t of tabs)if(temporary.delete(t))changed=true;
+    if(changed)m.refreshSidebar();
+  }
+  gBrowser.tabContainer.addEventListener("TabSelect",e=>keep(e.target));
+  function temporaryGroup(t,graph){
+    const entry=temporary.get(t);
+    if(!entry)return null;
+    if(t===gBrowser.selectedTab||m.isPinned(t)||m.group(t)||m.cardGroups.groupOf(t)||
+       m.find(t)!==entry.flow||graph.incident(t).length||m.noteEdges(graph).some(e=>e.to===t)){
+      temporary.delete(t);
+      return null;
+    }
+    return entry;
+  }
+  function protectCard(t){
+    const entry=temporary.get(t);
+    if(entry)entry.edited=true;
+  }
   class Refused extends Error {}
   function check(ok,msg="Item unavailable in the authorized scope."){if(!ok)throw new Refused(msg);}
   const str=maxLength=>({type:"string",maxLength});
@@ -29,7 +52,7 @@
   function tool(key,permission,description,props,required,execute){
     registry.set(key,{permission,execute,schema:{name:key,description,inputSchema:object(props,required)}});
   }
-  function context(grant,valid){
+  function context(grant,valid,owner){
     check(valid()&&m.ready&&m.storageReady&&!m.storageError&&!m.applyingStorage&&!window.closed,"Kivo unavailable or connection paused.");
     const w=m.spaces.find(x=>x.id===grant.space);
     check(w);
@@ -41,7 +64,7 @@
     const note=key=>{const n=notes.find(n=>n.id===key);check(n);return n;};
     const find=key=>notes.find(n=>n.id===key)||card(key);
     const active=()=>check(w===m.activeSpace(),"Open the authorized workspace in Kivo first.");
-    return {w,flows,flow,cards,card,notes,note,find,active,refresh:()=>context(grant,valid),grant};
+    return {w,flows,flow,cards,card,notes,note,find,active,refresh:()=>context(grant,valid,owner),grant,owner};
   }
   // Report the same set of cards as list_cards, including for flow edits.
   function brief(f,visible){
@@ -97,12 +120,26 @@
     const f=a.flowId===undefined?null:c.flow(a.flowId);
     return c.cards.filter(t=>!f||f.tabs.includes(t)).map(page);
   });
-  tool("open_card","open","Open an HTTP(S) address in a background card.",{flowId,url:str(4096)},["flowId","url"],(c,a)=>{
+  tool("open_card","open","Open a temporary background web card in a granted flow. Selecting it keeps it. Use close_temporary_card when finished if available.",{flowId,url:str(4096)},["flowId","url"],(c,a)=>{
     c.active();const f=c.flow(a.flowId),url=web(a.url).href;
     check(!m.mcpSites.blocked(c.grant,new URL(url)),"Website blocked by Kivo.");
     const t=gBrowser.addWebTab(url,{userContextId:m.newContext(f),eventDetail:{kivoFlow:f.id},inBackground:true});
     if(m.find(t)!==f)m.insert(t,f);
+    if(c.owner&&gBrowser.selectedTab!==t){
+      temporary.set(t,{owner:c.owner,flow:f,name:c.grant.name});
+      m.refreshSidebar();
+    }
     return page(t);
+  });
+  tool("close_temporary_card","cleanup","Close one unused background card opened by this session. Never close work the user needs. Selected, edited, pinned, connected, grouped and moved cards are protected.",{id},["id"],(c,a)=>{
+    c.active();
+    const t=c.card(a.id),entry=temporaryGroup(t,m.graph());
+    check(entry&&entry.owner===c.owner&&!entry.edited&&gBrowser.tabs.length>1,
+      "Only untouched temporary cards opened by this session can be cleaned up.");
+    // This dedicated permission applies only to the disposable background
+    // tab. Keep Gecko's normal beforeunload and closed-tab recovery.
+    m.keepView(()=>gBrowser.removeTab(t,{animate:false,closeWindowWithLastTab:false}),null);
+    return {requested:true};
   });
   tool("focus_card","focus","Show a card edge to edge.",{id},["id"],(c,a)=>{
     c.active();const t=c.card(a.id);m.jumpCard(t);return page(t);
@@ -245,5 +282,5 @@
     check(c.note(a.from).asset);return link(c,a);
   });
   tool("disconnect_items","unlink","Remove a connection or the matching inline reference.",{from:id,to:id},["from","to"],(c,a)=>link(c,a,true));
-  m.mcpTools={registry,Refused,context,validate,tool,check,str,number,web};
+  m.mcpTools={registry,Refused,context,validate,tool,check,str,number,web,temporaryGroup,keep,protectCard};
 })();

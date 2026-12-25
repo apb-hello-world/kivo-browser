@@ -51,10 +51,64 @@
         area:g.area&&[g.area.x,g.area.y,g.area.w,g.area.h].every(Number.isFinite)&&g.area.w>0&&g.area.h>0?
           {x:g.area.x,y:g.area.y,w:g.area.w,h:g.area.h}:undefined,
         stack:stackSize(g.stack),icon:Object.hasOwn(paths,g.icon)?g.icon:"folder",side:!!g.side,fold:!!g.fold,
+        links:Array.isArray(g.links)?[...new Set(g.links.filter(k=>typeof k==="string"&&/^[gpn]:.+/.test(k)&&k!=="g:"+g.id))]:[],
         ids:g.ids.filter(k=>typeof k==="string"&&!seen.has(k)&&seen.add(k))}));
   }
   const item=t=>({t,item:true,x:t.x,y:t.y,w:t.w,h:t.h});
   const all=()=>m.board().concat(m.noteBoxes().map(item));
+  // Store a direct link once on its owning group. Never redirect it to a
+  // first member, or rewrite Markdown to represent a group relationship.
+  const folders=()=>m.flows.flatMap(read);
+  const endpoint=t=>parent(t)?"g:"+t.id:key(t);
+  function linkOwner(a,b){
+    if(!a||!b||a===b)return null;
+    if(!parent(a))return parent(b)?linkOwner(b,a):null;
+    if(parent(b)&&a.id>b.id)return linkOwner(b,a);
+    if(!parent(b)&&groupOf(b)===a)return null;
+    return {group:a,id:endpoint(b)};
+  }
+  function linked(a,b){
+    const record=linkOwner(a,b);
+    return !!record?.group.links?.includes(record.id);
+  }
+  function link(a,b,remove=false){
+    const record=linkOwner(a,b);
+    if(!record||linked(a,b)!==remove)return false;
+    const {group,id}=record;
+    const other=group===a?b:a;
+    if(!parent(other)&&!all().some(box=>box.t===other))return false;
+    if(remove)group.links=group.links.filter(k=>k!==id);
+    else (group.links??=[]).push(id);
+    refresh();
+    return true;
+  }
+  function groupEdges(rects){
+    const edges=[],targets=new Map();
+    if(!frames.some(r=>r.g.links?.length))return edges;
+    for(const t of rects.keys())targets.set(endpoint(t),t);
+    for(const {g} of frames){
+      if(g.space||!g.links?.length)continue;
+      for(const id of g.links){
+        const to=targets.get(id);
+        if(to&&to!==g&&(parent(to)||groupOf(to)!==g))edges.push({from:g,to,folder:true});
+      }
+    }
+    return edges;
+  }
+  function linkMenu(g,anchor){
+    const box=choices("cg-links",anchor,"Connections · "+g.name);
+    const options=frames.filter(r=>!r.g.space).map(r=>r.g)
+      .concat(all().map(b=>b.t).filter(t=>!hidden.has(t)||linked(g,t)));
+    for(const other of options.filter(t=>linkOwner(g,t)).sort((a,b)=>Number(linked(g,b))-Number(linked(g,a)))){
+      const remove=linked(g,other);
+      const name=parent(other)?other.name:other.localName?other.label:other.name||other.body?.split("\n")[0]||"Note";
+      choice(box,(remove?"Disconnect · ":"Connect · ")+name,()=>{
+        box.hidePopover();
+        if(parent(g)&&(parent(other)||all().some(b=>b.t===other)))link(g,other,remove);
+      },parent(other)?"folder":"route");
+    }
+    if(!box.querySelector("button"))el(box,"small","Add another card or group to connect.");
+  }
   function boxes(g,source=all()){
     if(g.space)return g.space===m.activeSpace()?m.workspacePins().map(t=>({t})):[];
     const flow=parent(g),ids=new Set(g.ids);
@@ -209,7 +263,7 @@
     if(!parent(g))return;
     const fold=focus?.g===g||!folded(g);
     if(focus)leave(true);
-    m.clearCardSelection();
+    if(!m.itemPicked(g))m.clearCardSelection();
     if(!fold&&crowded(g)){
       if(both){g.side=false;m.savePositions();}
       fit(g,true,true);
@@ -230,7 +284,10 @@
         other.stack={x:old.x-base.x,y:old.y-base.y,w:old.w,h:old.h};
       }
     }
-    if(g){g.ids.push(...ids);g.side=false;}
+    if(g){
+      g.ids.push(...ids);g.side=false;
+      if(g.links)g.links=g.links.filter(k=>!ids.has(k));
+    }
   }
   function editor(flow,list=[],g=null){
     if(!flow||!m.flows.includes(flow))return;
@@ -323,6 +380,12 @@
       const b=choice(p,text,()=>{p.hidePopover();if(parent(g)===f)fn();},glyph);b.disabled=!enabled;
     }
     const has=boxes(g).length>0;
+    add("grid",m.itemPicked(g)?"Deselect group":"Select group",()=>m.selectFolder(g),has);
+    add("layers","Select members",()=>{
+      if(g.fold)fit(g);
+      m.selectFolderMembers(g);
+    },has);
+    add("route","Connections",()=>linkMenu(g,anchor),has);
     add("search","Search group",()=>search(g,anchor),has);
     add("focus",focus?.g===g?"Exit focus":"Focus group",()=>fit(g,true),has);
     add(folded(g)?"expand":"fold",folded(g)?"Expand on canvas":"Collapse on canvas",()=>toggle(g),has);
@@ -357,9 +420,11 @@
     },has);
     add("grid","Tidy into a grid",()=>tidy(g),has);
     el(p,"hr");
-    add("folder","Ungroup cards",()=>change("Cards ungrouped",[f],()=>{
+    add("folder","Ungroup cards",()=>change("Cards ungrouped",m.flows.filter(v=>v===f||read(v).some(a=>a.links?.includes("g:"+g.id))),()=>{
       if(focus?.g===g)leave(true);
       f.cardGroups=read(f).filter(a=>a!==g);
+      for(const other of folders())if(other.links?.includes("g:"+g.id))other.links=other.links.filter(k=>k!=="g:"+g.id);
+      m.clearCardSelection();
     }));
   }
   function tidy(g){
@@ -416,6 +481,10 @@
   function projectLines(rects,view){
     if(!view)return;
     const cache=new Map();
+    for(const r of frames)if(r.linkRect){
+      rects.set(r.g,r.linkRect);
+      if(r.fold)cache.set(r,r.linkRect);
+    }
     for(const t of hidden){
       const r=proxies.get(t);
       if(!r){rects.delete(t);continue;}
@@ -611,28 +680,36 @@
     grip.onpointerup=grip.onlostpointercapture=finish;
     window.addEventListener("keydown",finish,true);
   }
-  function dragStart(e,g,node){
-    if(e.button||e.altKey||e.target.closest("button,.cg-list,[data-full]")||focus||drag)return;
-    const list=g.space?[]:boxes(g);if((!list.length&&!g.space)||list.some(b=>b.locked))return;
+  function dragStart(e,g,node=nodes.get(g),card=null){
+    if(!node||e.button||e.altKey||(!card&&e.target.closest("button,.cg-list,[data-full]"))||focus||drag)return;
+    if(e.shiftKey&&!g.space){
+      e.stopPropagation();e.preventDefault();m.selectFolder(g);return;
+    }
+    const picked=m.itemPicked(g);
+    const groups=picked?frames.map(r=>r.g).filter(m.itemPicked):[g];
+    const list=g.space?[]:groups.flatMap(v=>boxes(v)).concat(picked?m.cardSelection():[]);
+    if((!list.length&&!g.space)||list.some(b=>b.locked))return;
     e.stopPropagation();e.preventDefault();
     const view=m.camera(),z=view.zoom;
-    const pages=folded(g)?[]:m.boardNodes(list.filter(b=>!b.item).map(b=>b.t));
-    const notes=folded(g)?[]:[...surface.querySelectorAll(".canvas-note")].filter(n=>list.some(b=>b.t===n.note));
+    const moving=new Set(list.map(b=>b.t));
+    const pages=m.boardNodes(list.filter(b=>!b.item&&!hidden.has(b.t)).map(b=>b.t));
+    const notes=[...surface.querySelectorAll(".canvas-note")].filter(n=>moving.has(n.note)&&!hidden.has(n.note));
+    const elements=[...groups.map(v=>nodes.get(v)),...pages,...notes];
     const id=e.pointerId;
     node.setPointerCapture(id);
-    const rest=all().filter(b=>!hidden.has(b.t)&&groupOf(b.t)!==g).concat(frames.filter(r=>r.g!==g));
-    const d=drag={g,view,anchor:frames.find(r=>r.g===g)||frame(list,folded(g),g.stack),rest};let dx=0,dy=0;
+    const rest=all().filter(b=>!hidden.has(b.t)&&!moving.has(b.t)).concat(frames.filter(r=>!groups.includes(r.g)));
+    const d=drag={g,view,anchor:list.find(b=>b.t===card)||frames.find(r=>r.g===g)||frame(list,folded(g),g.stack),rest};let dx=0,dy=0;
     function motion(event){
       if(event.pointerId!==id)return;
       const x=event.clientX-e.clientX,y=event.clientY-e.clientY;
       if(!dx&&!dy&&Math.hypot(x,y)<4)return;
       const delta=m.guidedMove(d,x,y,event.shiftKey);
       dx=Math.round(delta.dx);dy=Math.round(delta.dy);
-      for(const n of [node,...pages,...notes]){
+      for(const n of elements){
         const s=n.note?1:z;
         n.style.translate=dx*s+"px "+dy*s+"px";
       }
-      m.moveLines(list,dx*z,dy*z);
+      m.moveLines(list.concat(groups.map(t=>({t}))),dx*z,dy*z);
     }
     function end(event){
       if(event.pointerId!==id||drag!==d)return;
@@ -643,7 +720,7 @@
       node.removeEventListener("pointermove",motion);
       node.removeEventListener("pointerup",end);
       node.removeEventListener("lostpointercapture",end);
-      for(const n of [node,...pages,...notes])n.style.removeProperty("translate");
+      for(const n of elements)n.style.removeProperty("translate");
       if(event.type==="pointerup"&&g.space){
         const {x,y}=d.anchor;
         if(dx||dy)savePins(g.space,{x:x+dx,y:y+dy});
@@ -652,8 +729,8 @@
       }
       if(event.type==="pointerup"&&parent(g)&&(dx||dy)){
         const moved=list.map(b=>({...b,x:b.x+dx,y:b.y+dy}));
-        if(g.area)change("Group moved",[parent(g)],()=>{
-          g.area={...g.area,x:g.area.x+dx,y:g.area.y+dy};
+        if(groups.some(v=>v.area))change("Group moved",[...new Set(groups.map(parent))],()=>{
+          for(const v of groups)if(v.area)v.area={...v.area,x:v.area.x+dx,y:v.area.y+dy};
         },[],null,moved);
         else move(moved);
       }
@@ -785,7 +862,7 @@
     node.rows=null;node.replaceChildren();node.group=g;node.className="cg-frame";
     node.toggleAttribute("data-fold",fold);node.style.setProperty("--cg",g.color);
     const bar=el(node,"div",null,"cg-title");
-    if(!focus)bar.title="Drag to move group";
+    if(!focus)bar.title="Drag to move group · Shift-click to select";
     icon(bar,g.icon);el(bar,"strong",g.name).title=focus?g.name:g.name+" · Drag to move group";el(bar,"small",list.length+"");
     control(bar,"search","Search group",e=>search(g,e.currentTarget));
     const button=control(bar,"focus",focus?"Exit focus":"Focus group",()=>fit(g,true));
@@ -822,6 +899,7 @@
       let node=nodes.get(g);
       if(!node){node=el(plane,"div");nodes.set(g,node);}
       node.hidden=!!full&&full!==g;
+      node.toggleAttribute("data-picked",m.itemPicked(g));
       if(node.hidden)continue;
       const token=JSON.stringify([g.name,g.icon,g.color,fold,!!focus,list.length,parent(g)?.name]);
       if(node.token!==token){
@@ -850,6 +928,8 @@
       else if(detail)drawList(node.rows,list);
       const extra=fold?0:Math.min(Math.max(0,Math.floor(r.room*z)-3),Math.max(0,36-Math.round(68*z)));
       const band=fold?Math.min(h-2,44):Math.round(68*z)+extra-2;
+      // Include the extra header room above small groups in the drop target.
+      if(!g.space&&!full)r.linkRect={x,y:y-extra,w,h:fold?h:band};
       // Use the same header geometry for pointer and keyboard interaction.
       const compact=!fold&&band<35;
       const scale=Math.min(1,Math.max(.01,band/(compact?16:44)),Math.max(.01,(w-2)/155));
@@ -1046,7 +1126,8 @@
     leave(false);m.closeOverview();m.clearCardSelection();m.rememberView();
     m.restoreCamera(m.fitBounds(list,deck.clientWidth,deck.clientHeight));
   }
-  m.cardGroups={placementBoxes,managePins,pinnedFrame,pinHidden,setPinVisible,explainPin,load,fit,boxes,reveal,fitFlow,toFlow,groupOf,create,editor,project,draw,projectLines,sidebar,membership,hover,drop,reorder,item,
+  m.cardGroups={parent,link,linked,linkOwner,linkMenu,groupEdges,placementBoxes,managePins,pinnedFrame,pinHidden,setPinVisible,explainPin,load,fit,boxes,reveal,fitFlow,toFlow,groupOf,create,editor,project,draw,projectLines,sidebar,membership,hover,drop,reorder,item,
+    dragSelection:(e,g,t)=>dragStart(e,g,nodes.get(g),t),
     exit:()=>leave(true),hidden:t=>hidden.has(t),pan:offset=>plane.style.translate=offset,
     get frames(){return frames;},get focused(){return focus?.g;},get dragging(){return !!drag;}};
 })();

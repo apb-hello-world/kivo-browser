@@ -1,5 +1,25 @@
 [
   {
+    "tag": "beta-1.3",
+    "title": "Connect cards, notes and groups on Canvas and review agent actions together",
+    "changes": {
+      "New features": [
+        "Hover over a web card, note or group and drag Quick Connect to another item. Click the button to manage connections. Links drawn from notes leave the note text intact.",
+        "Select whole groups alongside other cards on Canvas and connect a selected pair.",
+        "Review several form edits in one MCP prompt. You can allow routine actions for a site during a session or enable automatic approval for a trusted connection. Form submissions and flagged actions still need your approval.",
+        "Find temporary agent cards in a dotted section under their flow. Open one to keep it or choose Keep all. A separate permission lets an agent close unused cards from its own session."
+      ],
+      "Improvements": [
+        "Quick Connect highlights the destination and previews the route. The line favors the side you drag into. Drag a segment to adjust it, or hold Ctrl while dragging to bypass snapping.",
+        "Resize handles stay easier to grab as you zoom out. Quick Connect stays visible briefly as you move off a card.",
+        "The MCP button counts waiting reviews. Requests stay queued while the client remains connected. Click MCP again to close the activity menu."
+      ],
+      "Bug fixes": [
+        "Checkbox and radio button edits now trigger website validation more reliably. Kivo cancels pending edits if you switch away from the target card or change a requested field."
+      ]
+    }
+  },
+  {
     "tag": "beta-1.2",
     "title": "Keep favorite sites awake and organize notes more easily",
     "changes": {

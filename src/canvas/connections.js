@@ -1,6 +1,6 @@
 // Edges use SessionStore page IDs. Project onto split cards only for display.
 (() => {
-  const { reachablePorts, portAt } =
+  const { reachablePorts, portAt, entrySide } =
     ChromeUtils.importESModule("chrome://browser/content/CanvasGeometry.sys.mjs");
   const m=window.CardFlows,{el,action,links,identity,representative:rep}=m;
   const prefs=Services.prefs, host=gBrowser.tabpanels.parentElement;
@@ -74,7 +74,11 @@
     return true;
   }
   m.connect=connect;
-  m.unlink=e=>{remove(e);commit();};
+  m.unlink=e=>{
+    if(e.folder)return m.cardGroups.link(e.from,e.to,true);
+    if(e.directNote)return m.linkNote(e.from,e.to,e.directNote);
+    remove(e);commit();
+  };
   m.decorateLinks=(tile,t)=>{
     tile.querySelector(".link-count")?.remove();
     const n=graph().incident(rep(t)).length;
@@ -90,10 +94,11 @@
     p.append(node);
     return node;
   };
-  const layer=svg(host,"svg"), paths=svg(layer,"g"), overlay=svg(host,"svg"),draft=svg(overlay,"path");
+  const layer=svg(host,"svg"), paths=svg(layer,"g"), overlay=svg(host,"svg"),draft=svg(layer,"path");
   overlay.id="wire-overlay";
   layer.id="connection-lines";
   draft.classList.add("draft");
+  draft.remove();
   let rects=new Map(),lines=[],wire,hover;
   function curve(a,b) {
     const ax=a.x+a.w/2,ay=a.y+a.h/2,bx=b.x+b.w/2,by=b.y+b.h/2;
@@ -132,6 +137,19 @@
   const axis=v=>v?"x":"y", size=v=>v?"w":"h";
   const center=(r,v)=>r[axis(v)]+r[size(v)]/2;
   const run=(vertical,value)=>({vertical,value});
+  const snapping=()=>viewState&&prefs.getBoolPref("cardbrowser.gridSnap",true);
+  function gridValue(value,v,round=Math.round){
+    const origin=viewState[axis(v)],z=viewState.zoom,step=m.canvasGrid;
+    return (round((value/z+origin)/step)*step-origin)*z;
+  }
+  // A grid line must still cross the card and leave enough space for turns.
+  function within(value,v,lo,hi){
+    const aligned=gridValue(value,v);
+    return aligned>=lo&&aligned<=hi?aligned:value;
+  }
+  function alignPort(value,v,box){
+    return within(value,v,box[axis(v)]+2,box[axis(v)]+box[size(v)]-2);
+  }
   function encode(line,runs,a,b){
     return {from:line.from,runs:runs.map(({vertical:v,value},i)=>{
       const r=runs.length===1?null:i===0?a:i===runs.length-1?b:null;
@@ -149,18 +167,22 @@
       return run(v,fraction==null?(value-viewState[axis(v)])*viewState.zoom:r[axis(v)]+fraction*r[size(v)]);
     });
   }
-  function trace(line,a,b,runs,radius=15){
-    const first=runs[0],last=runs.at(-1);
-    if(Math.abs(first.value-center(a,first.vertical))>a[size(first.vertical)]/2)
-      runs.unshift(run(!first.vertical,center(a,!first.vertical)));
-    if(Math.abs(last.value-center(b,last.vertical))>b[size(last.vertical)]/2)
-      runs.push(run(!last.vertical,center(b,!last.vertical)));
+  function runPoints(a,b,runs){
     const points=[];
     for(let i=0;i<=runs.length;i++){
       const l=runs[i-1],r=runs[i],s=l||r;
       const other=l&&r?r.value:center(i?b:a,!s.vertical);
       points.push(s.vertical?[s.value,other]:[other,s.value]);
     }
+    return points;
+  }
+  function trace(line,a,b,runs,radius=15){
+    const first=runs[0],last=runs.at(-1);
+    if(Math.abs(first.value-center(a,first.vertical))>a[size(first.vertical)]/2)
+      runs.unshift(run(!first.vertical,center(a,!first.vertical)));
+    if(Math.abs(last.value-center(b,last.vertical))>b[size(last.vertical)]/2)
+      runs.push(run(!last.vertical,center(b,!last.vertical)));
+    const points=runPoints(a,b,runs);
     line.corners=[];
     line.points=points;
     line.runs=runs;
@@ -182,13 +204,83 @@
     const low=Math.max(a[k],b[k]),high=Math.min(a[k]+a[s],b[k]+b[s]);
     // A shared port within the overlapping edges gives differently sized
     // cards a perfectly straight connection without moving either card.
-    if(high-low>=Math.min(24,Math.min(a[s],b[s])*.45))
-      return trace(line,a,b,[run(v,(low+high)/2)]);
+    const snap=snapping();
+    if(high-low>=Math.min(24,Math.min(a[s],b[s])*.45)){
+      const shared=(low+high)/2;
+      return trace(line,a,b,[run(v,snap?within(shared,v,low+2,high-2):shared)]);
+    }
     const end=a[axis(!v)]<b[axis(!v)]?a:b,other=end===a?b:a;
-    const mid=(end[axis(!v)]+end[size(!v)]+other[axis(!v)])/2;
-    return trace(line,a,b,[run(v,center(a,v)),run(!v,mid),run(v,center(b,v))]);
+    const start=end[axis(!v)]+end[size(!v)],finish=other[axis(!v)],mid=(start+finish)/2;
+    const port=r=>snap?alignPort(center(r,v),v,r):center(r,v);
+    return trace(line,a,b,[run(v,port(a)),run(!v,snap?within(mid,!v,start+2,finish-2):mid),run(v,port(b))]);
   }
   const clearances=[18,10,5,2];
+  const intersects=(x,y,u,v,p,pad)=>Math.min(x,u)<p.x+p.w+pad && Math.max(x,u)>p.x-pad &&
+    Math.min(y,v)<p.y+p.h+pad && Math.max(y,v)>p.y-pad;
+  // Work outward from the requested target edge. The source is free to
+  // use any side, so a down-then-left gesture can take a single elbow.
+  function sideRuns(target,source,side,boxes,pad,snap){
+    const v=side==="top"||side==="bottom",sign=side==="left"||side==="top"?-1:1;
+    const edge=(r,vertical,d)=>center(r,vertical)+d*r[size(vertical)]/2;
+    const face=edge(target,!v,sign),ahead=k=>sign*(k-face)>=pad;
+    const port=(r,vertical)=>snap?alignPort(center(r,vertical),vertical,r):center(r,vertical);
+    const outside=(value,vertical,d)=>snap?gridValue(value,vertical,d>0?Math.ceil:Math.floor):value;
+    function clear(runs){
+      const points=runPoints(target,source,runs);
+      for(let i=0;i<runs.length;i++){
+        const [x,y]=points[i],[u,w]=points[i+1];
+        if(boxes.some(p=>!(i===0&&p===target)&&!(i===runs.length-1&&p===source)&&
+            intersects(x,y,u,w,p,pad)))return null;
+      }
+      return runs;
+    }
+    const near=edge(source,!v,-sign),low=Math.max(target[axis(v)],source[axis(v)]);
+    const high=Math.min(edge(target,v,1),edge(source,v,1));
+    if(ahead(near)&&high-low>=Math.min(24,Math.min(target[size(v)],source[size(v)])*.45)){
+      const mid=(low+high)/2;
+      const straight=clear([run(v,snap?within(mid,v,low+2,high-2):mid)]);
+      if(straight)return straight;
+    }
+    const end=run(v,port(source,v)),across=run(!v,port(source,!v));
+    const distance=sign*(near-face);
+    const gap=(a,b,vertical)=>{
+      const mid=(a+b)/2;
+      return snap?within(mid,vertical,Math.min(a,b)+pad,Math.max(a,b)-pad):mid;
+    };
+    const stub=outside(face+sign*pad,!v,sign);
+    const outer=sign*Math.max(sign*face,sign*edge(source,!v,sign))+sign*pad;
+    const toward=center(source,v)<center(target,v)?-1:1;
+    const targetEdge=edge(target,v,toward),sourceEdge=edge(source,v,-toward);
+    for(const offset of [0,.25,-.25]){
+      const value=center(target,v)+offset*target[size(v)];
+      const start=run(v,snap?alignPort(value,v,target):value);
+      // A larger source can expose part of its side past the target.
+      // Use that part even if its center would be on the wrong side.
+      const elbowAt=ahead(across.value)?across.value:stub;
+      if(Math.abs(elbowAt-center(source,!v))<=source[size(!v)]*.4){
+        const elbow=clear([start,run(!v,elbowAt)]);
+        if(elbow)return elbow;
+      }
+      if(distance>=2*pad){
+        const between=clear([start,run(!v,gap(face,near,!v)),end]);
+        if(between)return between;
+      }
+      const dogleg=clear([start,run(!v,outside(outer,!v,sign)),end]);
+      if(dogleg)return dogleg;
+      if(toward*(sourceEdge-targetEdge)>=2*pad){
+        const between=clear([start,run(!v,stub),run(v,gap(targetEdge,sourceEdge,v)),across]);
+        if(between)return between;
+      }
+      // A drop on the far side needs a channel around both cards.
+      for(const d of [toward,-toward]){
+        const rim=d*Math.max(d*edge(target,v,d),d*edge(source,v,d))+d*pad;
+        const around=clear([start,run(!v,stub),
+          run(v,outside(rim,v,d)),across]);
+        if(around)return around;
+      }
+    }
+    return null;
+  }
   // A vertical channel can detour arbitrarily far left or right, but the
   // whole path stays within the two cards' combined vertical span. The
   // horizontal case is symmetric. Allow for the widest clearance we try.
@@ -198,15 +290,26 @@
     const high=Math.max(a[axis]+a[size],b[axis]+b[size])+clearances[0];
     return boxes.filter(p=>p!==a && p!==b && p[axis]<=high && p[axis]+p[size]>=low);
   }
-  function route(a,b,boxes,line,channels){
-    if(viewState && line.bend) return trace(line,a,b,decode(line,a,b));
+  function route(a,b,boxes,line,channels,snap=snapping()){
+    if(viewState && line.bend){
+      const {entry,atStart,from}=line.bend;
+      if(!entry)return trace(line,a,b,decode(line,a,b));
+      const first=from===line.from?atStart:!atStart;
+      const target=first?a:b,source=first?b:a;
+      for(const pad of clearances){
+        // Keep the chosen edge even if only a sub-grid gap remains.
+        const runs=sideRuns(target,source,entry,boxes,pad,snap)||
+          (snap&&pad===clearances.at(-1)&&sideRuns(target,source,entry,boxes,pad,false));
+        if(runs)return trace(line,a,b,first?runs:runs.reverse(),Math.min(15,pad));
+      }
+      // A fully obstructed side can become available again after a move.
+    }
     const ax=a.x+a.w/2,ay=a.y+a.h/2,bx=b.x+b.w/2,by=b.y+b.h/2;
     const verticalFirst=Math.abs(ay-by)>Math.abs(ax-bx);
     const primary=obstaclesInSpan(a,b,boxes,verticalFirst);
     let secondary;
 
-    const blocked=(x,y,u,v,list,pad)=>list.some(p=>Math.min(x,u)<p.x+p.w+pad && Math.max(x,u)>p.x-pad &&
-      Math.min(y,v)<p.y+p.h+pad && Math.max(y,v)>p.y-pad);
+    const blocked=(x,y,u,v,list,pad)=>list.some(p=>intersects(x,y,u,v,p,pad));
     // Prefer a wide channel. Relax clearance only for tightly packed cards.
     for(const pad of clearances){
       if(!blocked(ax,ay,bx,by,primary,pad)) return direct(line,a,b);
@@ -215,16 +318,19 @@
         const [x,u]=vertical?[ax,bx]:[ay,by];
         const size=vertical?"w":"h",axis=vertical?"x":"y";
         const point=(i,j)=>vertical?[i,j]:[j,i];
-        const starts=reachablePorts(a,vertical,obstacles,pad);
+        const starts=reachablePorts(a,vertical,obstacles,pad,snap?alignPort:null);
         if(!starts.length) continue;
-        const ends=reachablePorts(b,vertical,obstacles,pad);
+        const ends=reachablePorts(b,vertical,obstacles,pad,snap?alignPort:null);
         if(!ends.length) continue;
         // Edges in this draw share the same obstacles. Keep the original
         // candidate order for ties when sorting for each pair of endpoints.
-        const key=axis+pad;
+        const key=(snap?"grid:":"")+axis+pad;
         let candidates=channels?.get(key);
         if(!candidates){
-          candidates=[...new Set(boxes.flatMap(r=>[r[axis]-pad,r[axis]+r[size]+pad]))];
+          candidates=[...new Set(boxes.flatMap(r=>{
+            const low=r[axis]-pad,high=r[axis]+r[size]+pad;
+            return snap?[gridValue(low,vertical,Math.floor),gridValue(high,vertical,Math.ceil)]:[low,high];
+          }))];
           channels?.set(key,candidates);
         }
         const routes=candidates.toSorted((l,r)=>Math.abs(l-x)+Math.abs(l-u)-Math.abs(r-x)-Math.abs(r-u));
@@ -236,6 +342,8 @@
         }
       }
     }
+    // A narrow corridor may admit no grid-aligned channel at all.
+    if(snap)return route(a,b,boxes,line,channels,false);
     return direct(line,a,b);
   }
   function drawLine(line,a,b,boxes,channels){
@@ -427,6 +535,7 @@
         const guides=[center(a,v),center(b,v),runs[i-2]?.value,runs[i+2]?.value];
         const near=guides.find(k=>Math.abs(k-r.value)<6);
         if(near!=null) r.value=near;
+        else if(snapping())r.value=gridValue(r.value,v);
       }
     }
     line.bend=encode(line,next,a,b);
@@ -446,7 +555,8 @@
       const j=vertical?1:0,lo=line.points[index][j],hi=line.points[index+1][j];
       const at=vertical?p.y:p.x;
       const span=Math.sign(hi-lo)*Math.min(36,Math.abs(at-lo)*.6,Math.abs(hi-at)*.6);
-      runs.splice(index,1,segment,run(!vertical,at-span),segment,run(!vertical,at+span),segment);
+      const turn=n=>run(!vertical,snapping()&&!e.ctrlKey?within(n,!vertical,Math.min(lo,hi),Math.max(lo,hi)):n);
+      runs.splice(index,1,segment,turn(at-span),segment,turn(at+span),segment);
       index+=2;
     } else if(handle.endpoint!=null){
       runs.push(run(!vertical,handle.mid),segment);
@@ -525,13 +635,20 @@
       rects.set(n,{x:(n.x-view.x)*z,y:(n.y-view.y)*z,w:n.w*z,h:n.h*z});
     }
     m.cardGroups.projectLines(rects,view);
+    if(owner&&!wire){
+      const before=owner.bounds,now=rects.get(owner.item);
+      if(!now||!owner.node.isConnected||m.cardGroups.hidden(owner.item)||
+         now.x!==before.x||now.y!==before.y||now.w!==before.w||now.h!==before.h)hideSocket();
+    }
     paths.style.removeProperty("translate");
     const edges=prefs.getBoolPref("cardbrowser.showConnections",true)&&rects.size?
-      graph().edges.concat(view?m.noteEdges(graph()):[]).filter(e=>rects.has(e.from)&&rects.has(e.to)&&rects.get(e.from)!==rects.get(e.to)):[];
+      graph().edges.concat(view?m.noteEdges(graph()):[],view?m.cardGroups.groupEdges(rects):[])
+        .filter(e=>rects.has(e.from)&&rects.has(e.to)&&rects.get(e.from)!==rects.get(e.to)):[];
     if (edges.length!==lines.length || edges.some((e,i)=>e!==lines[i].e)) {
       paths.replaceChildren();
       lines=edges.map(e=>{
         const path=svg(paths,"path");
+        if(e.folder)path.classList.add("group-link");
         if(e.note) path.classList.add("note-reference");
         else path.classList.toggle("related",!e.branch);
         return {path,e,...savedRoute(e)};
@@ -541,58 +658,223 @@
     // Markdown references point from a note or file to a tab or another
     // workspace item. Refresh cached paths too when a flow changes color.
     for(const {path,e} of lines){
+      if(e.folder){path.style.setProperty("--card-accent",e.from.color);continue;}
       const tab=e.note?e.to:e.from;
       if(tab.localName) m.styleCard(path,tab);
       else m.canvasItems.styleItem(path,e.from);
     }
     m.moveLines([],0,0);
   };
-  m.port=(node,t)=>{
-    if (node.wirePort) return;
-    const port=el(node,node.matches("button")?"span":"button","", "wire-port");
-    node.wirePort=port;
-    port.title="Drag to connect · Click for connections";
-    port.setAttribute("aria-label","Connections");
-    port.onclick=e=>{e.stopPropagation();if (!moved) openLinks(t,port);};
-    port.onpointerdown=e=>{
-      if (e.button || e.altKey) return;
-      e.preventDefault();e.stopPropagation();
-      const r=host.getBoundingClientRect();
-      moved=false;
-      wire={t,port,id:e.pointerId,r,x:e.clientX-r.x,y:e.clientY-r.y};
-      port.setPointerCapture(e.pointerId);
-      host.setAttribute("data-pan-capture","");
-    };
-    port.onlostpointercapture=()=>{if (wire?.port===port) cancel();};
+  // A single screen-space button leaves the frame free for resizing.
+  const socket=el(host,"button",null,"wire-port"),ring=el(host,"div");
+  socket.id="canvas-socket";
+  ring.id="wire-target";
+  ring.setAttribute("aria-hidden","true");
+  ring.hidden=socket.hidden=true;
+  socket.title="Quick Connect · Drag to connect or click for connections";
+  socket.setAttribute("aria-label","Quick Connect");
+  let owner,leaveTimer,moved=false;
+  function stay(){
+    clearTimeout(leaveTimer);
+    leaveTimer=null;
+  }
+  function hideSocket(){
+    stay();
+    if(wire)return;
+    owner=null;
+    socket.hidden=true;
+  }
+  function leave(){
+    if(owner&&!wire&&!leaveTimer)leaveTimer=setTimeout(hideSocket,850);
+  }
+  socket.onpointerenter=stay;
+  socket.onfocus=stay;
+  socket.onblur=leave;
+  host.addEventListener("pointerleave",hideSocket);
+  socket.onclick=e=>{
+    e.stopPropagation();
+    const t=owner?.item;
+    if(!t||moved)return;
+    if(m.cardGroups.parent(t))m.cardGroups.linkMenu(t,socket);
+    else if(!t.localName)noteMenu(t,socket);
+    else openLinks(t,socket);
+    hideSocket();
   };
-  let moved=false;
-  function cancel() {
-    if (!wire) return;
-    const {port,id}=wire;
+  socket.onpointerdown=e=>{
+    const t=owner?.item;
+    if(!t||!rects.has(t)||e.button||!e.isPrimary||e.altKey||m.handActive?.())return;
+    e.preventDefault();e.stopPropagation();
+    stay();
+    clearGrip();
+    const r=host.getBoundingClientRect();
+    moved=false;
+    const x=e.clientX-r.x,y=e.clientY-r.y;
+    wire={t,id:e.pointerId,r,x,y,previous:{x,y}};
+    socket.setPointerCapture(e.pointerId);
+    const accent=socket.style.getPropertyValue("--socket-accent");
+    draft.style.setProperty("--card-accent",accent);
+    ring.style.setProperty("--socket-accent",accent);
+    host.setAttribute("data-pan-capture","");
+  };
+  socket.onlostpointercapture=()=>cancel();
+  const frames=".live-card,.sleep-card,.canvas-note,.cg-frame";
+  function itemOf(node){
+    const tab=node.cardTab||node.querySelector(".card-strip")?.cardTab;
+    return node.note||node.group||(tab&&rep(tab));
+  }
+  function frameInset(node){
+    return node.matches(".live-card,.sleep-card:not(.map-tile)")?
+      parseFloat(getComputedStyle(node).borderRightWidth)*(viewState?.zoom??1):0;
+  }
+  function socketPosition(item,node,r){
+    const b=node.getBoundingClientRect(),p=rects.get(item);
+    const inset=frameInset(node),gap=6;
+    const depth=node.matches(".cg-frame[data-fold]")?parseFloat(node.style.getPropertyValue("--depth"))||0:0;
+    const right=b.right-r.left-inset+depth,left=b.left-r.left+inset;
+    const top=b.top-r.top+inset,bottom=b.bottom-r.top-inset+depth;
+    const expanded=node.group&&!node.group.fold;
+    const mid=expanded?top+p.h/2:(top+bottom)/2;
+    const y=Math.max(0,Math.min(r.height-26,mid-13));
+    const x=(left+right)/2-13;
+    const candidates=[[right+gap,y],[left-gap-26,y]];
+    if(!expanded)candidates.push([x,bottom+gap],[x,top-gap-26]);
+    const spots=candidates.filter(([u,v])=>u>=0&&v>=0&&u+26<=r.width&&v+26<=r.height);
+    // Prefer empty space to covering the next thumbnail on a dense board.
+    const free=spots.find(([u,v])=>{
+      for(const [other,bounds] of rects){
+        if(other===item||m.cardGroups.hidden(other))continue;
+        if(bounds.x<u+26&&bounds.x+bounds.w>u&&bounds.y<v+26&&bounds.y+bounds.h>v)return false;
+      }
+      return true;
+    });
+    if(free||expanded||b.height>64||!spots.length)return free||spots[0];
+    // If even the gaps are smaller than a handle, straddle a corner gap
+    // instead of covering the center of the adjacent card.
+    const side=spots.find(([u])=>u===right+gap||u===left-gap-26);
+    if(side&&bottom+20<=r.height)return [side[0],bottom-6];
+    if(side&&top>=20)return [side[0],top-20];
+    return spots[0];
+  }
+  host.addEventListener("pointermove",e=>{
+    if(wire)return;
+    if(e.buttons||m.handActive?.()||deck.hasAttribute("data-page-view"))return hideSocket();
+    // Do not move the control out from under a diagonal approach.
+    if(e.target===socket||owner&&Math.hypot(owner.x-e.clientX,owner.y-e.clientY)<21)return stay();
+    const node=e.target.closest?.(frames);
+    if(!node||node.matches("[data-full],.card-out"))return leave();
+    if(owner?.node===node)return stay();
+    const item=itemOf(node);
+    if(!item||item.asset||!rects.has(item)||m.cardGroups.hidden(item))return leave();
+    stay();
+    const r=host.getBoundingClientRect(),spot=socketPosition(item,node,r);
+    if(!spot)return hideSocket();
+    const [x,y]=spot;
+    socket.style.left=Math.round(x)+"px";
+    socket.style.top=Math.round(y)+"px";
+    socket.style.setProperty("--socket-accent",node.group?.color||getComputedStyle(node).getPropertyValue("--card-accent"));
+    owner={node,item,bounds:rects.get(item),x:x+r.left+13,y:y+r.top+13};
+    socket.hidden=false;
+  },true);
+  function cancel(){
+    if(!wire)return;
+    const {id}=wire;
     wire=null;
     host.removeAttribute("data-pan-capture");
-    draft.removeAttribute("d");
-    if (port.hasPointerCapture(id)) port.releasePointerCapture(id);
+    draft.remove();
+    ring.hidden=true;
+    if(socket.hasPointerCapture(id))socket.releasePointerCapture(id);
+    if(moved)hideSocket();
     setTimeout(()=>{moved=false;},0);
   }
+  // Both preview and commit use this resolver. A collapsed group's hidden
+  // members share its bounds and must never steal the drop.
+  function dropAt(x,y){
+    const {t,r}=wire,groups=m.cardGroups;
+    if(!rects.has(t)||x<0||y<0||x>r.width||y>r.height)return null;
+    let target;
+    for(const [item,p] of rects){
+      if(x>=p.x&&x<=p.x+p.w&&y>=p.y&&y<=p.y+p.h&&!groups.hidden(item))target=item;
+    }
+    if(!target||target===t)return null;
+    // Use the stored orientation, including reverse drags onto notes and groups.
+    if(groups.parent(t)||groups.parent(target)){
+      const record=groups.linkOwner(t,target);
+      if(!record||groups.linked(t,target))return null;
+      const from=record.group;
+      return {target,from,to:from===t?target:t,kind:"group"};
+    }
+    if(!t.localName||!target.localName){
+      if(m.noteEdges(graph()).some(e=>e.from===t&&e.to===target||e.from===target&&e.to===t))return null;
+      const from=target.asset||t.localName?target:t;
+      return {target,from,to:from===t?target:t,kind:target.asset?"file":"note"};
+    }
+    if(graph().incident(t).some(e=>e.from===target||e.to===target))return null;
+    return {target,from:t,to:target,kind:"page"};
+  }
+  function showTarget(target,r){
+    ring.hidden=true;
+    if(!target)return;
+    const node=Array.from(host.querySelectorAll(frames)).find(n=>!n.hidden&&!n.matches(".card-out")&&itemOf(n)===target);
+    if(!node)return;
+    const b=node.getBoundingClientRect(),inset=frameInset(node);
+    const scale=node.matches(".map-tile,.cg-frame")?1:viewState?.zoom??1;
+    const radius=parseFloat(getComputedStyle(node).borderTopLeftRadius)*scale-inset;
+    Object.assign(ring.style,{left:b.left-r.left+inset-2+"px",top:b.top-r.top+inset-2+"px",
+      width:b.width-2*inset+4+"px",height:b.height-2*inset+4+"px",borderRadius:Math.max(3,radius+2)+"px"});
+    ring.hidden=false;
+  }
+  function preview(u,v){
+    const {r,t,previous}=wire;
+    wire.previous={x:u,y:v};
+    const drop=dropAt(u,v);
+    if(wire.target!==drop?.target){
+      wire.entry=drop&&entrySide(rects.get(drop.target),previous,wire.previous);
+    }
+    if(wire.target!==drop?.target||wire.boxes!==rects){
+      showTarget(drop?.target,r);
+      wire.target=drop?.target;
+      wire.boxes=rects;
+      wire.obstacles=[...rects.values()];
+      wire.channels=new Map();
+    }else if(drop)return wire.preview;
+    const point={x:snapping()?gridValue(u,true):u,y:snapping()?gridValue(v,false):v,w:0,h:0};
+    const a=rects.get(drop?.from??t),b=drop?rects.get(drop.to):point;
+    const line=drop?savedRoute(drop):{};
+    // The stored order may be reversed for a note or a group. Keep the
+    // preference on the physical drop target, independent of that order.
+    line.bend=viewState&&wire.entry?{from:line.from,entry:wire.entry,atStart:drop.target===drop.from}:null;
+    draft.setAttribute("d",route(a,b,wire.obstacles,line,wire.channels));
+    if(!draft.isConnected)layer.append(draft);
+    // Include a snapshot of the runs for older builds that read this layout.
+    if(line.bend)line.bend={...encode(line,line.runs,a,b),...line.bend};
+    return wire.preview=drop&&{drop,line};
+  }
   window.addEventListener("pointermove",e=>{
-    if (!wire || wire.id!==e.pointerId) return;
-    const {x,y,r}=wire,u=e.clientX-r.x,v=e.clientY-r.y;
-    if (!moved && Math.hypot(x-u,y-v)<5) return;
-    moved=true;
-    draft.setAttribute("d",curve({x,y,w:0,h:0},{x:u,y:v,w:0,h:0}));
+    if(!wire||wire.id!==e.pointerId)return;
+    const {x,y,r,t}=wire,u=e.clientX-r.x,v=e.clientY-r.y;
+    if(!moved&&Math.hypot(x-u,y-v)<5)return;
     e.stopImmediatePropagation();
+    moved=true;
+    if(!rects.has(t))return cancel();
+    preview(u,v);
   },true);
   window.addEventListener("pointerup",e=>{
-    if (!wire || wire.id!==e.pointerId) return;
-    const {t,r}=wire,x=e.clientX-r.x,y=e.clientY-r.y;
+    if(!wire||wire.id!==e.pointerId)return;
+    const {r,t}=wire;
+    const result=moved&&rects.has(t)&&preview(e.clientX-r.x,e.clientY-r.y);
     cancel();
-    if (!moved) return;
-    if (e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom) return;
-    const target=[...rects].reverse().find(([other,p])=>(other.localName || other.asset) && other!==rep(t) && x>=p.x&&x<=p.x+p.w&&y>=p.y&&y<=p.y+p.h);
-    if (target?.[0].asset) m.files.link(target[0],t);
-    else if (target) connect(t,target[0]);
+    if(!moved)return;
     e.stopImmediatePropagation();
+    if(!result)return;
+    const {drop:{from,to,kind},line}=result;
+    const linked=kind==="group"?m.cardGroups.link(from,to):
+      kind==="file"?m.files.link(from,to):
+      kind==="note"?m.linkNote(from,to):connect(from,to);
+    if(linked!==false){
+      saveRoute(line,line.bend);
+      cache=null;
+      m.redrawBoard();
+    }
   },true);
   window.addEventListener("deactivate",cancel);
   window.addEventListener("pointercancel",cancel);
@@ -605,6 +887,30 @@
     if (t!==hover) highlight(t&&rep(t));
   });
 
+  function noteChoices(box,t,options){
+    const edges=new Map();
+    for(const e of m.noteEdges(graph())){
+      if(e.from===t)edges.set(e.to,e);
+      if(e.to===t)edges.set(e.from,e);
+    }
+    for(const other of options){
+      if(t===other)continue;
+      const existing=edges.get(other);
+      if(existing?.note)continue;
+      const label=other.localName?name(other):m.noteTitle(other);
+      action(box,(existing?"Disconnect · ":"Connect · ")+label,()=>{
+        box.closest(".card-popup").hidePopover();
+        if(existing)m.unlink(existing);
+        else m.linkNote(t,other);
+      });
+    }
+  }
+  function noteMenu(t,anchor){
+    const box=m.popup("connections-menu",anchor);
+    el(box,"h3",m.noteTitle(t));
+    noteChoices(box,t,[...graph().cards,...m.noteBoxes().filter(n=>!n.asset)]);
+    if(!box.querySelector("button"))el(box,"small","Add another card to connect.");
+  }
   function openLinks(t,anchor,reference) {
     const g=graph(),tab=rep(t);
     if (!g.cards.includes(tab)) return;
@@ -634,6 +940,7 @@
         if (other===tab || g.incident(tab).some(e=>e.from===other||e.to===other)) continue;
         option(m.find(other).name+" · "+name(other),()=>connect(tab,other),more);
       }
+      noteChoices(more,tab,m.noteBoxes().filter(n=>!n.asset));
       const branch=g.branch(tab);
       if (branch.length>1) {
         const pages=branch.flatMap(c=>m.members(c));
@@ -915,7 +1222,31 @@
         if(m.isPinned(t)||m.find(from)!==flow||m.cardGroups.groupOf(from)!==m.cardGroups.groupOf(t))card(t,node);
       };
       m.cardGroups.sidebar(sidebar,flow,tabs,root);
-      for(const t of tabs)if(!m.cardGroups.groupOf(t))root(t,sidebar);
+      // Only group independent roots for display. Avoid moving canvas items
+      // or changing the actual card hierarchy, saved order or sync records.
+      const temporary=new Map();
+      for(const t of tabs){
+        const entry=m.mcpTools?.temporaryGroup(t,g);
+        if(entry){
+          let group=temporary.get(entry.owner);
+          if(!group){
+            group={name:entry.name,tabs:[]};
+            temporary.set(entry.owner,group);
+          }
+          group.tabs.push(t);
+        }else if(!m.cardGroups.groupOf(t))root(t,sidebar);
+      }
+      for(const group of temporary.values()){
+        const box=el(sidebar,"section",null,"mc-temporary");
+        const header=el(box,"div",null,"mc-temporary-head");
+        const title=el(header,"span","MCP · "+group.name+" · "+group.tabs.length);
+        title.title="Temporary cards · Select a card to keep it";
+        const keep=action(header,"Keep all",()=>{
+          m.mcpTools.keep(...group.tabs);
+        });
+        keep.title="Keep these cards in "+flow.name;
+        for(const tab of group.tabs)root(tab,box);
+      }
     }
     if (lastActive!==gBrowser.selectedTab) m.followCard();
   };

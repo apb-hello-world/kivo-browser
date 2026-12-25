@@ -50,13 +50,14 @@ export function limitPanBatch(batch, box, viewWidth, viewHeight, pad) {
 // For a vertical channel the connector leaves each card horizontally.
 // Compute how far each candidate port can reach once per search. Touching
 // the clearance boundary is allowed. Earlier ports take priority.
-export function reachablePorts(card, vertical, obstacles, pad) {
+export function reachablePorts(card, vertical, obstacles, pad, align = null) {
   const origin = vertical ? card.x + card.w / 2 : card.y + card.h / 2;
   const span = vertical ? card.h : card.w;
   const middle = (vertical ? card.y : card.x) + span / 2;
   const ports = [];
   for (const offset of [0, .25, -.25, .4, -.4]) {
-    const point = middle + offset * span;
+    const candidate = middle + offset * span;
+    const point = align ? align(candidate, !vertical, card) : candidate;
     let low = -Infinity, high = Infinity;
     for (const box of obstacles) {
       const across = vertical ? box.y : box.x;
@@ -81,6 +82,22 @@ export function portAt(ports, channel) {
     if (low <= channel && channel <= high) return point;
   }
   return null;
+}
+
+// The current sample is inside. On a fast diagonal, both axes can cross
+// a boundary in one event. The later crossing is the actual entry edge.
+export function entrySide(box, before, inside) {
+  let side = null, latest = -1;
+  for (const [axis, length, low, high] of [["x", "w", "left", "right"], ["y", "h", "top", "bottom"]]) {
+    const p = before[axis], min = box[axis], max = min + box[length];
+    if (p >= min && p <= max) continue;
+    const time = ((p < min ? min : max) - p) / (inside[axis] - p);
+    if (time > latest) {
+      side = p < min ? low : high;
+      latest = time;
+    }
+  }
+  return side;
 }
 
 // Split panes share a boundary. Round the two edges independently for live

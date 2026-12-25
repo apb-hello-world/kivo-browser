@@ -26,6 +26,10 @@
   let wheelFocus=null,resumeOffset,fitRequest=null;
   let startup=true;
   const resizeSides=["right","bottom","corner","left","top","top-left","top-right","bottom-left"];
+  const directions={right:"e",bottom:"s",corner:"se",left:"w",top:"n","top-left":"nw","top-right":"ne","bottom-left":"sw"};
+  // Keep the live toolbar near its natural size without reflowing every
+  // webpage on every wheel tick. Match the page inset and sleeping panes.
+  const stripScale=z=>z<.44?2.5:z<.56?2:z<.76?1.6:z<.91?1.2:1;
   let easeNext=false,lastZoom=-Infinity;
   function beginTransition() {
     const now=performance.now();
@@ -437,7 +441,6 @@
     });
     attachments.hidden=true;
     drawIcon(attachments,"Attach");
-    model.port(bar,t);
     const tools=button(bar,"...","Card size, sleep, container and screenshots",()=>model.cardOptions(t,tools));
     tools.className="card-tools";
     const flowLabel=model.el(bar,"span",null,"site-flow");
@@ -636,6 +639,7 @@
   // Snapshot the board once. Moving an edge should not chase cards that
   // reflow during the gesture, or do layout reads on each pointer move.
   function wireResize(edge,t,side) {
+    edge.dataset.side=directions[side];
     const left=side.includes("left"),top=side.includes("top");
     const horizontal=side!=="top" && side!=="bottom";
     const vertical=side!=="left" && side!=="right";
@@ -1088,6 +1092,8 @@
     }
     const target = new Set();
     const zoom=canvas?.zoom??1, viewWidth=width/zoom;
+    const toolbar=stripScale(zoom);
+    deck.style.setProperty("--strip-scale",toolbar);
     if (deck.style.getPropertyValue("--canvas-scale")!==String(zoom)) deck.style.setProperty("--canvas-scale",zoom);
     const stack=itemFocus?.item.g;
     if(itemFocus && (!focusedItem() || creating || (stack
@@ -1183,8 +1189,8 @@
           showSleeper(page, {
             x: p.x + pane.left,
             w: pane.width + model.gap,
-            y: (p.y ?? 0) + 37
-          }, zoom, cardHeight(t, height) - 37);
+            y: (p.y ?? 0) + 37*toolbar
+          }, zoom, cardHeight(t, height) - 37*toolbar);
         }
       }
     }
@@ -1298,8 +1304,8 @@
       web.place(panel,item.x,p.y??0,p.w,h);
       if (old?.w!==p.w) grip.setAttribute("aria-valuenow",p.w);
       if (!old || width!==lastWidth) grip.setAttribute("aria-valuemin",Math.min(width,minWidth));
-      bar.style.left=(batch?0:Math.max(0,-item.x))+6+"px";
-      bar.style.right=(batch?0:Math.max(0,item.x+p.w-viewWidth))+6+"px";
+      bar.style.left=(batch?0:Math.max(0,-item.x)/toolbar)+6+"px";
+      bar.style.right=(batch?0:Math.max(0,item.x+p.w-viewWidth)/toolbar)+6+"px";
       paintTitle(t,item);
       if(!document.hidden)web.activate(t.linkedBrowser,true);
       if (moving) slide(item,dx,dy,0,0);
@@ -1393,10 +1399,12 @@
   gridClip.setAttribute("aria-hidden","true");
   surface.prepend(gridClip);
   const grid=model.el(gridClip,"div");
-  const pitch=20;
-  grid.style.setProperty("--grid-step",pitch+"px");
   function positionGrid(x,y,zoom){
-    grid.style.translate=Math.round(-x*zoom)%pitch+"px "+Math.round(-y*zoom)%pitch+"px";
+    // Thin out the dots at low zoom without shifting the workspace grid.
+    let pitch=model.canvasGrid*zoom;
+    while(pitch>0&&pitch<12)pitch*=2;
+    grid.style.setProperty("--grid-step",pitch+"px");
+    grid.style.translate=(-x*zoom)%pitch+"px "+(-y*zoom)%pitch+"px";
   }
   const handButton=button(surface,"","Pan canvas",()=>setHand(!handTool,false));
   handButton.id="canvas-hand";
@@ -1545,7 +1553,6 @@
     if (node.firstChild.getAttribute("src")!==src) node.firstChild.src=src;
     model.styleCard(node,tab);
     model.stylePlacement(node,tab);
-    model.port(node,tab);
     node.toggleAttribute("data-active",tab===gBrowser.selectedTab);
     const small=zoom<.19 || h*zoom<100;
     node.toggleAttribute("data-small",small);
@@ -1583,7 +1590,7 @@
     }
     model.styleCard(node,tab);
     model.stylePlacement(node,tab);
-    model.port(node,tab);
+    node.style.setProperty("--canvas-scale",zoom);
     Object.assign(node.style,{width:p.w+"px",height:h+"px",
       transform:"scale("+zoom+") translate("+(p.x-camera)+"px,"+(p.y??0)+"px)"});
   }
@@ -2134,7 +2141,7 @@
     // Match the fractional point in the preview to the live browser surface.
     const u=clamp((e.clientX-source.x)/source.width,1);
     const v=clamp((e.clientY-source.y)/source.height,1);
-    const side=5+model.gap/2, top=37+model.gap/2, bottom=6+model.gap/2;
+    const side=5+model.gap/2, top=37*stripScale(zoom)+model.gap/2, bottom=6+model.gap/2;
     canvas={zoom,
       x:left+side+u*(cardWidth(tab,width)-2*side)-(e.clientX-bounds.x)/zoom,
       y:(placed?placed.y:rowBounds(rows,bounds.height)[r])+top+v*(cardHeight(tab,bounds.height)-top-bottom)-(e.clientY-bounds.y)/zoom};

@@ -219,7 +219,7 @@ function restart(){
   finally{Services.obs.removeObserver(launch,"quit-application-granted");}
 }
 // The installed release, independent of the next queued package.
-export const installedRelease="beta-1.2";
+export const installedRelease="beta-1.3";
 
 export function recordRelease(prefs,build,tag=installedRelease){
   if(!/^\d{14}$/.test(build))return false;

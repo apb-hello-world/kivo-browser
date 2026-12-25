@@ -5,7 +5,7 @@
   const selected=new Set(), undo=new WeakMap();
   const alive=t=>t?.isConnected && !t.closing;
   const snap=()=>Services.prefs.getBoolPref("cardbrowser.gridSnap",true);
-  const grid=32;
+  const grid=m.canvasGrid=32;
   const intersects=(a,b)=>a.x<b.x+b.w && a.x+a.w>b.x && a.y<b.y+b.h && a.y+a.h>b.y;
   function put(b) {
     const p={space:m.activeSpace().id,x:b.x,y:b.y,locked:!!b.locked};
@@ -211,7 +211,7 @@
     fit(points);
   };
   m.fitCanvas=()=>{m.closeOverview();fit();};
-  m.fitSelection=()=>fit(selection());
+  m.fitSelection=()=>fit(selection().concat(selectedFrames()));
   m.fitItems=items=>{m.closeOverview();fit(items);};
   m.undoCanvas=revert;
   m.canUndoCanvas=()=>undo.has(m.activeSpace());
@@ -221,6 +221,29 @@
     saveLayout(all,[{...b,locked:!b.locked}]);
   };
   function selection() {return visible().concat(items()).filter(b=>selected.has(b.t));}
+  // Frame selections must never implicitly pin, delete or regroup their members.
+  const selectedFrames=()=>m.cardGroups.frames.filter(r=>!r.g.space&&selected.has(r.g));
+  function toggleCard(t){
+    if(selected.delete(t))return;
+    selected.delete(m.cardGroups.groupOf(t));
+    selected.add(t);
+  }
+  m.selectFolder=g=>{
+    if(!m.cardGroups.parent(g))return;
+    if(!selected.delete(g)){
+      for(const b of m.cardGroups.boxes(g))selected.delete(b.t);
+      selected.add(g);
+    }
+    changed();
+  };
+  let refreshAfterProjection=false;
+  m.selectFolderMembers=g=>{
+    selected.clear();
+    for(const b of m.cardGroups.boxes(g))selected.add(b.t);
+    // Expanding a compact group can change visibility on the next board draw.
+    refreshAfterProjection=true;
+    m.redrawBoard();
+  };
   const toolbar=m.el(surface,"div");
   toolbar.id="canvas-selection";
   toolbar.hidden=true;
@@ -229,8 +252,15 @@
   const count=m.el(toolbar,"strong");
   const fitButton=m.action(toolbar,"Fit",m.fitSelection);
   m.cardSelection=selection;m.clearCardSelection=clear;
-  m.action(toolbar,"Group",()=>m.cardGroups.create(selection())).id="group-selection";
-  m.action(toolbar,"Float",()=>m.floatSelection(selection()));
+  const groupButton=m.action(toolbar,"Group",()=>m.cardGroups.create(selection()));
+  groupButton.id="group-selection";
+  const floatButton=m.action(toolbar,"Float",()=>m.floatSelection(selection()));
+  const pair=m.action(toolbar,"Connect pair",()=>{
+    if(selected.size!==2)return;
+    const [a,b]=selected;
+    m.cardGroups.link(a,b,m.cardGroups.linked(a,b));
+    refreshActions();
+  });
   fitButton.title="Zoom to fit selection";
   const moveButton=m.action(toolbar,"Move to flow",()=>{
     const box=m.popup("selection-flow",moveButton);
@@ -316,19 +346,25 @@
     toolbar.hidden=!onCanvas || !selected.size || !!drag;
     if(toolbar.hidden)return;
     const list=selection(),web=list.filter(b=>!b.item);
-    if(!list.length){toolbar.hidden=true;return;}
-    count.textContent=list.length+" selected";
+    const frames=selectedFrames(),size=list.length+frames.length;
+    if(!size){toolbar.hidden=true;return;}
+    count.textContent=size+" selected";
+    const [a,b]=selected;
+    pair.hidden=size!==2||selected.size!==2||!m.cardGroups.linkOwner(a,b);
+    if(!pair.hidden)pair.textContent=m.cardGroups.linked(a,b)?"Disconnect pair":"Connect pair";
+    groupButton.hidden=floatButton.hidden=remove.hidden=moveButton.hidden=!!frames.length;
     remove.disabled=list.some(b=>b.item?m.canvasItems.editing(b.t):m.members(b.t).some(t=>m.floatBrowser?.(t)));
     remove.title=remove.disabled?"Finish editing or return live pages from Float first":"Delete selected cards";
-    left.hidden=topEdge.hidden=list.filter(b=>!b.locked).length<2;
-    pin.hidden=lock.hidden=!web.length;
+    left.hidden=topEdge.hidden=!!frames.length||list.filter(b=>!b.locked).length<2;
+    pin.hidden=lock.hidden=!!frames.length||!web.length;
     const suffix=web.length===list.length?"":" "+web.length+(web.length===1?" web card":" web cards");
     pin.textContent=(web.every(b=>m.isPinned(b.t))?"Unpin":"Pin")+suffix;
     lock.textContent=(web.every(b=>b.locked)?"Unlock":"Lock")+suffix;
     undoButton.hidden=!m.canUndoCanvas();
   }
   m.showSelection=visible=>{
-    if(visible===onCanvas)return;
+    if(visible===onCanvas&&!refreshAfterProjection)return;
+    refreshAfterProjection=false;
     onCanvas=visible;
     if(!visible && !drag)selected.clear();
     refreshActions();
@@ -347,7 +383,7 @@
   function clear() {selected.clear();changed();}
   window.addEventListener("CardFlowsChanged",()=>{
     if(!selected.size)return;
-    const valid=new Set([...m.noteBoxes(),...m.flows.flatMap(f=>f.tabs.map(m.representative))]);
+    const valid=new Set([...m.noteBoxes(),...m.flows.flatMap(f=>f.tabs.map(m.representative).concat(f.cardGroups||[]))]);
     for(const t of selected)if(!valid.has(t))selected.delete(t);
     refreshActions();
   });
@@ -432,7 +468,8 @@
     return [
       ["Auto-organize canvas",m.organize],
       ["Zoom to fit workspace",m.fitCanvas],
-      ...(list.length?[["Group selection...",()=>m.cardGroups.create(list)],["Zoom to fit selection",()=>fit(list)],["Clear selection",clear]]:[]),
+      ...(list.length&&!selectedFrames().length?[["Group selection...",()=>m.cardGroups.create(list)]]:[]),
+      ...(selected.size?[["Zoom to fit selection",m.fitSelection],["Clear selection",clear]]:[]),
       ...(m.canUndoCanvas()?[["Undo last layout change",revert]]:[]),
       [snap()?"Disable snapping":"Enable snapping",()=>Services.prefs.setBoolPref("cardbrowser.gridSnap",!snap())]
     ];
@@ -553,12 +590,17 @@
     Object.assign(marquee.style,{left:x-r.left+"px",top:y-r.top+"px",width:w+"px",height:h+"px"});
     selected.clear();
     for(const t of next)selected.add(t);
+    for(const {g} of selectedFrames())for(const b of m.cardGroups.boxes(g))selected.delete(b.t);
     for(const {t,node} of d.targets)node.toggleAttribute("data-picked",selected.has(t));
     e.preventDefault();
     e.stopPropagation();
   }
   function beginArea(e){
     const targets=[];
+    for(const node of surface.querySelectorAll(".cg-frame:not([hidden]):not(.cg-pinned)")){
+      const rect=(node.hasAttribute("data-fold")?node:node.querySelector(".cg-title"))?.getBoundingClientRect();
+      if(rect?.width&&rect.height)targets.push({node,t:node.group,rect});
+    }
     for(const node of surface.querySelectorAll(".live-card:not(.card-out),.sleep-card,.canvas-note")){
       const t=node.note || m.representative(node.cardTab || node.querySelector(".card-strip")?.cardTab);
       if(!t)continue;
@@ -597,7 +639,7 @@
       return;
     }
     if (e.shiftKey && onCanvas) {
-      if (!selected.delete(t)) selected.add(t);
+      toggleCard(t);
       suppress=true;
       changed();
       e.preventDefault();
@@ -605,6 +647,7 @@
       return;
     }
     if (!selected.has(t) && selected.size) clear();
+    if(selected.has(t)&&selectedFrames().length)return m.cardGroups.dragSelection(e,selectedFrames()[0].g,t);
     if(node.note && !selected.has(t))return;
     if (xy.get(t)?.locked) return;
     drag={id:e.pointerId,t,x:e.clientX,y:e.clientY,space:m.activeSpace()};
@@ -669,7 +712,7 @@
     }
     if(!d.anchor){
       if(d.shiftClick&&commit){
-        if(!selected.delete(d.t))selected.add(d.t);
+        toggleCard(d.t);
         changed();
       }
       return;

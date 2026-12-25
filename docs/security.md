@@ -628,11 +628,94 @@ sharing the whole workspace, including future flows.
 ### Consent and retention
 
 The [website rules](../src/mcp/mcp-sites.js) support both per-connection
-and profile-wide blocks. A new global block cancels matching prompts,
-removes matching expired website notices and ends session approvals for
-that site. Removing the block can reactivate an explicit permanent approval.
-Expired requests cannot run again through the review notice. Kivo keeps
-up to ten expired notices per connection in memory.
+and profile-wide blocks. A new global block cancels matching prompts
+and ends session approvals for that site. Removing the block can
+reactivate an explicit permanent approval.
+
+Kivo keeps the approval prompt open until the user decides or the request
+ends. The connection answers pings while further tool calls wait. A client
+may impose its own timeout or cancel a request. Disconnecting, pausing or
+revoking the connection dismisses pending requests. A canceled edit must
+be requested again. Kivo releases the form snapshot when review ends.
+
+In each window the MCP button counts pending decisions. Different connections
+queue in order of arrival. Each connection processes one tool call at a time.
+Approving or canceling one request leaves other connections' requests untouched.
+
+With interaction permission, a client can request an edit to the current
+card or a background card. The
+[form tools](../src/mcp/mcp-pages.js) let a client propose up to 16 changes
+in one review with `fill_form`. The prompt shows the site, card selection
+state, available field labels and proposed changes. A new inspection,
+navigation, change in selection of the target card or edit to a requested
+field can invalidate the request. Page-provided labels are untrusted.
+
+**Allow once** covers the displayed changes. **Allow edits on this page**
+also permits subsequent routine edits, including native checkboxes, radio
+buttons and dropdowns, across forms in that document on the same card.
+This works for clients that send one request per field. Only one page
+per connection can have this permission. Use **MCP → Stop page edits**
+to end it. Navigation, reload, closing the card, blocking the site,
+pausing or disconnecting the client also end access. Website rules
+still apply. Kivo does not store this permission on disk.
+
+**Allow routine actions on this site for this session** applies to the
+exact origin (scheme, host and port) across shared cards on this connection.
+It covers page reads, ordinary field edits, recognized navigation controls,
+and routine background browsing, including opening cards. It survives
+reloads and steps on the same site. It cannot enable a disabled tool.
+With default settings, website access alone does not grant this permission.
+Use **MCP → Stop site
+actions** to revoke it and any page grant there. Blocking the site, pausing
+or disconnecting the client also clears it. The grant is held in memory.
+
+**Approve routine web actions automatically** is a separate, persistent
+opt-in per connection. It covers the same routine actions even when a tool
+would normally ask. It works on explicitly approved origins such as
+`https://example.com`. A bare host or wildcard alone does not enable it
+in the two restricted website modes. **Always allow site access** adds an
+exact origin. **All websites except blocked** extends automation to allowed
+public sites, including signed-in pages. Prefer an explicit list of origins
+and a dedicated flow. Sites can save changes as the agent types.
+
+Use **MCP → Ask this session** to suspend automatic approvals and clear
+existing page and routine site grants until you resume or reconnect. Normal
+tool permissions still apply. Turn the setting off under **Edit** to disable
+it across reconnects. Blocks and denied tools always take precedence.
+Screenshots, form submissions and flagged controls still require review.
+
+Kivo checks control labels, legends, identifiers, descriptions and selected
+option text for signs of a commitment. These include declarations,
+purchases, account changes and destructive actions. Required checkboxes and unclear
+choices also get extra review. Clients should supply `reviewReason` on
+an individual edit or each relevant `fill_form` entry when they identify
+a consequence. This adds review even when the browser finds no keyword.
+Kivo displays agent explanations separately from the page wording.
+
+Each flagged change needs its own check in a single one-time prompt.
+Neither a page nor a site grant can approve it. Denying the prompt or changing a reviewed
+statement cancels the batch. Review the actual site before proceeding.
+The English-language checks are heuristic. Other languages, misleading
+labels and script-driven actions can escape detection.
+
+A routine site grant can cover disclosures and recognized navigation
+buttons such as Next step. Unknown buttons and custom widgets such as an
+ARIA switch require individual click approval. Clients can also request native checkbox and
+radio changes with `click_element`. These follow the field editing rules.
+Kivo activates changed checkboxes and radio buttons with a native click.
+A site can reject the click or replace another control while a batch runs.
+If that happens, inspect the current form before retrying. Some edits may
+already have taken effect.
+
+The [page actor](../src/mcp/KivoPage.sys.mjs) excludes password and file
+inputs and checks field metadata for payment and authentication hints.
+These checks cannot reliably identify every sensitive field. Never give
+an agent a password, verification code or payment details. The actor
+compares field state locally during review. Inspection omits typed values.
+Standard submit buttons require a separate `submit_form` review and a
+same-origin destination. Site scripts can still save changes or send
+data immediately after an edit or button click. Only approve actions
+whose effects you understand.
 
 The [connection settings](../src/mcp/mcp.js) keep up to 60 activity entries
 in a local profile preference. Entries contain the time, connection name,
@@ -641,16 +724,54 @@ the browser's saved grant and Windows key. Use **Clear activity** to remove
 the profile history separately. Neither action removes copies of data or
 setup tokens already stored by a client.
 
+### Temporary MCP cards
+
+The dotted section groups background cards by flow and client session in
+the sidebar. The cards still follow normal history, recovery and workspace
+sync rules. Only the grouping and cleanup rights are local and temporary.
+Selecting a card or choosing **Keep all** removes it from the section.
+Kivo leaves cards open on disconnect. On browser restart restored cards
+are ordinary cards.
+
+**Close untouched MCP cards from this session** defaults to Deny. This
+separate permission exposes `close_temporary_card` even for background-only
+connections. The agent has to request each close. Kivo checks the live
+session, flow and card again at execution. Selected, kept, pinned, moved,
+grouped or linked cards and cards with MCP control interactions are protected.
+The usual browser unload checks apply. A new session cannot inherit cleanup
+rights. The broader **Close cards** permission remains independent.
+
+### Desktop approval inbox and future phone approvals
+
+Privileged window code can listen for `KivoMCPApprovalsChanged` and read
+`CardFlows.mcp.pendingApprovals()`. Each version 1 summary has a random
+request ID, creation time, connection name, tool and request kind.
+The desktop keeps field previews, permission grants and the ability to
+resolve the request local. There is no approval tool available to agents.
+
+Phone approvals are planned. A shared sync provider could relay encrypted
+requests between explicitly paired devices. Joining a workspace alone
+should never grant approval rights. Keep notifications generic. Show the
+agent, site and exact action after unlocking, and bind a one-time decision
+to that request, desktop session and reviewed content. The desktop should
+discard expired, duplicate or revoked replies and recheck the live page.
+The first valid decision on either device should dismiss both prompts.
+
 ### Windows checks
 
-All three checks passed on a temporary copy of the Preview 53.12 Windows
-runtime with the revised browser code. To repeat them, set `KIVO_TEST_STAGE`
+All three checks passed on the local Beta 1.3 Windows build.
+To repeat them, set `KIVO_TEST_STAGE`
 to the directory containing `runtime/Kivo.exe` and leave `KIVO_TEST_CODEX`
 unset. The checks use disposable profiles and test grants.
 
 - [MCP integration](../tests/mcp_test.py) exercises a loopback page, scoped
-  listings, selected text, screenshot consent, form restrictions, redirects,
-  site decisions, pause, revocation, Windows key removal and activity clearing.
+  listings, selected text, screenshot consent, a seven-field approval,
+  page access and revocation, custom widgets, cancellation after manual
+  edits, separate submission review, activity menu behavior, redirects,
+  site decisions, automatic approvals, competing clients, temporary card
+  cleanup, pause, revocation, Windows key removal and activity clearing.
+  Set `KIVO_TEST_LONG_APPROVAL=1` to keep a form review pending for 48
+  seconds before accepting it.
 - [Reconnect](../tests/mcp_reconnect_test.py) uses the plugin transport with
   a temporary connection file and a copy of the staged bridge. It checks
   cancellation during a permission change, restart and revocation.

@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
 import {
-  floatBounds, floatPanel, floatStripHeight, limitPanBatch, mediaFrame,
+  entrySide, floatBounds, floatPanel, floatStripHeight, limitPanBatch, mediaFrame,
   paneBounds, panLimits, playerLayout, portAt, reachablePorts
 } from "../src/canvas/CanvasGeometry.sys.mjs";
+
+const target = {x: 10, y: 20, w: 100, h: 40};
+for (const [x, y, expected] of [
+  [0, 40, "left"], [150, 50, "right"], [50, 0, "top"], [80, 70, "bottom"],
+  [130, 0, "top"], [220, 15, "right"], [55, 45, null]
+]) {
+  assert.equal(entrySide(target, {x, y}, {x: 60, y: 40}), expected);
+}
 
 for (const area of [
   {left: -2560, top: -280, width: 2560, height: 1400},

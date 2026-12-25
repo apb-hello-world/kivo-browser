@@ -158,6 +158,8 @@ python tests/canvas_navigation_test.py
 python tests/canvas_pan_test.py
 python tests/canvas_selection_test.py
 python tests/card_groups_test.py
+python tests/group_connections_test.py
+python tests/canvas_controls_test.py
 python tests/canvas_item_test.py
 python tests/canvas_previews_test.py
 python tests/canvas_shortcuts_test.py

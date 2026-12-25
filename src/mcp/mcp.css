@@ -27,15 +27,51 @@ section:is(#mcp-request,#sync-request).mc-dialog{
   position:fixed;inset:auto 18px 18px auto;z-index:2147483647;width:min(380px,85vw);
   max-height:60vh;pointer-events:auto;margin:0;
 }
+#mcp-request .mc-review{
+  max-height:24vh;overflow:auto;overscroll-behavior:contain;margin:10px 0;
+  background:#0b142477;border:1px solid #ffffff20;border-radius:10px;
+  & > div{padding:8px 12px;overflow-wrap:anywhere}
+  & > div+div{border-top:1px solid #ffffff20}
+  & > div > div{white-space:pre-wrap;unicode-bidi:plaintext;margin-top:3px}
+}
+#mcp-request .mc-warning{color:#ffce94;font-weight:600}
+section#mcp-request.mc-dialog:has(.mc-confirm){
+  box-sizing:border-box;width:min(450px,92vw);max-height:calc(100vh - 36px);
+  padding:18px;display:flex;flex-direction:column;gap:9px;
+  & > :is(p,h2,.mc-line){margin:0}
+  & > .mc-review{flex:0 1 auto;min-height:96px;max-height:48vh;margin:0}
+  & > .mc-line{padding-top:10px;border-top:1px solid #ffffff20}
+  & > p{font-size:12px}
+}
+#mcp-request .mc-review small{display:block;margin-top:5px;white-space:normal;unicode-bidi:plaintext}
+#mcp-request .mc-caption{line-height:1.4}
+#mcp-request .mc-change{color:#9aeede}
+#mcp-request .mc-confirm{display:flex;align-items:center;gap:8px;cursor:pointer;padding:9px 0 3px}
+#mcp-request .mc-confirm input{width:16px;height:16px;margin:0;accent-color:#7af2db}
+#mcp-request button:disabled{opacity:.46;cursor:default}
 section:is(#mcp-request,#sync-request).mc-dialog::backdrop{background:none;backdrop-filter:none;pointer-events:none}
-#mcp-activity .mc-client{display:flex;align-items:center;justify-content:space-between;border-top:1px solid #ffffff20;margin-top:12px;padding-top:10px}
-#mcp-activity :is(.mc-task,small,strong){overflow-wrap:anywhere}
-#mcp-activity .mc-task{margin:6px 0 14px;color:var(--card-text,#7af2db)}
-#mcp-activity .mc-stop{width:100%;justify-content:center;background:#ffffff12;margin:6px 0 10px}
+#mcp-activity:popover-open{display:grid;gap:12px}
+#mcp-activity .mc-client{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;
+  gap:12px;padding-top:14px;border-top:1px solid #ffffff20;
+}
+#mcp-activity .mc-summary{display:grid;gap:4px}
+#mcp-activity :is(.mc-task,small,strong){white-space:normal;overflow-wrap:anywhere;min-width:0}
+#mcp-activity .mc-task{margin:0;color:var(--card-accent,#7af2db)}
+#mcp-activity .mc-page-access{
+  grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;gap:12px;padding:10px;background:#0002;border-radius:10px;
+}
+#mcp-activity .mc-stop{width:100%;justify-content:center;background:#ffffff12}
 .mc-dialog textarea{width:60%;min-height:64px;resize:vertical;background:#101a2b;color:inherit;border:1px solid #ffffff30;border-radius:8px;padding:9px;font:inherit}
 #mc-global textarea{width:100%;box-sizing:border-box;min-height:140px}
 #mcp-config #mc-site-mode{width:62%}
 #mcp-request .mc-choices{display:grid;grid-template-columns:1fr 1fr}
+#mcp-request .mc-site-heading{font-weight:600;margin:12px 0 3px;overflow-wrap:anywhere}
+#mcp-request .mc-site-help{font-size:12px;margin:0 0 12px;color:#bccce0}
+section#mcp-request.mc-dialog:has(.mc-routine){max-height:calc(100vh - 84px)}
+#mcp-request .mc-choices .mc-routine{grid-column:1/-1;color:#98f5e3;border-color:#78eed87a}
+#mcp-request .mc-choices .mc-page,
 #mcp-request .mc-choices .mc-danger{grid-column:1/-1;margin:0}
 #settings-mcp #mc-global-edit{margin-top:12px}
 .mc-dialog{
@@ -62,5 +98,11 @@ section:is(#mcp-request,#sync-request).mc-dialog::backdrop{background:none;backd
   visibility:hidden!important;pointer-events:none!important;
 }
 #pins-sidebar .mc-pending{border-color:#7af2db99}
-#pins-sidebar .mc-expired .kl-link strong{color:#ffce94}
-#pins-sidebar .kl-notice:is(.mc-pending,.mc-expired) .kl-link small{white-space:normal;overflow-wrap:anywhere;text-align:left}
+#pins-sidebar .mc-temporary{
+  margin:3px 4px 7px;padding:3px;min-width:0;border:2px dotted color-mix(in srgb,var(--card-accent,#7af2db) 55%,transparent);border-radius:12px;
+  & .mc-temporary-head{display:flex;align-items:center;gap:6px;padding:0 4px 2px 6px;font-size:12px}
+  & .mc-temporary-head span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  & .mc-temporary-head button{flex:none;color:var(--card-accent,#7af2db);font:inherit;padding:5px;background:transparent;border:none;cursor:pointer}
+  & .mc-temporary-head button:hover{text-decoration:underline}
+}
+#pins-sidebar .kl-notice.mc-pending .kl-link small{white-space:normal;overflow-wrap:anywhere;text-align:left}

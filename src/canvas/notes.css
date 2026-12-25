@@ -28,13 +28,20 @@
   display:block;zoom:var(--media-scale);min-height:0;padding:7px 10px;overflow:hidden;pointer-events:none;
   font:12px/1.4 system-ui;mask-image:linear-gradient(black 60%,transparent);}
 #canvas-notes [data-overview] .canvas-note[data-excerpt] > header {
-  order:1;flex:none;flex-direction:row;zoom:var(--media-scale);padding:5px 8px 8px;
-  background:transparent;gap:6px;font-size:12px;}
+  flex:none;flex-direction:row;zoom:var(--media-scale);padding:5px 10px;
+  gap:6px;font-size:12px;}
 #canvas-notes [data-overview] .canvas-note[data-excerpt] header strong {
   display:block;flex:1;font-size:12px;text-align:left;white-space:nowrap;}
 .canvas-note[data-current] {--note-stroke:var(--note-focus);border-color:var(--card-accent);z-index:1;}
 :is(.canvas-note,#note-editor) header {display:flex;align-items:center;gap:10px;padding:10px 14px;background:#202d43;}
 .canvas-note header {cursor:grab;touch-action:none;}
+#canvas-notes :not([data-overview]) > .canvas-note:not(.canvas-file,[data-full]) > header {
+  zoom:var(--media-scale);padding:5px 11px;gap:5px;min-height:26px;
+}
+#canvas-notes .canvas-note:not(.canvas-file,[data-full]) header button {
+  flex:none;padding:4px 6px;height:26px;
+}
+#canvas-notes .canvas-note[data-narrow]:not([data-full],.canvas-file) header button:not(:first-of-type) {display:none;}
 .canvas-note header strong {flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:16px;}
 :is(.canvas-note,#note-editor) button {font:500 13px system-ui;color:inherit;background:#ffffff0c;cursor:pointer;border:0;border-radius:7px;padding:7px 10px;}
 :is(.canvas-note,#note-editor) button:is(:hover,[data-current]) {background:#ffffff1c;color:var(--card-text);}
@@ -317,6 +324,7 @@
 #canvas-notes [data-overview] .canvas-note header .note-icon {width:1.45em;height:1.45em;}
 #canvas-notes [data-overview] .canvas-note[data-short]:not(.canvas-file,[data-excerpt]) header strong {-webkit-line-clamp:1;}
 #canvas-notes [data-overview] .canvas-note[data-tiny]:not(.canvas-file,[data-excerpt]) header strong {display:none;}
+#canvas-notes [data-overview] .canvas-note[data-tiny]:not(.canvas-file) {border-radius:calc(5px * var(--media-scale));}
 #canvas-notes [data-overview] .canvas-note[data-short][data-excerpt] > header {padding:1px 4px;gap:3px;font-size:10px;}
 #canvas-notes [data-overview] .canvas-note[data-short][data-excerpt] .note-markdown {padding:1px 4px;}
 #canvas-notes [data-map] .canvas-note:not([data-plain]) {

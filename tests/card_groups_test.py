@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT) as t:
     wait(js,"q('#cg-menu:popover-open button')")
     wait(js,"""(()=>{const buttons=[...q('#cg-menu').querySelectorAll('button')];
       const rows=buttons.map(b=>b.getBoundingClientRect());
-      return rows.length===11 && buttons.every(b=>b.querySelector('svg')) &&
+      return rows.length===14 && buttons.every(b=>b.querySelector('svg')) &&
         rows.every((r,i)=>r.width>200 && (!i||r.top>=rows[i-1].bottom-.01))})()""")
     capture("menu")
     js("""q('#cg-menu').hidePopover();
