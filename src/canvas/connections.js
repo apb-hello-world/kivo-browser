@@ -138,6 +138,8 @@
   const center=(r,v)=>r[axis(v)]+r[size(v)]/2;
   const run=(vertical,value)=>({vertical,value});
   const snapping=()=>viewState&&prefs.getBoolPref("cardbrowser.gridSnap",true);
+  // Control-click opens a context menu on macOS.
+  const freeDrag=e=>e.ctrlKey||(Services.appinfo.OS==="Darwin"&&e.metaKey);
   function gridValue(value,v,round=Math.round){
     const origin=viewState[axis(v)],z=viewState.zoom,step=m.canvasGrid;
     return (round((value/z+origin)/step)*step-origin)*z;
@@ -530,7 +532,7 @@
     for(let i=index;i<=index+Number(corner);i++){
       const r=next[i],v=r.vertical;
       r.value+=v?e.clientX-x:e.clientY-y;
-      if(!e.ctrlKey){
+      if(!freeDrag(e)){
         // Snap to a card center or straighten with a parallel segment.
         const guides=[center(a,v),center(b,v),runs[i-2]?.value,runs[i+2]?.value];
         const near=guides.find(k=>Math.abs(k-r.value)<6);
@@ -555,7 +557,7 @@
       const j=vertical?1:0,lo=line.points[index][j],hi=line.points[index+1][j];
       const at=vertical?p.y:p.x;
       const span=Math.sign(hi-lo)*Math.min(36,Math.abs(at-lo)*.6,Math.abs(hi-at)*.6);
-      const turn=n=>run(!vertical,snapping()&&!e.ctrlKey?within(n,!vertical,Math.min(lo,hi),Math.max(lo,hi)):n);
+      const turn=n=>run(!vertical,snapping()&&!freeDrag(e)?within(n,!vertical,Math.min(lo,hi),Math.max(lo,hi)):n);
       runs.splice(index,1,segment,turn(at-span),segment,turn(at+span),segment);
       index+=2;
     } else if(handle.endpoint!=null){

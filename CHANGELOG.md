@@ -11,7 +11,7 @@
 
 ### Improvements
 
-- Quick Connect highlights the destination and previews the route. The line favors the side you drag into. Drag a segment to adjust it, or hold Ctrl while dragging to bypass snapping.
+- Quick Connect highlights the destination and previews the route. The line favors the side you drag into. Drag a segment to adjust it. Hold Ctrl on Windows or Command on Mac while dragging to bypass snapping.
 - Resize handles stay easier to grab as you zoom out. Quick Connect stays visible briefly as you move off a card.
 - The MCP button counts waiting reviews. Requests stay queued while the client remains connected. Click MCP again to close the activity menu.
 
