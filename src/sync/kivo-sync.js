@@ -2,6 +2,7 @@
 // live SQLite database, Firefox session or plaintext manifest.
 (()=>{
   const m=window.CardFlows,db=m.database,{el,action}=m;
+  const containers=ChromeUtils.importESModule("chrome://browser/content/ContainerSync.sys.mjs");
   const library=ChromeUtils.importESModule("chrome://browser/content/LibrarySync.sys.mjs");
   const id=()=>crypto.randomUUID(),uuid=/^[a-f0-9-]{36}$/;
   const encode=new TextEncoder(),decode=new TextDecoder("utf-8",{fatal:true});
@@ -487,7 +488,11 @@
     for(const w of state.spaces){
       if(!w.localOnly) continue;
       local.add(w.id);
-      for(const f of w.flows){local.add(f.id);for(const p of f.pages)local.add(p.id);}
+      for(const f of w.flows){
+        local.add(f.id);
+        for(const p of f.pages)local.add(p.id);
+        for(const g of f.cardGroups||[])local.add(g.id);
+      }
     }
     const putOrder=(key,list)=>records.set("order/"+key,list.map(x=>x.id));
     putOrder("root",state.spaces.filter(w=>!w.localOnly));
@@ -545,7 +550,11 @@
     }
     for(const w of spaces.values()) sort(w.id,w.flows);
     for(const f of flows.values()) sort(f.id,f.pages);
-    const result={...state,spaces:sort("root",[...spaces.values()]).concat(state.spaces.filter(w=>w.localOnly)),
+    // Keep the comparison input immutable. Marking it local in place would
+    // make an otherwise unchanged result reuse the pre-deletion JSON.
+    const localSpaces=state.spaces.filter(w=>w.localOnly || scope.keptSpaces?.has(w.id))
+      .map(w=>w.localOnly?w:{...w,localOnly:true});
+    const result={...state,spaces:sort("root",[...spaces.values()]).concat(localSpaces),
       notes:notes.concat(state.notes.filter(n=>scope.local.has(n.space))),
       history:history.concat(state.history.filter(scope.privateEvent)).sort((a,b)=>b.time-a.time).slice(0,150),
       bends:bends.concat(state.bends.filter(scope.privateRoute))};
@@ -645,7 +654,38 @@
     review={token,message,key,a,b};
     fail("Sync paused for review.");
   }
-  function guard(state,rows,device){
+  async function workspaceRemovals(state,base,rows,scope,original){
+    let prior;
+    for(const w of state.spaces){
+      const key="space/"+w.id;
+      if(w.localOnly || rows.get(key)?.data!==null)continue;
+      prior??=new Map(base);
+      if(!prior.get(key)?.data)continue;
+      const pages=w.flows.flatMap(f=>f.pages);
+      const notes=state.notes.filter(n=>n.space===w.id);
+      // Desktop can dissolve a workspace by moving its contents elsewhere.
+      // Those records must follow their new owner, never appear in two places.
+      if(w.flows.some(f=>rows.get("flow/"+f.id)?.data) ||
+         pages.some(p=>rows.get("page/"+p.id)?.data) ||
+         notes.some(n=>rows.get("note/"+n.id)?.data))continue;
+      if(original!==db.data || window.closed || document.querySelector("#sync-review[open],#note-editor[open]"))fail(retry);
+      const keep=await reviewWorkspaceRemoval(w,pages.length,notes.length);
+      if(original!==db.data || window.closed)fail(retry);
+      // One answer covers every open page in this workspace on both guard
+      // passes. Never undo the other device's tombstones in the outgoing rows.
+      (scope.removedSpaces??=new Set()).add(w.id);
+      if(!keep)continue;
+      (scope.keptSpaces??=new Set()).add(w.id);
+      // Preserve the same live tabs, note links and layout. Leave the original
+      // history predicate alone so shared events are not duplicated on import.
+      scope.local=new Set([...scope.local,w.id]);
+      const ids=new Set([...pages,...notes,...w.flows.flatMap(f=>f.cardGroups||[])].map(x=>x.id));
+      const previous=scope.privateRoute;
+      scope.privateRoute=pair=>previous(pair) || (!rows.get("bend/"+pair[0])?.data && pair[0].split("/").some(id=>ids.has(id)));
+    }
+  }
+  function guard(state,rows,device,scope){
+    const retain=key=>scope.retain?scope.retain(key):scope.records.get(key);
     const protect=new Set();
     for(const w of Services.wm.getEnumerator("navigator:browser")){
       const model=w.CardFlows;
@@ -654,15 +694,14 @@
       for(const space of model.spaces) for(const flow of space.flows) for(const t of flow.tabs)
         if(t.selected || !t.hasAttribute("pending")) protect.add(model.identity(t));
     }
-    for(const w of state.spaces) if(!w.localOnly) for(const f of w.flows) for(const p of f.pages){
+    for(const w of state.spaces) if(!w.localOnly && !scope.removedSpaces?.has(w.id)) for(const f of w.flows) for(const p of f.pages){
       const key="page/"+p.id,next=rows.get(key);
       if(!protect.has(p.id) || next?.data) continue;
       const choice=decision("live/"+key,p,next,"“"+p.title+"” is open here and closed on another profile. Keep this page everywhere or apply that change here?");
       if(!choice) continue;
-      rows.set(key,edit(next,{parent:f.id,item:sharedPage(p)},device));
-      const {flows,...space}=w,{pages,...flow}=f;
-      if(!rows.get("flow/"+f.id)?.data) rows.set("flow/"+f.id,edit(rows.get("flow/"+f.id),{parent:w.id,item:flow},device));
-      if(!rows.get("space/"+w.id)?.data) rows.set("space/"+w.id,edit(rows.get("space/"+w.id),space,device));
+      rows.set(key,edit(next,retain(key),device));
+      for(const parent of ["flow/"+f.id,"space/"+w.id])
+        if(!rows.get(parent)?.data)rows.set(parent,edit(rows.get(parent),retain(parent),device));
     }
   }
   async function attachments(s,rows,listed,checkLocal){
@@ -933,11 +972,11 @@
     } catch {
       fail("A profile file could not be verified. Wait for the folder to finish updating or restore a known good copy.");
     }
-    if (data.version !== 1 || data.device + ".replica" !== name || !Array.isArray(data.rows)) {
+    if (![1,2].includes(data.version) || data.device + ".replica" !== name || !Array.isArray(data.rows)) {
       fail("Unsupported sync data. No changes applied.");
     }
     return {
-      tag,
+      tag, version: data.version,
       histories: data.histories,
       retired: !!data.retired,
       mail: readMail(data),
@@ -984,7 +1023,7 @@
   }
 
   function needsPublication(own, payload) {
-    if (!own || own.retired || own.legacy) return true;
+    if (!own || own.version !== payload.version || own.retired || own.legacy) return true;
     if (!Number.isSafeInteger(own.last) || payload.lastSync - own.last >= 300_000) return true;
     if (own.label !== payload.label || own.platform !== payload.platform) return true;
     if (!same(payload.histories || [], own.histories || [])) return true;
@@ -1006,6 +1045,196 @@
     }
     await put(path, encrypted, !own);
     s.cache.delete(target);
+  }
+
+  const bindingKey="kivo.containerIdentities";
+  const containerSnapshot=()=>json([prefs.getStringPref(bindingKey,"[]"),m.identities().map(
+    i=>[i.userContextId,m.contextName(i.userContextId),i.color,i.icon])]);
+  const reviewRequired="Choose Sync now to review containers. No pages have been opened.";
+  const upgradeRequired="Sync this vault on the original desktop first to upgrade its containers.";
+  async function prepareContainers(scope,base,prior,replicas,quiet){
+    const {bindings,numericRefs,encodeRecord,catalogEntry,covers,standard}=containers;
+    const before=containerSnapshot();
+    const [saved,identities]=JSON.parse(before);
+    const map=bindings(JSON.parse(saved));
+    const available=new Map(identities.map(([n,name,color,icon])=>[n,{name,color,icon}]));
+    const legacy=prior?.version!==2;
+    const original=new Map(base);
+    const catalog=new Map(),portable=new Map(),review=new Set();
+    function inspect(rows){
+      for(const [key,row] of rows){
+        if(key.startsWith("container/")){
+          const v=catalogEntry(key,row.data);
+          catalog.set(v.id,v);
+        }
+        if(!portable.has(key) || covers(row,portable.get(key)))portable.set(key,row);
+      }
+    }
+    if(!legacy)inspect(base);
+    for(const r of replicas)if(r.version===2)inspect(r.rows);
+
+    const source=scope.records;
+    const used=new Set();
+    const superseded=new Set();
+    if(prior && legacy){
+      for(const [key,row] of base){
+        const refs=numericRefs(key,row.data);
+        // A second upgraded desktop must not re-export an unchanged old
+        // assignment as a new edit from its own Firefox profile.
+        if(covers(portable.get(key),row) && same(row.data,source.get(key))){
+          superseded.add(key);
+          continue;
+        }
+        for(const n of refs)review.add(n);
+      }
+    }
+    for(const [key,data] of source)if(!superseded.has(key))
+      for(const n of numericRefs(key,data))used.add(n);
+    // Keep default-only vaults compatible. The first named assignment in
+    // an existing vault is also an upgrade, even if it was just created.
+    if(legacy && (prior || replicas.length) && !replicas.some(r=>r.version===2))
+      for(const n of used)review.add(n);
+    const version=used.size||review.size||prior?.version===2||replicas.some(r=>r.version===2)?2:1;
+    const incoming=replicas.map(r=>{
+      if(r.version===2)return r.rows;
+      const records=new Map(r.rows.map(([key,row])=>[key,row.data]));
+      const result=[];
+      for(const [key,row] of r.rows){
+        if(numericRefs(key,row.data).size){
+          if(covers(portable.get(key),row) || legacy && covers(original.get(key),row))continue;
+          fail(upgradeRequired);
+        }
+        if(version===1)result.push([key,row]);
+        else if(!covers(portable.get(key),row) && !(legacy && covers(original.get(key),row))){
+          // No Firefox number from a peer may select an account here.
+          const data=encodeRecord(key,row.data,n=>{if(n!==0)fail(upgradeRequired);return standard;},records);
+          result.push([key,{...row,data}]);
+        }
+      }
+      return result;
+    });
+    if(version===1)return {version,base,incoming,view:rows=>rows,valid:()=>before===containerSnapshot()};
+    if(!m.containersEnabled())fail("Enable Firefox containers before syncing this vault.");
+    const pending=[],fields=[];
+    for(const [key,v] of catalog){
+      const local=map.byID.get(key);
+      if(local==null)pending.push(v);
+      else if(!available.has(local))fail("A linked Firefox container is missing. Restore its mapping before syncing.");
+    }
+    for(const n of used)if(!available.has(n))fail("A container is missing. Review this profile’s assignments before syncing.");
+    if(review.size||pending.length){
+      if(quiet)fail(reviewRequired);
+      const ok=await confirmation("Review containers","Continue",dialog=>{
+        dialog.classList.add("container-review");
+        if(review.size){
+          el(dialog,"p","Upgrade this vault using this profile’s current assignments. Check the accounts below. Older versions of Kivo will need updating.");
+          const list=el(dialog,"div",null,"sync-list");
+          for(const n of review){
+            const names=new Set();
+            for(const [key,record] of source){
+              if(!/^(space|flow|page)\//.test(key))continue;
+              const value=record.item||record;
+              if(value.context===n)names.add(value.name||value.title||"Card");
+            }
+            const row=el(list,"div");
+            el(row,"strong",available.get(n)?.name||"Removed");
+            el(row,"span","Firefox "+n);
+            el(row,"div",[...names].slice(0,4).join(", ")||"Card History");
+          }
+        }
+        if(pending.length)el(dialog,"p","Create separate containers or link each to an existing account on this device. Linking uses its local sign-ins. Cookies and sign-ins stay on this device.");
+        const list=el(dialog,"div",null,"sync-list");
+        for(const entry of pending){
+          const label=el(list,"label",entry.name+" · "+entry.id.slice(0,8));
+          const select=el(label,"select");
+          el(select,"option","Create separate container").value="";
+          for(const [n,item] of available)if(!map.byLocal.has(n))
+            el(select,"option","Link to "+item.name+" ("+n+")").value=n;
+          fields.push([entry,select]);
+          select.onchange=()=>{
+            const chosen=new Set(fields.map(([,field])=>field.value).filter(Boolean));
+            for(const [,field] of fields)for(const option of field.options)
+              option.disabled=option.value!==field.value && chosen.has(option.value);
+          };
+        }
+      });
+      if(!ok)fail("Container review canceled. No changes applied.");
+      if(before!==containerSnapshot())fail(retry);
+    }
+    const create=[];
+    for(const [entry,field] of fields){
+      if(field.value)map.bind(Number(field.value),entry.id);
+      else create.push(entry);
+    }
+    const previous=new Map(prior?.containerLabels||[]);
+    if(!legacy && pending.some(v=>original.has("container/"+v.id)))
+      fail("This profile lost a saved container link. Restore its bindings before syncing.");
+    const records=new Map();
+    function lookup(n){
+      if(n===0)return standard;
+      if(!available.has(n))fail("A linked container is unavailable. Review containers before syncing.");
+      if(!map.byLocal.has(n))map.bind(n,id());
+      const key=map.byLocal.get(n),data={id:key,...available.get(n)};
+      const old=original.get("container/"+key)?.data;
+      // Keep a deliberately chosen local alias without renaming the vault.
+      if(!catalog.has(key) || old)records.set("container/"+key,
+        old && same(data,previous.get(key))?old:catalogEntry("container/"+key,data));
+      return key;
+    }
+    for(const [key,row] of base)if(key.startsWith("container/") && row.data)lookup(map.byID.get(row.data.id));
+    for(const [key,data] of source)if(!superseded.has(key))
+      records.set(key,encodeRecord(key,data,lookup,source));
+    scope.records=records;
+    scope.retain=key=>records.get(key)??encodeRecord(key,source.get(key),lookup,source);
+    let snapshot=before;
+    const valid=()=>containerSnapshot()===snapshot;
+    const temporary=new Map(create.map((v,i)=>[v.id,Number.MAX_SAFE_INTEGER-i]));
+    const view=rows=>containers.localRows(rows,key=>map.byID.get(key)??temporary.get(key));
+    function commit(rows){
+      if(!valid())fail(retry);
+      const {ContextualIdentityService:ids}=ChromeUtils.importESModule(
+        "moz-src:///toolkit/components/contextualidentity/ContextualIdentityService.sys.mjs");
+      const names=new Set(identities.map(([,name])=>name.toLowerCase()));
+      for(const entry of create){
+        const v=catalogEntry("container/"+entry.id,rows.get("container/"+entry.id)?.data);
+        let name=v.name.slice(0,48),i=1;
+        while(names.has(name.toLowerCase()))name=v.name.slice(0,36)+" ("+(++i)+")";
+        names.add(name.toLowerCase());
+        const icon=ids.containerIcons.includes(v.icon)?v.icon:"circle";
+        const color=ids.containerColors.includes(v.color)?v.color:ids.containerColors[0];
+        const n=ids.create(name,icon,color)?.userContextId;
+        if(!m.validContext(n))fail("Could not create a separate Firefox container.");
+        map.bind(n,v.id);
+        available.set(n,{name,icon,color});
+      }
+      temporary.clear();
+      if(json(map.save())!==saved){
+        prefs.setStringPref(bindingKey,json(map.save()));
+        Services.prefs.savePrefFile(null);
+      }
+      snapshot=containerSnapshot();
+      return [...rows].filter(([k])=>k.startsWith("container/")).map(([,r])=>{
+        const id=r.data.id;
+        return [id,{id,...available.get(map.byID.get(id))}];
+      }).sort(([a],[b])=>a.localeCompare(b));
+    }
+    return {base:base.filter(([key])=>!superseded.has(key)),version,incoming,valid,view,commit};
+  }
+
+  async function reviewReopening(scope,next,quiet){
+    const changes=[];
+    for(const w of next.spaces)if(!w.localOnly)for(const f of w.flows)for(const p of f.pages){
+      const old=scope.pages.get(p.id);
+      if(old && (old.context??0)!==(p.context??0))changes.push([old,p]);
+    }
+    if(!changes.length)return;
+    if(quiet)fail(reviewRequired);
+    if(!await confirmation("Reopen cards in different containers?","Reopen and sync",dialog=>{
+      el(dialog,"p","Save any unfinished work first. Reopened pages lose their navigation history. Your previous sign-ins stay in their original containers.");
+      const list=el(dialog,"div",null,"sync-list");
+      for(const [old,p] of changes)el(list,"div",old.title+" · "+m.contextName(old.context)+" → "+
+        (p.context && !m.validContext(p.context)?"New separate container":m.contextName(p.context)));
+    }))fail("Container change canceled. No cards reopened.");
   }
 
   // A first connection asks for a decision. Library retries may reuse an
@@ -1036,7 +1265,7 @@
     if(enableLibrary&&(!prior||options.fxBooks()))fail("Unlock sync and turn off Firefox bookmark sync first.");
     // An unchanged poll can skip AddonManager. Capture the revision before
     // awaiting inventory so changes during this pass invalidate the next one.
-    const profileTag=json([db.historyGeneration,s.mail.revision,enabled,extensionRevision,share?library.revision:null]);
+    const profileTag=json([containerSnapshot(),db.historyGeneration,s.mail.revision,enabled,extensionRevision,share?library.revision:null]);
     // Cloud assets are immutable. Reuse verified copies only within this
     // session while their ciphertext tag and size match. Manual checks still
     // read every remote object. Folder storage has no reliable change tags.
@@ -1069,8 +1298,11 @@
     const iconList=[...icons].sort(([a],[b])=>a.localeCompare(b)).slice(0,300);
     const upgrade=upgradeNavigation(prior,replicas,scope);
     const base=prior?.rows||[];
-    const rows=localChanges(prior?.navigation===34?base:upgrade(base),scope.records,device);
-    for(const replica of replicas) merge(rows,replica.legacy?upgrade(replica.rows):replica.rows,device,copies);
+    const quiet=automatic || reviewConnection===null;
+    const mapping=await prepareContainers(scope,prior?.navigation===34?base:upgrade(base),prior,
+      replicas.map(r=>r.legacy?{...r,rows:upgrade(r.rows)}:r),quiet);
+    const rows=localChanges(mapping.base,scope.records,device);
+    for(const incoming of mapping.incoming)merge(rows,incoming,device,copies);
     // Upgrade existing replicas after reading peers, so an established
     // reference wins over the joining profile's viewport.
     const deck=gBrowser.tabpanels;
@@ -1081,19 +1313,21 @@
         rows.set(key,edit(row,{...row.data,canvasBasis:[deck.clientWidth,deck.clientHeight]},device));
     }
     const resolved=resolution && resolveDraft(rows,device,resolution);
-    guard(state,rows,device);
-    let next=materialize(state,rows,scope,original);
+    if(prior)await workspaceRemovals(state,mapping.base,rows,scope,original);
+    guard(state,rows,device,scope);
+    let next=materialize(state,mapping.view(rows),scope,original);
     if(!prior){
       const start = await reviewConnection?.(summary(state), summary(next.state), peers);
       if(!start) fail("Connection canceled. Your workspace has not changed.");
       if(typeof start==="string"){
         scope.start=start;
-        next=materialize(state,rows,scope,original);
+        next=materialize(state,mapping.view(rows),scope,original);
       }
       await db.snapshot();
     }
     if(original!==db.data || window.closed) fail(retry);
-    if(resolved) await db.snapshot();
+    await reviewReopening(scope,next.state,quiet);
+    if(resolved || (prior && prior.version!==2 && mapping.version===2)) await db.snapshot();
     let plan;
     if(share){
       try{plan=await planLibrary(local, prior.library, replicas, device, enableLibrary, libraryApproval);}
@@ -1115,7 +1349,7 @@
       fail("Another profile updated the folder. Retrying shortly.");
     }
     if(original!==db.data || window.closed) fail(retry);
-    guard(state,rows,device);
+    guard(state,rows,device,scope);
     const list=[...rows].sort(([a],[b])=>a.localeCompare(b));
     const visits=[];
     for(const [key,p] of scope.pages){
@@ -1128,7 +1362,7 @@
     const mail=await exchange(s,peers);
     const lastSync=Date.now();
     const payload = {
-      version: 1, device, label, platform, lastSync, mail, visits, preferences,
+      version: mapping.version, device, label, platform, lastSync, mail, visits, preferences,
       extensions: published, icons: iconList, library: books, rows: list
     };
     // Reserve space for the history field and encryption overhead. The
@@ -1144,12 +1378,14 @@
       fail("Workspace exceeds the metadata limit. Sync paused.");
     }
 
-    const nextState = next.raw;
+    if(original!==db.data || window.closed || !mapping.valid())fail(retry);
+    const containerLabels=mapping.commit?.(rows);
+    const nextState = mapping.commit ? materialize(state,mapping.view(rows),scope,original).raw : next.raw;
     const saved = json({
       folder: s.folder, vault, epoch: s.epoch, generation: hex(s.header.slice(7, 23)),
-      device, navigation: 34, preferences, library: plan?.checkpoint ?? prior?.library, rows: list
+      device, version:mapping.version, containerLabels, navigation: 34, preferences, library: plan?.checkpoint ?? prior?.library, rows: list
     });
-    const allowed = () => !window.closed && same(enabled, options.enabled()) && original === db.data;
+    const allowed = () => !window.closed && mapping.valid() && same(enabled, options.enabled()) && original === db.data;
     if (!allowed()) fail(retry);
     if(plan&&(plan.changed||enableLibrary)){
       for(const w of Services.wm.getEnumerator("navigator:browser")){
@@ -1634,7 +1870,7 @@
   },{once:true});
   // Keep the dialogs independent of replica storage. Check the current
   // review at submission time because a newer edit can supersede it.
-  const { reviewDraft, reviewChange, reviewMerge } = m.createSyncReview({
+  const { reviewDraft, reviewChange, reviewMerge, reviewWorkspaceRemoval } = m.createSyncReview({
     checkpoint, copyVersion, confirmation, size, time,
     busy: () => busy && !backgroundPass,
     notice: () => notice,

@@ -1,5 +1,33 @@
 # Connecting Kivo Sync
 
+## What travels between devices
+
+Kivo Sync is optional. Desktop devices can use a shared folder or a self-hosted [Kivo Cloud](https://github.com/apb-hello-world/kivo-cloud) server. Each person uses one account across their devices. Someone you invite to the server gets a separate vault.
+
+| Data | Desktop | iPhone and iPad development builds |
+| --- | --- | --- |
+| Workspaces, Flows, pages, notes, groups, pins and Canvas positions | Two-way sync | Two-way through Kivo Cloud, including between two mobile devices |
+| Local-only workspaces | Stay on this computer | Stay on this device |
+| Bookmarks and Library | Optional under **Bookmarks & Library** | Stay on this device |
+| File cards, note revisions, settings and extensions | Desktop sync supports these, subject to sync settings and limits | Don’t rely on these transferring to mobile |
+| Sign-ins and cookies | Sign in on each device | Sign in on each device |
+
+### Using Kivo Dev on iPhone and iPad
+
+These instructions cover development builds after TestFlight 0.1 (1). Mark any workspace you want to exclude **Local only** before signing in. Open **Settings → Kivo Sync** and connect to your server. Leave **Remember this device** on for automatic sync. Turning it off gives you a one-time preview. Finish two-factor authentication if prompted and unlock the vault. Choose **Sync all workspaces** if asked. Opening a backup in Files is a separate preview and recovery path.
+
+Try moving a card, then open Kivo on the second device and check the same workspace. Allow time for both devices to reach the server. You can leave the desktop app closed when testing between two mobile devices.
+
+### Containers and deletion in development builds
+
+A workspace organizes your projects. A container determines which account and site data a page uses. Two workspaces can use the same container. A Flow can override the workspace choice, and a card can override its Flow. Container assignments can travel without copying your signed-in sessions. Save unfinished forms before reopening a page in a different container.
+
+On desktop, existing bookmarks and history belong to **No container**. Named containers start empty and keep their bookmarks and history on the device. Only **No container** bookmarks are eligible for bookmark sync.
+
+**Delete everywhere** sends a deletion to the other devices. When another device offers **Keep local copy**, that copy stops syncing. **Remove from this device** closes its pages. Save unsent work first. Keep a [separate backup](#back-up-the-encrypted-vault) before large changes.
+
+## Recovery keys
+
 Your **recovery key** is the long code you saved when you set up Sync or last rotated the vault key. The code starts with `K43-`. To save another copy while Sync is unlocked, go to **Settings → Sync → Recovery key**. Keep it private. It unlocks your vault and, if you enable password recovery, can also reset your account password.
 
 ## Sign in with a Cloud account

@@ -123,7 +123,7 @@
     if (active.searching() && e.key!=="Escape") return;
     if (["Tab","Enter"," "].includes(e.key) || (e.key.startsWith("Arrow") && active.inMenu())) return;
     e.stopImmediatePropagation();
-    if (!e.altKey && !e.ctrlKey && !e.metaKey && ["+","=","-"].includes(e.key) && active.zoomKey(e.key)) e.preventDefault();
+    if (!e.altKey && !e.ctrlKey && !e.metaKey && ["+","=","-"].includes(e.key) && active.zoomKey(e.key,e.repeat)) e.preventDefault();
     if (e.key==="Escape") {e.preventDefault();active.escape();}
     if (e.key.startsWith("Arrow") && active.pan(e.key)) e.preventDefault();
   },true);
@@ -217,13 +217,14 @@
       ["Welcome to Kivo","See your pages side by side. Zoom out for the big picture, then move straight to the page you need."],
       ["Make it yours","Choose your default colors and new tab page. You can change them anytime in Settings."],
       ["Bring your browsing with you","Choose a browser and what to bring over in the import window. You can also continue with what you have."],
-      ["Meet the canvas","Each page lives in a card. Hold "+altName+" over the canvas and try these moves."],
+      ["Meet the canvas","Hold "+altName+" while you drag or scroll over the practice cards. Pause after each checkmark."],
       ["Organize with Flows","Each row is a flow of related cards. Move a card, then zoom back into the canvas."],
-      ["Explore your canvas","Try these shortcuts on your practice cards. When you’re ready, open your own canvas."]
+      ["Explore your canvas","Try these shortcuts here. In Kivo, hover over a card and drag the link button to connect it to a note, page or group."]
     ];
     let index=0, moving=false, scale=.5, x=0, y=0, drag=null, panned=false, zoomed=false;
     let canvas=false, aligned=null, fitted=false, anchor=null;
     let wheelDistance=0,lastWheel=-Infinity, moved=false, selected=null;
+    let waitingForPause=false;
     let palette=null, created=0, landingUntil=0;
     const done=new Set();
     function progress(){
@@ -270,8 +271,9 @@
       else return false;
       return true;
     }
-    active={command,searching:()=>!!palette,inMenu:()=>!!context,zoomKey(key){
+    active={command,searching:()=>!!palette,inMenu:()=>!!context,zoomKey(key,repeat){
       if (index<3 || context) return false;
+      if (index===3 && repeat) return true;
       zoomButton(key!=="-");
       return true;
     },escape(){
@@ -610,7 +612,12 @@
       if (scale===1) done.add("zoom");
       if (aligned) done.add("align");
       if (fitted) done.add("fit");
-      if (previous!==done.size) status.textContent="";
+      if (previous!==done.size) status.textContent=fitted?"Window fitted. Choose Flows at the top left.":
+        aligned?"Card aligned. Pause, then scroll up to fit.":
+        scale===1?"100% reached. Pause, then scroll up to align.":
+        "Canvas moved. Scroll up over a card.";
+      else if (done.has("zoom") && scale<1 || done.has("align") && !aligned || done.has("fit") && !fitted)
+        status.textContent="";
       progress();
     }
     function showView(live,item=null,open=false,focus=false){
@@ -687,6 +694,10 @@
     resize.observe(viewport);
     function zoom(factor,cx,cy,card,step=true){
       const inward=factor>1;
+      if (index===3 && !panned){
+        status.textContent="First, hold "+altName+" and drag a card, or press an arrow key.";
+        return;
+      }
       if (!canvas){
         if (inward && card){
           if (index===4) returnToCard(card.item);
@@ -764,6 +775,15 @@
       const rect=viewport.getBoundingClientRect();
       const delta=e.deltaY*(e.deltaMode===1?32:e.deltaMode===2?rect.height:1);
       const now=performance.now();
+      // A wheel flick can keep sending momentum events long after the card
+      // stops moving. Require a quiet gap, measured from the last event.
+      if (index===3 && waitingForPause){
+        const stillScrolling=now-lastWheel<350 && delta<0;
+        lastWheel=now;
+        if (stillScrolling) return;
+        waitingForPause=false;
+        wheelDistance=0;
+      }
       // Trackpads can deliver dozens of small events without a pause.
       const fresh=now-lastWheel>180 || Math.sign(delta)!==Math.sign(wheelDistance);
       if(fresh)wheelDistance=0;
@@ -771,7 +791,10 @@
       wheelDistance+=delta;
       const step=e.deltaMode!==0 || Math.abs(wheelDistance)>=65;
       const previousScale=scale;
+      const previousAligned=aligned;
       zoom(Math.exp(-delta*(e.deltaMode===0 && Services.appinfo.OS==="Darwin" ? .0036 : .0018)),e.clientX-rect.left,e.clientY-rect.top,card,step);
+      if(index===3 && delta<0 && scale===1 && (previousScale<1 || aligned!==previousAligned))
+        waitingForPause=true;
       if(step || previousScale!==scale)wheelDistance=0;
     },{passive:false});
     function render(n){
@@ -796,7 +819,7 @@
       next.hidden=n===3 || n===4;
       skipLesson.hidden=!next.hidden;
       if (n===3 || n<3){scale=.5;x=y=0;}
-      wheelDistance=0;lastWheel=-Infinity;
+      wheelDistance=0;lastWheel=-Infinity;waitingForPause=false;
       panned=zoomed=false;
       const landing=n===5 && previous===4 && selected;
       showView(n===3 || n===5,landing || null,false,!!landing);
@@ -822,13 +845,12 @@
         });
         next.textContent="Continue";
       } else if (n===3){
-        lesson("pan","Pan","Drag to look around.");
-        lesson("zoom","Zoom in","Scroll up over a card to 100%.");
-        lesson("align","Align","Scroll up again to line it up.");
+        lesson("pan","Pan","Drag to move the whole canvas.");
+        lesson("zoom","Zoom in","Scroll up over a card until it stops at 100%.");
+        lesson("align","Align","Scroll up again to move the card to the top left.");
         lesson("fit","Fit window","Scroll up once more to fill the view.");
         lesson("flows","Open Flows","Click Flows at the top left or press "+m.keyLabel("fly")+".");
-        el(controls,"div",wheelFlows()?"Zoom past 5% to open Flows.":"Zoom stops at 5%. To keep scrolling into Flows, enable it in Settings → Canvas.","shortcut");
-        el(controls,"div","Keyboard · Arrows to pan, + and − to zoom.","shortcut");
+        el(controls,"div","Or use arrow keys to pan and press + or − one step at a time.","shortcut");
         action(controls,"−",()=>zoomButton(false)).setAttribute("aria-label","Zoom out");
         action(controls,"+",()=>zoomButton(true)).setAttribute("aria-label","Zoom in");
         action(controls,"Reset view",()=>render(3));

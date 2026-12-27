@@ -121,7 +121,7 @@
       else cachedIcon(t,address,image);
     }
     return {id:m.identity(t),...latest.get(t),icon,alias:m.aliases.get(t),
-      context:t.userContextId||0,xy:m.coordinates.get(t),links:m.links.get(t),
+      context:t.userContextId||0,containerOverride:m.explicitContext(t)||undefined,xy:m.coordinates.get(t),links:m.links.get(t),
       width:m.widths.get(t),height:m.heights.get(t),
       group:g?[g.id,g.name,g.width,g.weights?.get(t),g.height]:null,
       pinSlot:h.pinSlots.get(t),pin:h.pins.has(t)?[...h.pins].indexOf(t)+1:0,favorite:h.favorites.has(t)};
@@ -194,6 +194,7 @@
     const oldFlows=new Map(m.spaces.flatMap(w=>w.flows.map(f=>[f.id,f])));
     const tabs=new Map(allTabs().map(t=>[m.identity(t),t]));
     const pinned=[], prior=m.activeSpace();
+    let replacement;
     const next=state.spaces.map(w=>{
       const space=oldSpaces.get(w.id)??{};
       const flows=w.flows.map(f=>{
@@ -201,12 +202,15 @@
         const groups=new Map();
         const pages=f.pages.map(p=>{
           const old=tabs.get(p.id);
-          // Sync never replaces an existing browser's session or navigation stack.
+          // Firefox fixes the container at creation. A reviewed change needs
+          // a fresh browser and principal, never the old navigation stack.
           const priorPage=latest.get(old);
-          const initialize=remote && old?.hasAttribute("pending") && priorPage?.visitedAt===null &&
-            priorPage.url==="about:blank" && portableURL(p.url);
+          const initialize=remote && old && (m.context(old)!==(p.context??0) ||
+            old.hasAttribute("pending") && priorPage?.visitedAt===null &&
+            priorPage.url==="about:blank" && portableURL(p.url));
           const t=initialize?lazy(p):old??lazy(p);
           if(!initialize) tabs.delete(p.id);
+          else if(old.selected) replacement=t;
           if(t.hasAttribute("pending") && placeholderIcon(t.getAttribute("image")) && m.safeIcon(p.icon))
             gBrowser.setIcon(t,p.icon);
           // A first-run URL can finish loading while the database is staged.
@@ -223,6 +227,7 @@
           for(const [map,v] of [[m.links,p.links],[m.coordinates,p.xy],[m.widths,p.width],[m.heights,p.height]]) {
             if(v!=null) map.set(t,v); else map.delete(t);
           }
+          m.setExplicitContext(t,p.containerOverride===true);
           if(!p.pin && p.pinSlot) h.pinSlots.set(t,p.pinSlot); else h.pinSlots.delete(t);
           if(p.pin) pinned.push([p.pin,t]);
           else ss.deleteCustomTabValue(t,"cardbrowser-essential");
@@ -245,10 +250,12 @@
         });
         const {pages:unused,...props}=f;
         if(!pages.includes(flow.last)) flow.last=undefined;
+        delete flow.context;
         delete flow.accent;
         delete flow.layout;
         return Object.assign(flow,props,{tabs:pages,cardGroups:m.cardGroups.load(f.cardGroups)});
       });
+      delete space.context;
       delete space.accent;
       delete space.surface;
       delete space.canvasBasis;
@@ -257,6 +264,7 @@
     });
     m.spaces.splice(0,m.spaces.length,...next);
     h.setPinOrder(pinned.sort((a,b)=>a[0]-b[0]).map(x=>x[1]));
+    if(replacement)gBrowser.selectedTab=replacement;
     h.useWorkspace(m.owner(m.find(gBrowser.selectedTab))??(next.includes(prior)?prior:next[0]));
     // Keep the local blank startup tab out of the shared collection. Firefox
     // needs a selected browser while all the real cards are lazy.

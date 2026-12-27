@@ -116,11 +116,13 @@
   function items(){
     return m.noteBoxes().filter(t=>!m.cardGroups.hidden(t)).map(t=>({t,item:true,x:t.x,y:t.y,w:t.w,h:t.h}));
   }
-  function saveLayout(before,changes) {
+  function saveLayout(before,changes,pins) {
     const space=m.activeSpace();
     const moved=changes.filter(b=>b.item);
     const previous=moved.map(({t})=>({t,x:t.x,y:t.y}));
-    undo.set(space,{free:!!space.free,before,previous,view:m.camera()});
+    const priorPins=pins&&{x:space.quickAccess.x,y:space.quickAccess.y};
+    undo.set(space,{free:!!space.free,before,previous,view:m.camera(),priorPins,pins});
+    if(pins)Object.assign(space.quickAccess,pins);
     // The first manual move stores every previously automatic position.
     const positions=space.free?changes:before;
     m.freezeLayout(before);
@@ -133,16 +135,18 @@
     refreshActions();
     m.redrawBoard();
   }
-  m.moveBoxes=(changes)=>{
+  m.moveBoxes=(changes,pins)=>{
     const all=m.board(),local=new Set(m.noteBoxes());
     if(!changes.length||!changes.every(b=>b.item?local.has(b.t):all.some(a=>a.t===b.t&&!a.locked)))return false;
-    saveLayout(all,changes);
+    saveLayout(all,changes,pins);
     return true;
   };
   function revert() {
     const space=m.activeSpace(),state=undo.get(space);
     if (!state) return;
     undo.delete(space);
+    if(state.pins&&space.quickAccess?.x===state.pins.x&&space.quickAccess.y===state.pins.y)
+      Object.assign(space.quickAccess,state.priorPins);
     const current=m.board();
     for (const b of state.before) {
       if (!alive(b.t) || !space.flows.includes(m.find(b.t))) continue;
@@ -222,16 +226,16 @@
   };
   function selection() {return visible().concat(items()).filter(b=>selected.has(b.t));}
   // Frame selections must never implicitly pin, delete or regroup their members.
-  const selectedFrames=()=>m.cardGroups.frames.filter(r=>!r.g.space&&selected.has(r.g));
+  const selectedFrames=()=>m.cardGroups.frames.filter(r=>selected.has(r.g));
   function toggleCard(t){
     if(selected.delete(t))return;
     selected.delete(m.cardGroups.groupOf(t));
     selected.add(t);
   }
   m.selectFolder=g=>{
-    if(!m.cardGroups.parent(g))return;
+    if(!m.cardGroups.parent(g)&&g.space!==m.activeSpace())return;
     if(!selected.delete(g)){
-      for(const b of m.cardGroups.boxes(g))selected.delete(b.t);
+      if(!g.space)for(const b of m.cardGroups.boxes(g))selected.delete(b.t);
       selected.add(g);
     }
     changed();
@@ -384,6 +388,7 @@
   window.addEventListener("CardFlowsChanged",()=>{
     if(!selected.size)return;
     const valid=new Set([...m.noteBoxes(),...m.flows.flatMap(f=>f.tabs.map(m.representative).concat(f.cardGroups||[]))]);
+    if(m.workspacePins().length)for(const {g} of m.cardGroups.frames)if(g.space===m.activeSpace())valid.add(g);
     for(const t of selected)if(!valid.has(t))selected.delete(t);
     refreshActions();
   });
@@ -590,14 +595,14 @@
     Object.assign(marquee.style,{left:x-r.left+"px",top:y-r.top+"px",width:w+"px",height:h+"px"});
     selected.clear();
     for(const t of next)selected.add(t);
-    for(const {g} of selectedFrames())for(const b of m.cardGroups.boxes(g))selected.delete(b.t);
+    for(const {g} of selectedFrames())if(!g.space)for(const b of m.cardGroups.boxes(g))selected.delete(b.t);
     for(const {t,node} of d.targets)node.toggleAttribute("data-picked",selected.has(t));
     e.preventDefault();
     e.stopPropagation();
   }
   function beginArea(e){
     const targets=[];
-    for(const node of surface.querySelectorAll(".cg-frame:not([hidden]):not(.cg-pinned)")){
+    for(const node of surface.querySelectorAll(".cg-frame:not([hidden])")){
       const rect=(node.hasAttribute("data-fold")?node:node.querySelector(".cg-title"))?.getBoundingClientRect();
       if(rect?.width&&rect.height)targets.push({node,t:node.group,rect});
     }

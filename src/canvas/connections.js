@@ -4,7 +4,7 @@
     ChromeUtils.importESModule("chrome://browser/content/CanvasGeometry.sys.mjs");
   const m=window.CardFlows,{el,action,links,identity,representative:rep}=m;
   const prefs=Services.prefs, host=gBrowser.tabpanels.parentElement;
-  const name=t=>m.group(t)?.name||t.label||"New card";
+  const name=t=>m.group(t)?.name||m.cardName(t)||"New card";
   let cache;
   function graph() {
     const space=m.activeSpace();
@@ -913,12 +913,12 @@
     noteChoices(box,t,[...graph().cards,...m.noteBoxes().filter(n=>!n.asset)]);
     if(!box.querySelector("button"))el(box,"small","Add another card to connect.");
   }
-  function openLinks(t,anchor,reference) {
+  function openLinks(t,anchor,reference,relatedOnly=false) {
     const g=graph(),tab=rep(t);
-    if (!g.cards.includes(tab)) return;
+    if (!g.cards.includes(tab) || (relatedOnly && !g.related.has(tab))) return;
     const box=m.popup("connections-menu",anchor);
-    box.setAttribute("aria-label","Connections");
-    el(box,"h3",name(tab));
+    box.setAttribute("aria-label",relatedOnly?"Related cards":"Connections");
+    el(box,"h3",relatedOnly?"Related to "+name(tab):name(tab));
     const option=(label,fn,parent=box)=>action(parent,label,()=>{
       box.hidePopover();
       if (tab.isConnected && m.flows.includes(m.find(tab))) fn();
@@ -928,14 +928,18 @@
       option("Remove connection",()=>{remove(reference);commit();});
     } else {
       for (const edge of g.incident(tab)) {
+        if (relatedOnly && edge.branch) continue;
         const out=edge.from===tab, other=out?edge.to:edge.from;
         const line=el(box,"div",null,"edge-row");
-        const link=option((edge.branch?(out?"Child":"Parent"):"Related")+" · "+name(other),()=>m.jumpCard(other),line);
+        const prefix=relatedOnly?m.find(other).name:edge.branch?(out?"Child":"Parent"):"Related";
+        const link=option(prefix+" · "+name(other),()=>m.jumpCard(other),line);
         link.title=m.find(other).name+" / "+name(other);
         const del=option("×",()=>{remove(edge);commit();},line);
         del.title="Remove connection";
         del.setAttribute("aria-label","Remove connection to "+name(other));
       }
+    }
+    if (!reference && !relatedOnly) {
       const more=el(box,"details");
       el(more,"summary","Connect to another card");
       for (const other of g.cards) {
@@ -1123,8 +1127,8 @@
       // A pinned child has its own grid entry and its own branch at flow level.
       const children=(g.children.get(t)||[]).filter(c=>!m.isPinned(c)&&(m.find(c)!==m.find(t)||m.cardGroups.groupOf(c)===m.cardGroups.groupOf(t))),related=g.related.get(t)||[];
       const originOnly=!reference && m.isPinned(t);
-      const expandable=!reference && (children.length||related.length||bundle);
-      if (originOnly && !expandable) return;
+      const expandable=!reference && (children.length||bundle);
+      if (originOnly && !expandable && !related.length) return;
       if (expandable) parent=el(parent,"div",null,"tree-branch");
       const row=el(parent,"div",null,"tree-row");
       row.cardTab=t;
@@ -1146,7 +1150,7 @@
         link.setAttribute("aria-label","From "+name(t));
       }
       if (!reference) link.title+="\nDrag above or below a site to reorder · Shift-drag onto a site to make it the parent · Drag to a flow to move";
-      link.setAttribute("aria-current",String(t===gBrowser.selectedTab));
+      link.setAttribute("aria-current",String(!reference && !originOnly && t===gBrowser.selectedTab));
       row.append(link);
       if (reference) {
         row.classList.add("reference");
@@ -1162,6 +1166,14 @@
           incoming.title="Opened from "+name(origin)+" in "+m.find(origin).name;
         }
         m.wireSidebarDrag(link,t);
+        if (related.length) {
+          const count=action(row,"",()=>openLinks(t,count,null,true),"tree-related");
+          el(count,"span",null,"wire-port");
+          el(count,"span",String(related.length));
+          count.title=related.length+" related card"+(related.length===1?"":"s")+" · "+name(t);
+          count.setAttribute("aria-label",count.title);
+          count.setAttribute("aria-haspopup","dialog");
+        }
       }
       const opts=action(row,"⋯",()=>openLinks(t,opts,reference),"tree-options");
       opts.title=reference?"Reference options":"Connections and branch actions";
@@ -1187,21 +1199,6 @@
       }
       for (const child of children) {
         card(child,limb(),m.find(child)===f?null:g.incident(child).find(e=>e.branch&&e.to===child));
-      }
-      if (related.length) {
-        const list=el(limb(),"details",null,"tree-related");
-        el(list,"summary","Related · "+related.length);
-        const relatedId="related-"+id;
-        list.open=!!m.activeSpace().relatedOpen?.includes(relatedId);
-        list.ontoggle=()=>{
-          if (!list.isConnected) return;
-          const ids=new Set(m.activeSpace().relatedOpen);
-          if (list.open) ids.add(relatedId);else ids.delete(relatedId);
-          m.activeSpace().relatedOpen=[...ids];m.savePositions();
-        };
-        for (const other of related) {
-          card(other,list,g.incident(other).find(e=>e.from===t||e.to===t));
-        }
       }
     }
     for (const {flow,tabs} of g.rows) {

@@ -657,6 +657,10 @@ def test(profile, process, restore=False):
                 if restore:
                     assert run("return m.graph().edges.length===2 && m.graph().parent.size===1 && m.activeSpace().folded.includes(m.flows[2].id)")
                     if run("return q('#pins-sidebar').hidden"): chord(alt,shift,"b")
+                    assert run("return d.querySelectorAll('.tree-related').length===2 && !q('.reference .tree-related')")
+                    click(".tree-related")
+                    click("#connections-menu .edge-row button:last-child")
+                    assert run("return !q('.tree-related') && m.graph().edges.length===1 && m.graph().parent.size===1")
                     click(".reference .tree-options")
                     click("#connections-menu button:last-child")
                     assert run("return m.graph().parent.size===0 && m.graph().cards.length===13")
@@ -719,14 +723,41 @@ def test(profile, process, restore=False):
                     time.sleep(1)
                     print("auto",run(stats))
                     assert run("return m.graph().parent.get(window.child)===t && !m.connect(window.child,t,true)")
+                    if run("return q('#pins-sidebar').hidden"): chord(alt,shift,"b")
+                    assert run("""window.sourceCard=t;window.peer=m.graph().related.get(t)[0];
+                        const rows=[...d.querySelectorAll('.tree-row')].filter(r=>[t,window.child,window.peer].includes(r.cardTab));
+                        return rows.length===3 && rows.every(r=>r.classList.contains('home-card') &&
+                          !!r.querySelector('.tree-switch')===(r.cardTab===t) &&
+                          (r.querySelector('.tree-related')?.textContent||'')===(r.cardTab===window.child?'':'1'))""")
+                    click(".tree-branch > .tree-row .tree-related")
+                    assert run("return d.querySelectorAll('#connections-menu .edge-row').length===1 && !q('#connections-menu details')")
+                    shot("connections")
+                    click("#connections-menu .edge-row button")
+                    assert run("return t===window.peer && d.querySelectorAll('.tree-row [aria-current=true]').length===1")
+                    click(".tree-row:has([aria-current=true]) .tree-related")
+                    click("#connections-menu .edge-row button")
+                    assert run("return t===window.sourceCard && m.graph().parent.get(window.child)===t")
+                    assert run("""window.localPeer=m.find(t).tabs.find(p=>p!==t && p!==window.child && p!==window.peer);
+                        return m.connect(t,window.localPeer) && !m.connect(window.localPeer,t)""")
+                    click(".tree-branch > .tree-row .tree-switch")
+                    assert run("""return !q('.tree-limb') && q('.tree-branch .tree-related').textContent==='2' &&
+                        d.querySelectorAll('.tree-related').length===3 && !q('.reference')""")
+                    click(".tree-branch .tree-related")
+                    assert run("return d.querySelectorAll('#connections-menu .edge-row').length===2")
+                    click("#connections-menu .edge-row:last-child button:last-child")
+                    assert run("return m.graph().related.get(t)[0]===window.peer && q('.tree-branch .tree-related').textContent==='1'")
+                    click(".tree-branch > .tree-row .tree-switch")
+                    print("PASS three distinct rows, one child and reciprocal Related counts and jumps")
                     run("m.moveCard(window.child,m.flows[1]);m.organize()")
                     time.sleep(.5)
                     if run("return q('#pins-sidebar').hidden"): chord(alt,shift,"b")
                     print("tree",run(stats))
-                    assert run(stats)[:5]==[13,2,1,13,3],run(stats)
+                    assert run(stats)[:5]==[13,2,1,13,1],run(stats)
                     assert run("return q('.reference .side-link').cardTab===window.child")
-                    click(".tree-related summary")
-                    shot("connections")
+                    click(".reference .side-link")
+                    assert run("return t===window.child && !q('.reference [aria-current=true]') && q('.home-card [aria-current=true]').cardTab===t")
+                    run("m.jumpCard(window.sourceCard)")
+                    time.sleep(.35)
                     if not run("return q('#pins-sidebar').hidden"): chord(alt,shift,"b")
                     # F8 intentionally ignores keyboard events from the sidebar.
                     run("b.selectedBrowser.focus()")
@@ -1308,6 +1339,8 @@ def test(profile, process, restore=False):
             click(panel+" .fly-swatches button:nth-child(4)")
             click(panel+" .flow-context")
             click(panel+" .field-list [data-value='1']")
+            if run("return !!q('#fly-settings .confirm-container')"):
+                click(panel+" .confirm-container")
             run("""const n=q('#fly-settings form input');n.value='Projects';n.form.requestSubmit()""")
             time.sleep(.35)
             print("edited",run("return [t===window.prev,m.flows[1].name,m.flows[1].collapsed,m.flows[1].accent,m.flows[1].context,q('#fly .scene').scrollTop]"))
@@ -2045,6 +2078,8 @@ def test(profile, process, restore=False):
             tap(".workspace-settings")
             tap(".flow-context",1)
             tap('.field-list:not([hidden]) button[data-value="1"]')
+            if run("return !!q('#workspace-menu .confirm-container')"):
+                tap("#workspace-menu .confirm-container")
             press("Escape")
             time.sleep(.2)
             press("Escape")
@@ -2054,9 +2089,13 @@ def test(profile, process, restore=False):
             assert run("return d.querySelectorAll('.flow-context')[1].textContent===m.contextName(1) && m.flows[1].context===1")
             tap("#space-context")
             tap('.field-list:not([hidden]) button[data-value="1"]')
+            if run("return !!q('#workspace-menu .confirm-container')"):
+                tap("#workspace-menu .confirm-container")
             tap(".flow-context",1)
             capture("flow-default-check")
             tap('.field-list:not([hidden]) button[data-value="2"]')
+            if run("return !!q('#workspace-menu .confirm-container')"):
+                tap("#workspace-menu .confirm-container")
             press("Escape")
             time.sleep(.2)
             press("Escape")

@@ -1,16 +1,25 @@
 # Kivo
 
-Kivo is a Firefox-based desktop browser that puts live pages, notes and files on a zoomable canvas. Group related cards into **flows**, switch between workspaces, or bring a single page or flow into an always-on-top **Float** window.
+Kivo is a Firefox-based desktop browser. Read a page full screen, then zoom out to arrange it beside your notes, files and other live pages. When you come back, the cards are where you left them.
 
-The Library keeps bookmarks, collections and reading lists together. [Optional encrypted sync](docs/sync.md) carries work between devices. Local agents can work in selected flows through an opt-in MCP connection.
+**[Try the interactive tour](https://kivo-browser.app/#tour)** · [Guides and FAQ](https://kivo-browser.app/help) · [Changelog](CHANGELOG.md)
 
-**[Beta 1.2](https://kivo-browser.app/download)** · Windows x64 and Apple silicon macOS. New profiles require an invitation code. [Join the waitlist](https://kivo-browser.app/) to request access.
+**[Beta 1.3](https://kivo-browser.app/download)** · Windows x64 and Apple silicon macOS. New profiles require an invitation code. [Join the waitlist](https://kivo-browser.app/) to request access.
 
-Beta 1.1 users can update in Kivo. If you’re still on Beta 1, quit Kivo and install Beta 1.2 manually over your existing copy to enable automatic updates. On Windows, choose the same installer type as before. Keep your existing profile.
+Beta 1.1 and later can update in Kivo. From Beta 1, quit Kivo and install the current beta over your existing copy. On Windows, choose the same installer type as before. Keep your existing profile.
 
 Kivo uses a pinned Firefox revision and does not automatically pick up upstream security fixes. Use a separate profile for testing.
 
-[Changelog](CHANGELOG.md) · [What’s new on the web](https://kivo-browser.app/updates)
+## Try a project
+
+1. **Collect sources.** Create a Flow for a trip. Open the route and train times as cards, pin the timetable and save accommodation options to a Library collection.
+2. **Keep the context.** Add a linked note to the route. Drag Quick Connect from a page, note or group to another card. Move either end and the line follows.
+3. **Make room.** Collapse a group of alternatives into a stack. Use Peek for a quick look at a link or Float to keep the fare visible over a spreadsheet.
+4. **Pick up elsewhere.** Use [encrypted sync](docs/sync.md) for your other devices or keep the workspace local. Browsing works without a sync account.
+
+You can also [connect a local agent](https://kivo-browser.app/help#agent-approvals) over MCP. Choose which Flows it can use, review proposed edits together and pause the connection from the toolbar.
+
+**In development since Beta 1.3** — choose a default Flow per workspace and use containers to separate accounts, bookmarks and history. See [what follows you between devices](docs/sync.md#what-travels-between-devices) for the iPhone and iPad development preview.
 
 ## Getting started
 

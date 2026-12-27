@@ -407,7 +407,7 @@
     const flowPicker = m.dialogField(general, "default-card-flow", "Default flow for new cards", []);
     const target = flowPicker.closest(".dialog-field");
     target.classList.add("flow-destination");
-    const hint=el(general,"small","External links use this destination when kept or opened directly, unless a routing rule matches.");
+    const hint=el(general,"small","This default applies in the current workspace. External links use it unless a routing rule matches.");
     const external=el(general,"label",null,"setting-line");
     el(external,"span","Open links from other apps in Kivo Float");
     const floatLinks=m.checkbox(external);
@@ -429,14 +429,14 @@
       floatLinks.checked=prefs.getBoolPref("cardbrowser.float.external",true);
       flowPicker.replaceChildren();
       el(flowPicker,"option","Current flow").value="";
-      for(const w of m.spaces) {
-        for(const f of w.flows) el(flowPicker,"option",w.name+" / "+f.name).value=f.id;
-      }
+      const w=m.activeSpace();
+      for(const f of w.flows) el(flowPicker,"option",w.name+" / "+f.name).value=f.id;
       m.setDialogSelection(flowPicker, m.defaultFlow()?.id || "");
       flowPicker.disabled=PrivateBrowsingUtils.isWindowPrivate(window);
     }
     flowPicker.onchange=()=>{
       if(flowPicker.disabled)return;
+      if(flowPicker.value && !m.flows.some(f=>f.id===flowPicker.value))return;
       if(flowPicker.value)prefs.setStringPref(m.defaultKey,flowPicker.value);
       else prefs.clearUserPref(m.defaultKey);
     };

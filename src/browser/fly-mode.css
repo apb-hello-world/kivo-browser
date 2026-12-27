@@ -627,7 +627,7 @@
 .tree-limb:has(> .tree-branch > .tree-row > .tree-switch[aria-expanded=false]) > .tree-stem::before {width:12px;}
 .tree-limb:has(+ .tree-limb) > .tree-stem::after {bottom:0;border-left:var(--branch-stroke) solid currentColor;}
 #pins-sidebar .tree-limb:not(:has(+ .tree-limb)) > .tree-stem {height:26px;}
-.tree-limb:has(> .tree-pane,> .tree-related) {padding-left:32px;}
+.tree-limb:has(> .tree-pane) {padding-left:32px;}
 #pins-sidebar .tree-options {padding:5px;font-size:15px;color:#a6b5cd;}
 #pins-sidebar .tree-row .side-link {min-width:0;flex:1;padding:7px;gap:7px;}
 #pins-sidebar .side-link img {flex:none;}
@@ -642,7 +642,9 @@
 #pins-sidebar .page-close {opacity:0;pointer-events:none;}
 #pins-sidebar :is(.home-card,.tree-limb):is(:hover,:focus-within) > .page-close {opacity:1;pointer-events:auto;}
 #pins-sidebar .tree-pane {color:#b8c9e5;font-size:12px;padding:4px 7px;min-height:36px;max-width:100%;white-space:nowrap;overflow:hidden;}
-.tree-related summary {box-sizing:border-box;line-height:28px;font-size:11px;color:#9cabc3;cursor:pointer;padding:4px;}
+#pins-sidebar .tree-related {flex:none;gap:4px;padding:4px 7px;border-radius:12px;color:var(--card-text);
+  background:color-mix(in srgb,var(--card-accent) 12%,transparent);font:600 11px system-ui;font-variant-numeric:tabular-nums;}
+#pins-sidebar .tree-related .wire-port {display:grid;place-items:center;width:15px;height:15px;}
 .tree-row.reference .side-link {color:#b6c3da!important;}
 #pins-sidebar [data-moving] {cursor:grabbing;opacity:.5;}
 .tree-row.referred,[data-drop=child],[data-drop=flow] {outline:1px solid var(--card-accent);}

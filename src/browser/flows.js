@@ -415,7 +415,7 @@
     if (!ready || !persist || window.closed) return;
     if(!viewOnly) model.storageChanged?.();
     const state=JSON.stringify(spaces.map(w=>({
-      id:w.id,name:w.name,context:w.context,folded:w.folded,relatedOpen:w.relatedOpen,free:w.free,canvas:w.canvas,accent:w.accent,surface:w.surface,quickAccess:w.quickAccess,
+      id:w.id,name:w.name,context:w.context,folded:w.folded,free:w.free,canvas:w.canvas,accent:w.accent,surface:w.surface,quickAccess:w.quickAccess,
       fittedPage:w.fittedPage,selected:w.flows.map(f=>f.tabs.indexOf(w.selected)),
       flows:w.flows.map(f=>({context:f.context,accent:f.accent,unassigned:f.unassigned,
       id:f.id,name:f.name,layout:f.layout,cardGroups:f.cardGroups,last:f.tabs.indexOf(f.last),offset:f.offset,collapsed:!!f.collapsed
@@ -533,10 +533,20 @@
     renderPins();
     save();
   }
-  const defaultKey="cardbrowser.defaultFlow";
+  const legacyDefault="cardbrowser.defaultFlow";
+  function defaultKey() {
+    const key=legacyDefault+"."+space.id;
+    // Migrate the old profile preference only when its owning workspace is active.
+    const legacy=persist && Services.prefs.getStringPref(legacyDefault,"");
+    if(legacy && flows.some(f=>f.id===legacy)){
+      if(!Services.prefs.prefHasUserValue(key))Services.prefs.setStringPref(key,legacy);
+      Services.prefs.clearUserPref(legacyDefault);
+    }
+    return key;
+  }
   function defaultFlow() {
-    const id=persist && Services.prefs.getStringPref(defaultKey,"");
-    return id && allFlows().find(f=>f.id===id) || null;
+    const id=persist && Services.prefs.getStringPref(defaultKey(),"");
+    return id && flows.find(f=>f.id===id) || null;
   }
   function prepareNewCard(options) {
     const flow=destination || defaultFlow() || current();
@@ -762,27 +772,38 @@
   function newContext(f=destination||current()) {
     return window.CardFlows.validContext(f?.context??owner(f)?.context??0);
   }
-  // A Firefox tab's origin attributes are fixed at creation. Replace the
-  // navigation, never copy history, form values or cookies into another jar.
-  function reopen(tab,userContextId,flow=find(tab)) {
-    const m=window.CardFlows;
-    if (!flow || !tab.isConnected || tab.closing || userContextId!==m.validContext(userContextId)) return;
-    const browser=tab.linkedBrowser, uri=browser.currentURI;
-    if (!["http","https"].includes(uri.scheme) && !["about:blank","about:home","about:newtab"].includes(uri.spec)) return;
-    const old=find(tab), g=group(tab), pinned=pins.has(tab);
-    const hidden=pinned&&model.cardGroups.pinHidden(tab);
-    const principal=browser.contentPrincipal;
-    const triggeringPrincipal=principal?.isContentPrincipal?
-      Services.scriptSecurityManager.principalWithOA(principal,{userContextId}):
-      Services.scriptSecurityManager.createNullPrincipal({userContextId});
+  const overrideKey="cardbrowser-container-override";
+  function explicitContext(tab) {
+    return store.getCustomTabValue(tab,overrideKey)==="1";
+  }
+  function setExplicitContext(tab,explicit) {
+    if(explicitContext(tab)===explicit)return;
+    if(explicit) store.setCustomTabValue(tab,overrideKey,"1");
+    else store.deleteCustomTabValue(tab,overrideKey);
+  }
+  // Firefox fixes a tab's container at creation. Start a fresh navigation
+  // without a referrer, opener, form state or history from the old session.
+  function prepareReopen(tab,userContextId,flow) {
+    const uri=tab.linkedBrowser.currentURI;
     destination=flow;
-    let next;
     try {
-      const options={userContextId,tabIndex:tab.index+1};
-      next=uri.scheme==="about"?gBrowser.addTrustedTab(uri.spec,options):
-        gBrowser.addTab(uri.spec,{...options,triggeringPrincipal});
+      const options={userContextId,tabIndex:tab.index+1,inBackground:true,skipAnimation:true};
+      if (uri.scheme==="about") return gBrowser.addTrustedTab(uri.spec,options);
+      return gBrowser.addTab(uri.spec,{...options,
+        createLazyBrowser:tab.hasAttribute("pending"),
+        triggeringPrincipal:Services.scriptSecurityManager.createNullPrincipal({userContextId})});
     } finally {destination=null;}
-    if (!next) return;
+  }
+  function canReopen(tab) {
+    if (!tab.isConnected || tab.closing || !find(tab)) return false;
+    const uri=tab.linkedBrowser.currentURI;
+    return ["http","https"].includes(uri?.scheme) || ["about:blank","about:home","about:newtab"].includes(uri?.spec);
+  }
+  function commitReopen(tab,next,flow,explicit) {
+    const old=find(tab), g=group(tab), pinned=pins.has(tab);
+    setExplicitContext(next,explicit);
+    if(aliases.has(tab)) aliases.set(next,aliases.get(tab));
+    if(pinSlots.has(tab)) pinSlots.set(next,pinSlots.get(tab));
     coordinates.set(next,coordinates.get(tab));
     links.set(next,links.get(tab));
     store.setCustomTabValue(next,identityKey,identity(tab));
@@ -799,25 +820,57 @@
       g.pages[g.pages.indexOf(tab)]=next;
       g.weights.set(next,g.weights.get(tab)??1);
       g.weights.delete(tab);
-      g.active=next;
+      if(g.active===tab) g.active=next;
       groups.delete(tab);
       groups.set(next,g);
     }
     if (pinned) {
-      const slot=[...pins].indexOf(tab),star=favorites.has(tab);
-      togglePin(tab);
-      if (star) favorite(next,true);
-      togglePin(next,{index:slot,restore:true,hidden});
+      setPinOrder([...pins].map(t=>t===tab?next:t));
+      if (favorites.has(tab)) favorite(next,true);
     }
+    if(old.last===tab) old.last=next;
+    if(owner(old).selected===tab) owner(old).selected=next;
     if (tab.muted && !next.muted) next.toggleMuteAudio(tab.muteReason);
-    gBrowser.selectedTab=next;
-    gBrowser.removeTab(tab,{animate:false});
+    if(gBrowser.selectedTab===tab) gBrowser.selectedTab=next;
+    gBrowser.removeTab(tab,{animate:false,skipSessionStore:true,skipPermitUnload:true});
+  }
+  function replaceContexts(tabs,id,explicit,stillValid=()=>true) {
+    if(!model.containersEnabled() || id!==model.validContext(id) || !tabs.every(canReopen)) return;
+    const pages=tabs.map(tab=>({tab,flow:find(tab),url:tab.linkedBrowser.currentURI.spec}));
+    for(const {tab} of pages) {
+      if(!tab.hasAttribute("pending") && !tab.linkedBrowser.permitUnload().permitUnload) return;
+    }
+    // permitUnload can spin the event loop. Revalidate the entire operation.
+    if(!stillValid() || id!==model.validContext(id) ||
+      pages.some(({tab,flow,url})=>!canReopen(tab)||find(tab)!==flow||tab.linkedBrowser.currentURI.spec!==url)) return;
+    try {
+      for(const page of pages) {
+        page.next=prepareReopen(page.tab,id,page.flow);
+        if(!page.next || model.context(page.next)!==id) throw Error("Container unavailable");
+      }
+    } catch(error) {
+      for(const {next} of pages) if(next?.isConnected)
+        gBrowser.removeTab(next,{animate:false,skipSessionStore:true});
+      console.error(error);
+      return;
+    }
+    for(const {tab,next,flow} of pages) commitReopen(tab,next,flow,explicit);
     renderPins();
     save();
-    return next;
+    return pages.map(p=>p.next);
+  }
+  function reopen(tab,id,flow=find(tab),explicit=true) {
+    if(!flow || find(tab)!==flow || !model.containersEnabled() || id!==model.validContext(id)) return;
+    if(model.context(tab)===id) {
+      setExplicitContext(tab,explicit);
+      model.storageChanged?.();
+      return tab;
+    }
+    return replaceContexts([tab],id,explicit)?.[0];
   }
   window.CardFlows={get flows(){return flows;},spaces,makeSpace,activeSpace,switchSpace,newContext,owner,heights,checkbox,
-    defaultFlow,defaultKey,prepareNewCard,aliases,cardName,
+    defaultFlow,get defaultKey(){return defaultKey();},prepareNewCard,aliases,cardName,
+    replaceContexts,explicitContext,setExplicitContext,
     nameCard(tab,value){
       if(!find(tab)||tab.closing)return;
       if(group(tab))renameGroup(tab,value||"Split card");

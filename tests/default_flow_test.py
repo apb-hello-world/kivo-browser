@@ -12,6 +12,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as te
           window.original=m.activeSpace();window.work=m.makeSpace("Projects");
           window.inbox=m.make("Incoming");work.flows.push(inbox);m.spaces.push(work);
           work.context=m.validContext(2);m.save();
+          Services.prefs.setStringPref("cardbrowser.defaultFlow",inbox.id);
           q('#card-options').showPopover()""")
         wait(js,"q('#default-card-flow')?.options.length>2")
         js("""window.picker=q('#default-card-flow');window.row=picker.closest('.dialog-field');
@@ -28,10 +29,11 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as te
           return value.textContent===m.startPage.label() && arrow.maskImage.includes('kivo-chevron.svg') &&
             parseFloat(arrow.width)>=16 && button.getBoundingClientRect().right-value.getBoundingClientRect().right<44""")
         assert js("return q('#default-card-flow').value")==""
-        js("""const p=q('#default-card-flow');
-          p.value=inbox.id;p.onchange();
+        assert js("return !Array.from(picker.options).some(o=>o.value===inbox.id) && !m.defaultFlow()")
+        js("""window.homeDefault=m.flows[0];
+          picker.value=homeDefault.id;picker.onchange();
         """)
-        assert js("return [m.defaultFlow()?.id===inbox.id,picker.selectedOptions[0]?.textContent]")==[True,"Projects / Incoming"]
+        assert js("return m.defaultFlow()===homeDefault && picker.selectedOptions[0].textContent===original.name+' / '+homeDefault.name")
         if os.getenv("KIVO_SHOTS"):
             Path("dist/default-flow.png").write_bytes(base64.b64decode(
                 js.call("WebDriver:TakeScreenshot",full=False)["value"]))
@@ -51,14 +53,19 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as te
         wait(js,"m.current()===chosen && !m.activeSpace().folded.includes(chosen.id)")
         wait(js,"m.isFitted(gBrowser.selectedTab)")
         js("q('.side-footer button').click()")
+        wait(js,"m.activeSpace()===original && m.current()===homeDefault")
+        js("m.switchSpace(work)")
         wait(js,"m.activeSpace()===work && m.current()===inbox && m.context(gBrowser.selectedTab)===work.context")
+        assert js("return m.defaultFlow()===inbox && !Services.prefs.prefHasUserValue('cardbrowser.defaultFlow')")
         js("m.switchSpace(original);window.BrowserCommands.openTab()")
+        wait(js,"m.activeSpace()===original && m.current()===homeDefault && inbox.tabs.length===1")
+        js("m.switchSpace(work);window.BrowserCommands.openTab()")
         wait(js,"m.current()===inbox && inbox.tabs.length===2")
         wait(js,"m.isFitted(gBrowser.selectedTab) && gBrowser.tabpanels.hasAttribute('data-page-view')")
         js("""gURLBar.value='https://example.invalid/first';gURLBar.handleCommand()""")
         wait(js,"gBrowser.currentURI.spec.includes('example.invalid/first') && m.isFitted(gBrowser.selectedTab)")
         print("PASS new tab and first address open edge to edge")
-        js("""m.switchSpace(original);
+        js("""
           window.externalLink=()=>window.browserDOMWindow.openURI(Services.io.newURI('https://external.invalid/'),null,
             Ci.nsIBrowserDOMWindow.OPEN_NEWTAB,Ci.nsIBrowserDOMWindow.OPEN_EXTERNAL,
             Services.scriptSecurityManager.getSystemPrincipal(),null);
@@ -68,7 +75,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as te
         js("m.floatWindow.document.getElementById('float-keep').click()")
         wait(js,"m.current()===inbox && inbox.tabs.length===3 && m.isFitted(gBrowser.selectedTab)")
         print("PASS external Float and Keep into routed flow")
-        js("""m.switchSpace(original);
+        js("""
           q('#card-options').showPopover();q('#external-float').click();q('#card-options').hidePopover();
           window.browserDOMWindow.openURI(Services.io.newURI('https://external.invalid/'),null,
             Ci.nsIBrowserDOMWindow.OPEN_NEWTAB,Ci.nsIBrowserDOMWindow.OPEN_EXTERNAL,
@@ -78,12 +85,28 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as te
           window.previousFlow=m.current();m.newCard()""")
         assert js("return !m.defaultFlow() && m.current()===previousFlow")
         js("Services.prefs.setStringPref(m.defaultKey,inbox.id);m.save()")
+        assert js("return !m.defaultFlow()")
+        js("Services.prefs.setStringPref(m.defaultKey,chosen.id);m.save()")
         print("Explicit plus, default workspace, new tab, external link, container and stale preference passed")
     with browser(Path(temp),urls=["https://cold.invalid/start"]) as js:
         wait(js,"m.defaultFlow()?.tabs.some(t=>t.linkedBrowser.currentURI.spec.includes('cold.invalid') && m.context(t)===m.owner(m.defaultFlow()).context)")
+        assert js("return m.activeSpace().name==='Home' && m.defaultFlow()===m.flows[1]")
         wait(js,"m.isFitted(gBrowser.selectedTab)")
         js("Services.prefs.clearUserPref(m.defaultKey);Services.prefs.clearUserPref('cardbrowser.float.external')")
+        js("m.switchSpace(m.spaces.find(w=>w.name==='Projects'))")
+        wait(js,"m.defaultFlow()?.name==='Incoming'")
         print("External link on cold launch passed")
+        js("""window.q=s=>document.querySelector(s);
+          q('#workspace-switch').click();
+          q('#workspace-menu .new-space-context').click();
+          q('#workspace-menu .field-list button[data-value="1"]').click();
+          q('#workspace-menu form input').value='Personal';
+          q('#workspace-menu form').requestSubmit()""")
+        wait(js,"m.activeSpace().name==='Personal' && m.activeSpace().context===1 && m.context(gBrowser.selectedTab)===1")
+        assert js("return !m.defaultFlow()")
+        js("m.switchSpace(m.spaces.find(w=>w.name==='Projects'))")
+        wait(js,"m.defaultFlow()?.name==='Incoming'")
+        print("New workspace uses its chosen container on the first card")
     # The active automation window can be Float itself on a cold start.
     with browser(Path(temp),legacy=True,urls=["https://cold-float.invalid/start"]) as js:
         wait(js,"Array.from(Services.wm.getEnumerator('navigator:browser')).some(w=>w.CardFlows?.floatWindow?.gBrowser?.currentURI.spec.includes('cold-float.invalid/start'))")

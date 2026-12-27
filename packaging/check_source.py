@@ -78,7 +78,7 @@ def check_guide_links():
 
 def run_node_tests():
     for script in ("release_test.mjs", "sync_merge_test.cjs", "sync_policy_test.mjs",
-                   "canvas_geometry_test.mjs"):
+                   "container_policy_test.mjs", "canvas_geometry_test.mjs"):
         subprocess.run(["node", "tests/" + script], cwd=ROOT, check=True)
 
 

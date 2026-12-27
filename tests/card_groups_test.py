@@ -43,6 +43,10 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT) as t:
     js("""q('.cg-editor input').value='Mockups';q('.cg-editor form').requestSubmit()""")
     time.sleep(.5)
     wait(js,"q('.cg-frame') && q('.cg-note')")
+    assert js("""const folder=q('.cg-folder');
+      const ink=sel=>getComputedStyle(folder.querySelector(sel)).color;
+      return ink('.cg-note span')===ink('.cg-name span') &&
+             ink('.side-link span')===ink('.cg-name span')"""), "Group labels must share their folder color"
     def capture(name):
         import os, base64
         if os.environ.get("KIVO_GROUP_SHOTS"):
@@ -154,6 +158,18 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT) as t:
     assert js("return Math.abs(cam.x-m.camera().x)<1&&Math.abs(cam.y-m.camera().y)<1&&cam.zoom===m.camera().zoom")
     js("q('.cg-row [data-cmd=right]').click();m.save()")
     wait(js,"q('.cg-note')&&cg.hidden(note)")
+    # The group's expanded page would overlap tabs[1] after the snap above.
+    # Jumping from the folder must use temporary focus, even on a second jump.
+    js("q('.cg-note').click()")
+    wait(js,"cg.focused && cg.focused.fold && !cg.hidden(note) && cg.hidden(tabs[1])")
+    js("m.jumpNote(note)")
+    assert js("return !!cg.focused && cg.focused.fold")
+    js("q('#cg-back').click()")
+    wait(js,"!cg.focused && cg.hidden(note) && !cg.hidden(tabs[1])")
+    js("cg.reveal(page.t)")
+    wait(js,"cg.focused && cg.focused.fold && !cg.hidden(page.t)")
+    js("cg.exit()")
+    wait(js,"!cg.focused && cg.hidden(page.t)")
     time.sleep(1)
   with browser(profile,purge=False,urls=[]) as js:
     js("window.q=s=>document.querySelector(s);m.restoreCamera({x:0,y:0,zoom:.25})")
@@ -306,6 +322,29 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT) as t:
     js("q('.cg-pinned [data-cmd=back]').click()")
     wait(js,"!q('.cg-pinned[data-full]') && !q('.qa-tip')")
     time.sleep(.35)
+    js("""m.clearCardSelection();
+      window.layoutPair=()=>m.cardGroups.frames.map(r=>[r.x,r.y]);
+      const a=m.cardGroups.frames[0];
+      window.originalLoose=m.board().find(b=>b.t===loose);
+      m.moveBoxes([{...originalLoose,x:a.x+2000,y:a.y+1500}]);
+      Object.assign(m.activeSpace().quickAccess,{x:a.x+a.w+80,y:a.y,w:620,h:440});
+      zoomGrid(.25);m.redrawBoard()""")
+    wait(js,"layoutPair()[1][0]-layoutPair()[0][0]===700")
+    time.sleep(.35)
+    x,y=js("const r=gBrowser.tabpanels.getBoundingClientRect();return [Math.round(r.x),Math.round(r.y)]")
+    js.call("WebDriver:PerformActions",actions=[dict(type="pointer",id="mouse",parameters={"pointerType":"mouse"},
+      actions=[dict(type="pointerMove",x=x+6,y=y+7),dict(type="pointerDown",button=0),
+        dict(type="pointerMove",x=x+230,y=y+48,duration=160),dict(type="pointerUp",button=0)])])
+    wait(js,"document.querySelectorAll('.cg-frame[data-picked]').length===2")
+    assert js("return !m.itemPicked(loose)")
+    js("window.pairBefore=layoutPair();window.linkBefore=m.board().find(b=>b.t===loose)")
+    drag('.cg-pinned .cg-face',25,30)
+    wait(js,"layoutPair()[0][1]>pairBefore[0][1] && layoutPair()[1][1]===layoutPair()[0][1]")
+    assert js("const b=m.board().find(b=>b.t===loose);return b.x===linkBefore.x&&b.y===linkBefore.y")
+    js("m.undoCanvas();m.clearCardSelection();m.redrawBoard()")
+    wait(js,"JSON.stringify(layoutPair())===JSON.stringify(pairBefore)")
+    js("m.moveBoxes([originalLoose])")
+    print("PASS marquee and joint Pinned/group drag, original shortcut and undo")
     def drag_pin(selector):
         dx,dy=js("""const pin=[...document.querySelectorAll('#pins-sidebar .pins-grid button')].find(b=>b.cardTab===loose);
           pin.id='test-pin';

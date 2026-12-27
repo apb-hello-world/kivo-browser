@@ -54,6 +54,11 @@
       "Containers are unavailable in this window.");
     status.setAttribute("role","status");
     const inherited=m.newContext(flow);
+    if(identities.length&&(m.explicitContext(tab)||current!==inherited)){
+      action(details,"Follow Flow · "+m.contextName(inherited),()=>{
+        if(m.reopen(tab,inherited,flow,false))box.hidePopover();
+      },"reopen");
+    }
     if (identities.length) for (const id of [0,...identities.map(i=>i.userContextId)]) {
       if (id===current) continue;
       const b=action(details,id?"Reopen in "+m.contextName(id):"Reopen without a container",()=>{

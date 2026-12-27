@@ -189,7 +189,7 @@
       b.setAttribute("aria-pressed",String(name===(flow.layout||"Default")));
     }
     m.chooser(box,"Default container",flow,m.owner(flow));
-    el(box,"p","Existing cards keep their current sign-ins.");
+    el(box,"p","Cards with an explicit container keep their sign-in.");
     el(box,"h3","Organize");
     function move(whole) {
       box.hidePopover();box.remove();

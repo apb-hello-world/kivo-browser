@@ -255,6 +255,7 @@
     const openFx=()=>window.openPreferences("paneSync");
     books=select("Bookmarks & Library","bookmarks",{off:"Local only",kivo:"Kivo Sync",firefox:"Firefox Sync…"});
     bookInfo=el(panel,"small");
+    el(panel,"small","Only bookmarks in No container participate in sync. Named containers keep bookmarks and history on this device.");
     manageBooks=action(panel,"Manage Firefox bookmarks sync",openFx);
     books.onchange=async()=>{
       const choice=books.value;

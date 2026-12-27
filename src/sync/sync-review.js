@@ -220,5 +220,27 @@ window.CardFlows.createSyncReview = ({
     return approved && start;
   }
 
-  return { reviewDraft, reviewChange, reviewMerge };
+  function reviewWorkspaceRemoval(space,pages,notes) {
+    return new Promise(resolve=>{
+      const dialog=el(document.documentElement,"dialog");
+      dialog.id="sync-review";
+      dialog.classList.add("workspace-removal");
+      dialog.setAttribute("aria-labelledby","sync-review-title");
+      el(dialog,"h2","Workspace deleted on another device").id="sync-review-title";
+      el(dialog,"p","“"+space.name+"” · "+pages+(pages===1?" page":" pages")+" · "+notes+(notes===1?" note":" notes"));
+      el(dialog,"p","Keep a local copy to continue working here without syncing it. Removing it closes its pages and can lose unsaved work.");
+      const footer=el(dialog,"footer");
+      action(footer,"Remove from this device",()=>dialog.close("remove"));
+      const keep=action(footer,"Keep local copy",()=>dialog.close("keep"),"primary");
+      dialog.onclose=()=>{
+        dialog.remove();
+        // Escape never authorizes closing the workspace.
+        resolve(dialog.returnValue!=="remove");
+      };
+      dialog.showModal();
+      keep.focus();
+    });
+  }
+
+  return { reviewDraft, reviewChange, reviewMerge, reviewWorkspaceRemoval };
 };

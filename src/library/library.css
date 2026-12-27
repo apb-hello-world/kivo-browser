@@ -3,6 +3,12 @@
  display:flex;flex-direction:column;overflow:hidden;min-height:0;
 }
 #pins-sidebar>.kl{flex:1;gap:10px}
+.kl .kl-identity{max-width:12em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--card-accent,#76e5d1)}
+#pins-sidebar .kl-identity{display:none}
+/* The native toolbar and star read the default Places store. */
+:root[kivo-container] :is(#PersonalToolbar,#star-button-box,#bookmarks-menu-button,#history-panelmenu){display:none!important}
+:root[kivo-container] #historyMenuPopup>:not(#menu_showAllHistory),
+:root[kivo-container] #bookmarksMenuPopup>:not(#bookmarksShowAll,#menu_bookmarkThisPage){display:none!important}
 #pins-sidebar>.kl-footer{flex:none}
 #pins-sidebar>.kl-notices:empty+.kl-footer{margin-top:10px}
 #kivo-library{position:absolute;inset:0;z-index:108;background:#0d1421;padding:28px clamp(20px,3vw,52px);gap:18px}

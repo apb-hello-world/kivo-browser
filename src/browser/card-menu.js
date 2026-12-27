@@ -127,10 +127,14 @@
     function containers() {
       el(box,"p","Save edits first. Reopening starts a new session without this page’s history.");
       const current=m.context(tab);
+      const inherited=m.newContext(flow);
+      item("container","Follow Flow",()=>{
+        m.keepView(()=>m.reopen(tab,inherited,flow,false));
+      },m.contextName(inherited)).disabled=current===inherited&&!m.explicitContext(tab);
       for (const id of [0,...m.identities().map(i=>i.userContextId)]) {
         item("container",m.contextName(id),()=>{
           m.keepView(()=>m.reopen(tab,id));
-        },id===current?"Current":id===m.newContext(flow)?"Default":"").disabled=id===current;
+        },id===current?"Current":id===inherited?"Default":"").disabled=id===current&&m.explicitContext(tab);
       }
     }
     function continuity(){

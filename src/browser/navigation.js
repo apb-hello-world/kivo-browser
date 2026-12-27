@@ -237,7 +237,7 @@
     done.focus({preventScroll:true});
   };
   function mark(node) {
-    const value=String(node.cardTab===gBrowser.selectedTab);
+    const value=String(!node.reference && !node.closest(".pin-origin") && node.cardTab===gBrowser.selectedTab);
     if(node.getAttribute("aria-current")!==value)node.setAttribute("aria-current",value);
   }
   function icon(tab) {

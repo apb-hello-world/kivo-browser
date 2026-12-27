@@ -148,12 +148,15 @@
     return items.filter(r=>r.score>=0).sort((a,b)=>b.score-a.score ||
       (b.tab?.lastAccessed||0)-(a.tab?.lastAccessed||0));
   }
-  function visit(spec,postData) {
+  function visit(spec,postData,context) {
     const uri=Services.io.newURI(spec);
     if (!["https","http"].includes(uri.scheme)) return;
     const options={postData};
     m.prepareNewCard(options);
+    const override=context!==undefined&&context!==options.userContextId;
+    if(override)options.userContextId=context;
     const t=gBrowser.addWebTab(uri.spec,options);
+    if(override)m.setExplicitContext(t,true);
     gBrowser.selectedTab=t;
     t.linkedBrowser.focus();
   }
@@ -164,7 +167,13 @@
     if (!submission) throw new Error("Search engine unavailable");
     visit(submission.uri.spec,submission.postData);
   }
-  async function library(query) {
+  async function library(query,context) {
+    if(context){
+      const {searchContainer}=ChromeUtils.importESModule("chrome://browser/content/LibraryStore.sys.mjs");
+      return (await searchContainer(context,query)).map(({title,url,bookmarked})=>({
+        address:url,title,detail:url,kind:bookmarked?"Bookmark":"History",run:()=>visit(url,null,context)
+      }));
+    }
     const {PlacesUtils}=ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs");
     const db=await PlacesUtils.promiseDBConnection();
     const rows=await db.executeCached(`
@@ -181,7 +190,7 @@
       const address=row.getResultByName("url");
       if (results.has(address)) continue;
       results.set(address,{address,title:row.getResultByName("title"),detail:address,
-        kind:row.getResultByName("bookmarked")?"Bookmark":"History",run:()=>visit(address)});
+        kind:row.getResultByName("bookmarked")?"Bookmark":"History",run:()=>visit(address,null,context)});
     }
     return [...results.values()];
   }
@@ -283,7 +292,8 @@
     if (!privateWindow && query.length>=2 && (mode==="All"||mode==="Library")) {
       timer=setTimeout(async()=>{
         try {
-          const found=await library(query);
+          const context=m.context(gBrowser.selectedTab),found=await library(query,context);
+          if(context!==m.context(gBrowser.selectedTab))return;
           if (version!==revision || !open()) return;
           const urls=new Set(pages.map(item=>item.address));
           const extra=found.filter(item=>!urls.has(item.address));

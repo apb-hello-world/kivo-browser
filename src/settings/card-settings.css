@@ -181,6 +181,11 @@ input.kivo-check:focus-visible {outline:2px solid var(--mint,var(--card-text));o
 }
 #sync-review small.dialog-hint:not(:empty) {color:#bcc9dd;line-height:1.5;}
 #sync-review .sync-list {display:grid;gap:6px;max-height:36vh;overflow:auto;margin-bottom:14px;}
+#sync-review.container-review .sync-list label {margin:0;padding:8px 0;overflow-wrap:anywhere;}
+#sync-review.container-review select {
+  display:block;width:100%;margin-top:6px;padding:8px;border:1px solid #465670;
+  border-radius:8px;background:#0c1424;color:inherit;font:inherit;color-scheme:dark;
+}
 #sync-review .sync-list > div {display:grid;grid-template-columns:1fr auto;gap:2px 12px;padding:10px 14px;background:#223049;border-radius:9px;}
 #sync-review strong {overflow-wrap:anywhere;}
 #sync-review span {color:var(--card-text);font-size:12px;}

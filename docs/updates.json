@@ -1,5 +1,24 @@
 [
   {
+    "tag": "beta-1.4",
+    "title": "Separate accounts by workspace, Flow or card",
+    "changes": {
+      "New features": [
+        "Open the workspace switcher and choose Manage containers. Share one sign-in across projects or give a workspace, Flow or individual page its own container.",
+        "Named containers keep their own bookmarks, reading list and browsing history on this device. Your existing bookmarks and history remain in No container.",
+        "Sync carries container assignments between devices. Sign in to websites separately on each device. If a workspace is deleted elsewhere, you can keep a local copy or remove it here."
+      ],
+      "Improvements": [
+        "Choose a default Flow for each workspace. Opening a new card stays in your current workspace.",
+        "Select Pinned alongside other cards and groups to move them together on Canvas.",
+        "The sidebar keeps child pages nested under their parent and shows manual connections as a count. Open the count to visit a related card."
+      ],
+      "Bug fixes": [
+        "A fast scroll during the Canvas lesson now stops at each step so you can see the difference between zooming, aligning and fitting a card."
+      ]
+    }
+  },
+  {
     "tag": "beta-1.3",
     "title": "Connect cards, notes and groups on Canvas and review agent actions together",
     "changes": {

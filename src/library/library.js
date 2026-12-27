@@ -22,13 +22,16 @@ Object.assign(icons,{
  route:'M5 19v-2a5 5 0 0 1 5-5h4a5 5 0 0 0 5-5V4m-4 4 4-4 4 4M5 12V4M1 8l4-4 4 4',folder:'M3 5h7l2 3h9v11H3z',note:'M5 3h10l4 4v14H5zM9 11h6M9 15h4',search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',dots:'M5 12h.1M12 12h.1M19 12h.1',expand:'M9 4H4v5M15 4h5v5M4 15v5h5M20 15v5h-5',check:'M4 13l5 5L20 6',pause:'M8 5v14M16 5v14',play:'M6 4v16l13-8z',list:'M4 6h16M4 12h16M4 18h16',trash:'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7',edit:'M4 16 16 4l4 4L8 20H4ZM13 7l4 4'
 })
 const m=window.CardFlows,{el,action}=m,deck=gBrowser.tabpanels,host=deck.parentElement;
-const {libraryReady,saveLibrary}=ChromeUtils.importESModule("chrome://browser/content/LibraryStore.sys.mjs");
+const {libraryReady,saveLibrary,libraryFor,namedBookmarks,containerHistory,removeVisits}=ChromeUtils.importESModule("chrome://browser/content/LibraryStore.sys.mjs");
 const {PageThumbs}=ChromeUtils.importESModule("resource://gre/modules/PageThumbs.sys.mjs");
 const {PlacesUtils:P}=ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs");
 const sections={Bookmarks:"bookmark","Read later":"clock",Received:"send",Downloads:"download",Media:"media",History:"reset","Saved flows":"flow",Routing:"route",Notes:"note",Files:"folder",Trash:"trash"};
 const colors=["#76e5d1","#b39aff","#ffb46a","#7bbcff","#f18e94"];
 const panel=el(host,"section",null,"kl");
 panel.id="kivo-library";panel.hidden=true;
+let profile,scope=-1;
+const currentContext=()=>m.context(gBrowser.selectedTab);
+const bookmarks=data=>data.books?namedBookmarks(data):P.bookmarks;
 let state,active=false,expanded=true,section="Bookmarks",collection="",filter="All",query="",sort="Recent",view="Grid";
 let received=[],books=[],history=[],downloads=[],list,sidebar,area,epoch=0,timer,drag,refreshTimer;
 const local=()=>m.canvasItems.local();
@@ -67,6 +70,7 @@ function input(parent,label,value="",type="text"){
   i.type=type;i.value=value;i.maxLength=4096;return i;
 }
 function dialog(title,build){
+  const context=scope;
   const box=el(document.documentElement,"dialog",null,"kl");
   box.id="library-form";box.setAttribute("aria-label",title);
   box.onclose=()=>box.remove();
@@ -75,11 +79,11 @@ function dialog(title,build){
   button(head,"x","",()=>box.close(),"","Close");
   const submit=(label,fn)=>button(box,null,label,async e=>{
     e.currentTarget.disabled=true;
-    try{await fn();box.close();}finally{if(box.isConnected)box.querySelector(".kl-primary").disabled=false;}
+    try{if(context!==scope)throw Error("Container changed. Close this dialog and try again.");await fn();box.close();}finally{if(box.isConnected)box.querySelector(".kl-primary").disabled=false;}
   },"kl-primary");
   build(box,submit);box.showModal();
 }
-function collectionFields(box,initial){
+function collectionFields(box,initial,state){
   const heading=el(box,"h3","Collections","kl-section");
   icon(heading,"folder");
   const list=el(box,"div",null,"kl-groups");
@@ -99,22 +103,25 @@ function collectionFields(box,initial){
   }};
 }
 function organize(x){
+  const state=libraryFor(profile,scope);
   dialog("Manage collections",(box,submit)=>{
     box.classList.add("kl-editor");
     el(box,"p",x.title||x.url,"kl-summary");
-    const fields=collectionFields(box,meta(x).groups||[]);
+    const fields=collectionFields(box,meta(x).groups||[],state);
     submit("Apply changes",async()=>{
-      if(!await P.bookmarks.fetch(x.guid))throw Error("This bookmark no longer exists.");
-      state.meta[x.guid]={...meta(x),groups:fields.values()};
+      if(!await bookmarks(state).fetch(x.guid))throw Error("This bookmark no longer exists.");
+      state.meta[x.guid]={...state.meta[x.guid],groups:fields.values()};
       saveLibrary();await reload();
     });
   });
 }
-function editBookmark(x,later=false,seed=null,groups=false){
+function editBookmark(x,later=false,seed=null,groups=false,context=scope){
+  const state=libraryFor(profile,context),B=bookmarks(state);
   dialog(groups?"Add to collection":x?"Edit bookmark":"Save bookmark",(box,submit)=>{
     box.classList.add("kl-editor");
     icon(box.querySelector("h2"),"bookmark");
-    const t=gBrowser.selectedTab,old=x?meta(x):{};
+    el(box,"small",m.contextName(context),"kl-summary");
+    const t=gBrowser.selectedTab,old=state.meta[x?.guid]||{};
     const title=input(box,"Title",x?.title||seed?.title||t.label);
     const url=input(box,"Web address",x?.url||seed?.url||spec(t)||"","url");
     const details=el(box,"div",null,"kl-fields");
@@ -125,25 +132,25 @@ function editBookmark(x,later=false,seed=null,groups=false){
     const read=input(box,"Read later","","checkbox");read.checked=later||!!old.later;
     const initial=new Set(old.groups||[]);
     if(seed?.group)initial.add(seed.group);
-    else if(!x&&!seed&&collection)initial.add(collection);
-    const fields=collectionFields(box,[...initial]);
+    else if(!x&&!seed&&context===scope&&collection)initial.add(collection);
+    const fields=collectionFields(box,[...initial],state);
     if(groups)requestAnimationFrame(()=>fields.extra.focus());
     submit("Save bookmark",async()=>{
       const href=web(url.value);
       if(!href)throw Error("Enter an HTTP or HTTPS address without credentials.");
       const values={title:title.value.trim()||href,url:href};
-      const result=x?await P.bookmarks.update({...values,guid:x.guid}):
-        await P.bookmarks.insert({...values,parentGuid:P.bookmarks.unfiledGuid});
+      const result=x?await B.update({...values,guid:x.guid}):
+        await B.insert({...values,parentGuid:B.unfiledGuid});
       const chosen=fields.values();
       state.meta[result.guid]={groups:chosen,tags:tags.value,note:note.value,later:read.checked,read:!!old.read};
       saveLibrary();await reload();
       const group=chosen.find(n=>!old.groups?.includes(n));
-      saved(group?"Added to "+group:x?"Bookmark updated":"Bookmark saved",values.title,read.checked&&!group?"Read later":"Bookmarks",group);
+      if(context===scope)saved(group?"Added to "+group:x?"Bookmark updated":"Bookmark saved",values.title,read.checked&&!group?"Read later":"Bookmarks",group);
     });
   });
 }
 async function removeBookmarks(items){
-  const B=P.bookmarks,entries=[];
+  const state=libraryFor(profile,scope),B=bookmarks(state),entries=[];
   const groups=new Map(state.collectionIds);
   for(const item of items){
     const saved=await B.fetch(item.guid);
@@ -151,7 +158,7 @@ async function removeBookmarks(items){
     const {guid,parentGuid,title,dateAdded,index,url}=saved;
     const metadata=structuredClone(state.meta[guid]);
     entries.push({name:title||url.href,index,async restore(){
-      if(await B.fetch(guid)||!await B.fetch(parentGuid))return false;
+      if(await B.fetch(guid)||(!state.books&&!await B.fetch(parentGuid)))return false;
       await B.insert({guid,parentGuid,title,dateAdded,index,url:url.href});
       if(metadata){
         const now=new Map(state.collectionIds.map(([n,id])=>[id,n]));
@@ -169,6 +176,7 @@ async function removeBookmarks(items){
   m.offerUndo("bookmarks",n=>n===1?"Bookmark removed":n+" bookmarks removed",entries.sort((a,b)=>b.index-a.index));
 }
 function manageCollection(name,remove=false){
+  const state=libraryFor(profile,scope);
   const apply=next=>{
     if(!state.collections.includes(name))throw Error("This collection has changed.");
     const index=state.collections.indexOf(name),id=new Map(state.collectionIds).get(name);
@@ -224,10 +232,12 @@ function collectionForm(){
 }
 // The start page only needs a few links. Avoid loading History and Downloads.
 m.startLinks=async()=>{
-  const data=await libraryReady;
+  const context=currentContext(),data=libraryFor(await libraryReady,context);
   const ids=Object.keys(data.meta).filter(id=>data.meta[id]?.later);
   const later=[];
-  if(ids.length){
+  if(context){
+    later.push(...data.books.filter(b=>data.meta[b.guid]?.later).slice(0,3));
+  }else if(ids.length){
     const db=await P.promiseDBConnection();
     const rows=await db.executeCached(`SELECT b.title,p.url FROM moz_bookmarks b
       JOIN moz_places p ON p.id=b.fk WHERE b.guid IN (SELECT value FROM json_each(:ids))
@@ -239,19 +249,20 @@ m.startLinks=async()=>{
   }
   return {later,inbox:(await delivery.received()).filter(x=>web(x.url)).slice(0,3)};
 };
-function openPage(url,f=m.defaultFlow()||m.current(),background=false){
+function openPage(url,f=m.defaultFlow()||m.current(),background=false,context=m.newContext(f)){
   const href=web(url);
   if(!href||!m.owner(f))throw Error("Page or flow unavailable.");
-  const tab=gBrowser.addWebTab(href,{userContextId:m.newContext(f),eventDetail:{kivoFlow:f.id}});
+  const tab=gBrowser.addWebTab(href,{userContextId:context,eventDetail:{kivoFlow:f.id}});
+  if(context!==m.newContext(f))m.setExplicitContext(tab,true);
   if(m.find(tab)!==f)m.insert(tab,f);
   if(!background){close();m.refreshSidebar();m.jumpCard(tab);}
   return tab;
 }
-function place(x,point,f=m.current()){
+function place(x,point,f=m.current(),context=scope){
   const before=m.board(),camera=m.camera();
-  let t=f.tabs.find(t=>spec(t)===x.url);
+  let t=f.tabs.find(t=>m.context(t)===context&&spec(t)===x.url);
   f.collapsed=false;
-  if(!t)m.keepView(()=>{t=openPage(x.url,f,true);});
+  if(!t)m.keepView(()=>{t=openPage(x.url,f,true,context);});
   if(!t)return;
   if(point){
     m.freezeLayout(before);
@@ -280,20 +291,21 @@ function detail(x){
     if(data.tags)el(box,"small",data.tags);
     const actions=el(box,"div",null,"kl-menu");
     const act=(i,label,fn)=>button(actions,i,label,()=>{box.close();box.remove();return fn();});
-    act("out","Open page",()=>{state.meta[x.guid]={...data,read:true};saveLibrary();openPage(x.url);});
+    act("out","Open page",()=>{state.meta[x.guid]={...data,read:true};saveLibrary();openPage(x.url,undefined,false,scope);});
     if(m.portableURL(x.url)&&delivery.devices().length)act("send","Send to device…",()=>sendLink(x));
     act("edit","Edit bookmark",()=>editBookmark(x));
     act("folder","Manage collections",()=>organize(x));
     act("clock",data.later?"Remove from Read later":"Read later",()=>{state.meta[x.guid]={...data,later:!data.later};saveLibrary();});
     act("check",data.read?"Mark unread":"Mark read",()=>{state.meta[x.guid]={...data,read:!data.read};saveLibrary();});
     act("trash","Remove bookmark",()=>dialog("Remove bookmark?",(p,confirm)=>{
-      el(p,"p",x.title+" will be removed from Firefox bookmarks and all collections. Open cards stay in place.");
+      el(p,"p",x.title+" will be removed from this container and its collections. Open cards stay in place.");
       confirm("Remove",async()=>{await removeBookmarks([x]);await reload();});
     }));
     flowDestination(box,submit,x);
   });
 }
 function flowDestination(box,submit,x){
+    const context=scope;
     let space=m.activeSpace(),flow=m.current();
     el(box,"h3","Workspace and flow","kl-section");
     const destinations=el(box,"div",null,"kl-fields");
@@ -302,7 +314,7 @@ function flowDestination(box,submit,x){
     });
     const flowSelect=()=>select(destinations,space.flows.map(f=>[f.id,f.name]),flow.id,id=>flow=space.flows.find(f=>f.id===id));
     let flows=flowSelect();
-    submit("Add to flow",()=>{if(space!==m.activeSpace())m.switchSpace(space);place(x,null,flow);});
+    submit("Add to flow",()=>{if(space!==m.activeSpace())m.switchSpace(space);place(x,null,flow,context);});
 }
 function saveFlow(f=m.current()){
   const pages=f.tabs.map(t=>({title:t.label,url:spec(t),pin:m.isPinned(t),pinHidden:m.cardGroups.pinHidden(t)})).filter(p=>p.url);
@@ -310,7 +322,7 @@ function saveFlow(f=m.current()){
     const name=input(box,"Flow name",f.name);
     el(box,"p",`${pages.length} of ${f.tabs.length} cards have web addresses. Notes and files stay in your workspace.`);
     if(pages.length)submit("Save flow",()=>{
-      state.saved.unshift({name:name.value.trim()||f.name,pages});saveLibrary();
+      profile.saved.unshift({name:name.value.trim()||f.name,pages});saveLibrary();
     });
   });
 }
@@ -333,7 +345,7 @@ function resolve(rule){
 function matchRoute(url){
   if(!m.ready||!web(url))return null;
   const host=new URL(url).hostname;
-  const rule=state?.rules.find(r=>r.enabled&&(r.pattern.startsWith("*.")?host.endsWith(r.pattern.slice(1)):host===r.pattern));
+  const rule=profile?.rules.find(r=>r.enabled&&(r.pattern.startsWith("*.")?host.endsWith(r.pattern.slice(1)):host===r.pattern));
   const matched=rule&&resolve(rule);
   if(matched)return matched;
   const f=m.defaultFlow();
@@ -355,7 +367,7 @@ function ruleForm(rule){
       const pattern=domain.value.trim().toLowerCase();
       if(!/^(\*\.)?[\w-]+(\.[\w-]+)*$/.test(pattern)||!context.value)throw Error("Check the domain and container.");
       const data={pattern,workspace:space.id,flow:flow.id,context:Number(context.value),enabled:rule?.enabled??true};
-      if(rule)Object.assign(rule,data);else state.rules.push(data);
+      if(rule)Object.assign(rule,data);else profile.rules.push(data);
       saveLibrary();
     });
   });
@@ -365,15 +377,15 @@ function routing(root){
   const url=input(test,"Test an external link");url.placeholder="https://example.org";
   const result=el(test,"p","The first matching rule applies to external web links opening a new tab.");
   button(test,"route","Test",()=>result.textContent=matchRoute(url.value.includes("://")?url.value:"https://"+url.value)?.label||"No matching destination");
-  state.rules.forEach((r,i)=>{
+  profile.rules.forEach((r,i)=>{
     const dest=resolve(r)?.label||"Destination unavailable";
     if(!matches(r.pattern,dest))return;
     const box=el(root,"div",null,"kl-box");box.libraryItem=r;el(box,"strong",r.pattern);el(box,"p",dest);
     const row=el(box,"div",null,"kl-row");
-    button(row,"arrows","",()=>{state.rules.splice(i,1);state.rules.splice(i-1,0,r);saveLibrary();},"","Move up").disabled=!i;
+    button(row,"arrows","",()=>{profile.rules.splice(i,1);profile.rules.splice(i-1,0,r);saveLibrary();},"","Move up").disabled=!i;
     button(row,null,r.enabled?"On":"Off",()=>{r.enabled=!r.enabled;saveLibrary();},r.enabled?"chosen":"");
     button(row,"edit","",()=>ruleForm(r),"","Edit");
-    button(row,"trash","",()=>{state.rules.splice(i,1);saveLibrary();},"","Remove rule");
+    button(row,"trash","",()=>{profile.rules.splice(i,1);saveLibrary();},"","Remove rule");
   });
 }
 function blocked(d){return !!(d.hasBlockedData||d.error?.becauseBlocked);}
@@ -582,8 +594,8 @@ function sendLink(x){
   });
 }
 async function saveReceived(x,later=false){
-  const found=await P.bookmarks.fetch({url:x.url});
-  editBookmark(found?{...found,url:x.url}:null,later,x);
+  const context=scope,found=await bookmarks(state).fetch({url:x.url});
+  editBookmark(found?{...found,url:x.url}:null,later,x,false,context);
 }
 function notifyReceived(x){
   const key=messageKey(x);
@@ -635,6 +647,32 @@ function addNotice(row){
       {duration:200,easing:"ease-out"});
   }
 }
+
+// Native Places commands would save into, or open, the default Library.
+// Use the source browser for links on a background or split card.
+window.addEventListener("command",event=>{
+  const id=event.target.id;
+  const menu=id?.startsWith("context-")?window.gContextMenu:null;
+  const tab=menu?.browser?gBrowser.getTabForBrowser(menu.browser):gBrowser.selectedTab;
+  if(!tab||!m.context(tab))return;
+  let perform;
+  switch(id){
+    case "Browser:ShowAllBookmarks":case "bookmarksShowAll":case "viewBookmarksSidebarKb":
+    case "appMenu-bookmarks-button":perform=()=>open("Bookmarks",false,"");break;
+    case "Browser:ShowAllHistory":case "menu_showAllHistory":case "appMenu-history-button":
+      perform=()=>open("History",false,"");break;
+    case "Browser:AddBookmarkAs":case "menu_bookmarkThisPage":case "context-bookmarkpage":
+      perform=()=>bookmarkCard(tab);break;
+    case "context-bookmarklink":
+      perform=()=>saveURL(web(menu.linkURL),menu.linkTextStr,m.context(tab));break;
+    case "context-bookmarkframe":
+      perform=()=>saveURL(web(menu.contentData.documentURIObject.spec),"",m.context(tab));break;
+    default:return;
+  }
+  event.preventDefault();event.stopImmediatePropagation();
+  if(id.startsWith("appMenu-"))PanelUI.hide();
+  perform();
+},true);
 
 // macOS menu items and keyboard equivalents can dispatch to either the
 // menuitem or its XUL command. Keep native editing and navigation intact.
@@ -757,13 +795,14 @@ function notifySavedCopy(path){
   button(row,"x","",()=>row.remove(),"","Dismiss");
 }
 async function bookmarkCard(tab,groups=false,later=false,group=null){
-  const url=spec(tab),title=tab.label;
+  return saveURL(spec(tab),tab.label,m.context(tab),groups,later,group);
+}
+async function saveURL(url,title,context,groups=false,later=false,group=null){
   if(!url)return;
   try{
-    await libraryReady;
-    const existing=await P.bookmarks.fetch({url});
+    const existing=await bookmarks(libraryFor(await libraryReady,context)).fetch({url});
     if(!document.getElementById("library-form"))
-      editBookmark(existing?{...existing,url}:null,later,{title,url,group},groups);
+      editBookmark(existing?{...existing,url}:null,later,{title,url,group},groups,context);
   }catch(err){failure(err);}
 }
 const transfers=new Map();
@@ -852,11 +891,7 @@ async function observeDownloads(){
   document.documentElement.setAttribute("kivo-downloads","");
 }
 const downloadsReady=observeDownloads().catch(failure);
-async function reload(){
-  const id=++epoch;
-  state=await libraryReady;
-  if(!active||id!==epoch)return;
-  if(collection&&!state.collections.includes(collection))collection="";
+async function defaultItems(){
   const db=await P.promiseDBConnection();
   const records=await db.executeCached(`SELECT b.guid, p.url, coalesce(nullif(b.title,''),p.title,p.url) AS title,b.dateAdded AS stamp
     FROM moz_bookmarks b JOIN moz_places p ON p.id=b.fk
@@ -867,12 +902,32 @@ async function reload(){
   const past=await db.executeCached(`SELECT guid,url,coalesce(title,url) AS title,last_visit_date AS stamp FROM moz_places
     WHERE hidden=0 AND last_visit_date IS NOT NULL AND (url LIKE :https OR url LIKE :http)
     ORDER BY last_visit_date DESC LIMIT 500`,{https:"https://%",http:"http://%"});
+  return [map(records),map(past)];
+}
+function changeScope(){
+  const next=currentContext();
+  if(next===scope)return false;
+  scope=next;epoch++;
+  state=profile&&libraryFor(profile,scope);
+  books=[];history=[];query=collection="";filter="All";drag=null;
+  clearSelection();resetViews();
+  document.documentElement.toggleAttribute("kivo-container",!!scope);
+  document.getElementById("library-picker")?.hidePopover();
+  gURLBar.view?.invalidateResults?.();
+  return true;
+}
+async function reload(){
+  const id=++epoch;
+  await libraryReady;
+  if(!active||id!==epoch)return;
+  if(collection&&!state.collections.includes(collection))collection="";
+  const [saved,visits]=scope?[state.books.slice().sort((a,b)=>b.stamp-a.stamp),await containerHistory(scope)]:await defaultItems();
   await downloadsReady;
   const historyList=await DownloadHistory.getList();
   const files=(await historyList.getAll()).filter(d=>d.start||d.succeeded&&d.target.path);
   const inbox=await delivery.received();
   if(!active||id!==epoch)return;
-  received=inbox;books=map(records);history=map(past);downloads=files.slice().reverse();draw();
+  received=inbox;books=saved;history=visits;downloads=files.slice().reverse();draw();
 }
 function schedule(){
   if(!active)return;
@@ -892,11 +947,11 @@ function bookmark(parent,x){
   const art=el(cover,"span",domain.replace(/^www\./,"")[0].toUpperCase(),"kl-art");
   art.style.setProperty("--h",hue);
   const image=el(art,"img");image.draggable=false;image.alt="";image.loading="lazy";
-  image.onerror=()=>image.remove();image.src=PageThumbs.getThumbnailURL(x.url);
+  if(scope)image.remove();else{image.onerror=()=>image.remove();image.src=PageThumbs.getThumbnailURL(x.url);}
   const body=el(cover,"span",null,"kl-body");
   el(body,"strong",x.title||domain);
   const line=el(body,"span",null,"kl-meta");
-  const fav=el(line,"img");fav.draggable=false;fav.alt="";fav.src="page-icon:"+x.url;
+  const fav=el(line,"img");fav.draggable=false;fav.alt="";if(scope)fav.remove();else fav.src="page-icon:"+x.url;
   el(line,"span",domain);el(line,"time",new Date(x.stamp/1000).toLocaleDateString());
   const footer=el(tile,"div",null,"kl-actions");
   if(expanded){
@@ -913,7 +968,7 @@ function counts(){
   return {Bookmarks:books.length,"Read later":books.filter(x=>meta(x).later).length,
     Received:received.length,Downloads:downloads.length,History:history.length,Media:media().length,
     Notes:items.filter(n=>!n.archived&&!n.asset).length,Files:items.filter(n=>!n.archived&&n.asset).length,
-    Trash:items.filter(n=>n.archived).length,"Saved flows":state.saved.length,Routing:state.rules.length};
+    Trash:items.filter(n=>n.archived).length,"Saved flows":profile.saved.length,Routing:profile.rules.length};
 }
 function choose(key,group=""){
   if(key!==section||group!==collection)rememberView();
@@ -1006,8 +1061,8 @@ function confirmBulk(kind,items,op){
   const ids=new Set(items);
   if(!items.length)return;
   const descriptions={
-    History:"Remove all visits to the selected addresses from Firefox history. Bookmarks stay in place.",
-    Bookmarks:"Delete these Firefox bookmarks from all collections. Open cards stay in place.",
+    History:"Remove all visits to the selected addresses from this container’s history. Bookmarks stay in place.",
+    Bookmarks:"Delete these bookmarks from all collections. Open cards stay in place.",
     Downloads:"Remove completed transfers from the list. Files, paused and active downloads stay in place.",
     Trash:"Permanently delete the selected items. Linked items are protected.",
     Routing:"Remove the selected routing rules.",
@@ -1018,14 +1073,17 @@ function confirmBulk(kind,items,op){
   dialog(`${kind} · ${items.length} selected`,(box,submit)=>{
     el(box,"p",description);
     submit(op==="restore"?"Restore":op==="queue"?"Remove from queue":kind==="Downloads"?"Clear completed":"Confirm",async()=>{
-      if(kind==="History")await P.history.remove(items.map(x=>x.guid));
+      if(kind==="History"){
+        if(scope)await removeVisits(scope,items.map(x=>x.url));
+        else await P.history.remove(items.map(x=>x.guid));
+      }
       else if(op==="queue")for(const x of items)state.meta[x.guid]={...meta(x),later:false};
       else if(kind==="Bookmarks"||kind==="Read later"){
         await removeBookmarks(items);
       }else if(kind==="Downloads"){
         for(const d of items)if(d.succeeded)await removeTransfer(d);
-      }else if(kind==="Routing")state.rules=state.rules.filter(x=>!ids.has(x));
-      else if(kind==="Saved flows")state.saved=state.saved.filter(x=>!ids.has(x));
+      }else if(kind==="Routing")profile.rules=profile.rules.filter(x=>!ids.has(x));
+      else if(kind==="Saved flows")profile.saved=profile.saved.filter(x=>!ids.has(x));
       else m.canvasItems.bulk(items,kind==="Trash"&&op==="delete"?"purge":op);
       clearSelection();saveLibrary();await reload();
     });
@@ -1034,7 +1092,7 @@ function confirmBulk(kind,items,op){
 function contents(root){
   root.replaceChildren();
   progress.clear();
-  const has=x=>m.flows.some(f=>f.tabs.some(t=>spec(t)===x.url));
+  const has=x=>m.flows.some(f=>f.tabs.some(t=>m.context(t)===scope&&spec(t)===x.url));
   if(["Bookmarks","Read later"].includes(section)){
     const grid=el(root,"div",null,"kl-grid");grid.dataset.view=expanded?view:"Sidebar";
     let rows=books.filter(x=>{
@@ -1060,18 +1118,18 @@ function contents(root){
   }
   if(section==="History")for(const x of history.filter(x=>matches(x.title,x.url))){
     const row=el(root,"div",null,"kl-box kl-row kl-history");row.libraryItem=x;
-    const b=button(row,"out",x.title||x.url,()=>openPage(x.url),"kl-grow",x.url);
+    const b=button(row,"out",x.title||x.url,()=>openPage(x.url,undefined,false,scope),"kl-grow",x.url);
     el(row,"small",new Date(x.stamp/1000).toLocaleString());
     button(row,"bookmark","",()=>editBookmark(null,false,x),"","Save bookmark");
   }
-  if(section==="Saved flows")for(const s of state.saved.filter(s=>matches(s.name,...s.pages.map(p=>p.title)))){
+  if(section==="Saved flows")for(const s of profile.saved.filter(s=>matches(s.name,...s.pages.map(p=>p.title)))){
     const box=el(root,"article",null,"kl-box");
     box.libraryItem=s;el(box,"strong",s.name+" · "+s.pages.length);
     el(box,"p",s.pages.map(p=>p.title).join(" · "));
     const row=el(box,"div",null,"kl-row");
     button(row,"flow","Restore as new flow",()=>restore(s));
     button(row,"trash","",()=>dialog("Remove saved flow?",(box,submit)=>{
-      el(box,"p",s.name);submit("Remove",()=>{state.saved=state.saved.filter(x=>x!==s);saveLibrary();});
+      el(box,"p",s.name);submit("Remove",()=>{profile.saved=profile.saved.filter(x=>x!==s);saveLibrary();});
     }),"","Remove saved flow");
   }
   if(section==="Media"){
@@ -1127,6 +1185,9 @@ function draw(){
     el(heading,"h1",collection||section).title=collection||section;
     if(collection)button(heading,"edit","",()=>manageCollection(collection),"","Edit collection");
   }
+  if(["Bookmarks","Read later","History"].includes(section)){
+    el(head,"small",m.contextName(scope),"kl-identity").title="Current container";
+  }
   const search=el(head,"input",null,"kl-search");
   search.type="search";search.placeholder="Search "+(collection||section);search.value=query;
   const workspaceItems=["Notes","Files","Trash"].includes(section);
@@ -1163,11 +1224,21 @@ function sectionActions(){
       dir.initWithPath(await Downloads.getPreferredDownloadsDirectory());dir.launch();
     },"folder"],
     Media:["Add images",()=>{minimize();m.files.pick(true);}],
-    History:["Manage history",()=>PlacesCommandHook.showPlacesOrganizer("History"),"reset"],
+    History:scope?["Clear container history…",clearHistory,"reset"]:["Manage history",()=>PlacesCommandHook.showPlacesOrganizer("History"),"reset"],
     Routing:["New rule",()=>ruleForm()],"Saved flows":["Save current flow",()=>saveFlow(),"flow"],
     Files:["Add files",()=>{minimize();m.files.pick();}],Notes:["New note",()=>{minimize();m.newNote();}],
     Trash:["Empty Trash",()=>area.querySelector(".trash-head button")?.click(),"trash"]
   };
+}
+function clearHistory(){
+  const context=scope;
+  dialog("Clear browsing history?",(box,submit)=>{
+    el(box,"p","Remove all visits in "+m.contextName(context)+", including older visits outside this list. Other containers, bookmarks and open cards stay in place.");
+    submit("Clear history",async()=>{
+      if(context)await removeVisits(context);else await P.history.clear();
+      await reload();
+    });
+  });
 }
 async function bookmarkFile(exporting){
   const fp=Cc["@mozilla.org/filepicker;1"].createInstance(Ci.nsIFilePicker);
@@ -1197,6 +1268,7 @@ function context({key,group},item,divider){
     add("save","Save current page…",()=>bookmarkCard(current),!!spec(current));
     add("new","New collection…",collectionForm);
     divider();
+    if(scope)return;
     add("import","Import bookmarks from HTML…",()=>bookmarkFile(false));
     add("export","Export bookmarks to HTML…",()=>bookmarkFile(true));
   }else if(key==="Received"){
@@ -1220,12 +1292,9 @@ function context({key,group},item,divider){
     },!!document.getElementById("trash-days"));
   }else{
     add(key==="History"?"history":key==="Downloads"?"attach":"new",title,perform);
-    if(key==="History"){
-      add("reset","Clear recent history…",()=>Sanitizer.showUI(window));
-      add("clear","Clear all history…",()=>dialog("Clear all browsing history?",(box,submit)=>{
-        el(box,"p","Remove all visits on this profile, including older visits outside this list. Bookmarks and open cards stay in place.");
-        submit("Clear history",async()=>{await P.history.clear();await reload();});
-      }));
+    if(key==="History"&&!scope){
+      add("reset","Clear recent data across all containers…",()=>Sanitizer.showUI(window));
+      add("clear","Clear all history…",clearHistory);
     }else if(key==="Downloads"){
       const resumable=d=>!blocked(d)&&d.stopped&&d.canceled&&!d.succeeded&&!d.error&&(d.hasPartialData||paused.has(d));
       const batch=async(test,fn)=>Promise.all((await list.getAll()).filter(test).map(fn));
@@ -1354,15 +1423,22 @@ m.library={navigate,get handlesDownloads(){return !initializing;},sendLink,notif
     options.eventDetail={kivoFlow:result.f.id};options.userContextId=result.context;
   }
 };
-libraryReady.then(s=>state=s).catch(failure);
+changeScope();
+libraryReady.then(s=>{profile=s;state=libraryFor(s,scope);}).catch(failure);
 gBrowser.tabContainer.addEventListener("TabSelect",()=>{
+  if(changeScope()&&active){
+    draw();
+    reload().catch(failure);
+  }
   if(m.keepingView)return;
   resetViews();
   if(active){originTab=gBrowser.selectedTab;pastViews.push(null);}
   minimize();
 });
 Services.obs.addObserver(schedule,"kivo-library-changed");
-window.addEventListener("unload",()=>{close();list?.removeView(observer);Services.obs.removeObserver(schedule,"kivo-library-changed");},{once:true});
+const historyChanged=()=>{if(scope&&section==="History")schedule();};
+Services.obs.addObserver(historyChanged,"kivo-container-history-changed");
+window.addEventListener("unload",()=>{close();list?.removeView(observer);Services.obs.removeObserver(schedule,"kivo-library-changed");Services.obs.removeObserver(historyChanged,"kivo-container-history-changed");},{once:true});
 window.addEventListener("keydown",e=>{
   if(m.ready&&!e.isComposing&&e.altKey&&!e.ctrlKey&&!e.shiftKey&&!e.metaKey&&
       (e.key==="ArrowLeft"||e.key==="ArrowRight")&&navigate(e.key==="ArrowLeft"?-1:1)){
@@ -1389,7 +1465,7 @@ window.addEventListener("keydown",e=>{
     e.preventDefault();e.stopImmediatePropagation();
     const url=spec(gBrowser.selectedTab);
     if(!url)return editBookmark();
-    P.bookmarks.fetch({url}).then(x=>editBookmark(x?{...x,url}:null)).catch(failure);
+    bookmarkCard(gBrowser.selectedTab);
   }else if(active&&e.key==="Escape"){
     e.preventDefault();e.stopImmediatePropagation();
     if(expanded)minimize();else{close();m.refreshSidebar();}

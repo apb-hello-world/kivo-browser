@@ -61,7 +61,7 @@
   const folders=()=>m.flows.flatMap(read);
   const endpoint=t=>parent(t)?"g:"+t.id:key(t);
   function linkOwner(a,b){
-    if(!a||!b||a===b)return null;
+    if(!a||!b||a===b||a.space===m.activeSpace()||b.space===m.activeSpace())return null;
     if(!parent(a))return parent(b)?linkOwner(b,a):null;
     if(parent(b)&&a.id>b.id)return linkOwner(b,a);
     if(!parent(b)&&groupOf(b)===a)return null;
@@ -176,7 +176,7 @@
     // A membership change already refreshes the sidebar via CardFlowsChanged.
     m.save();m.redrawBoard();
   }
-  function change(label,flows,fn,relocate=[],destination=null,layout=[]){
+  function change(label,flows,fn,relocate=[],destination=null,layout=[],pins){
     const space=m.activeSpace(),before=flows.map(f=>structuredClone(read(f)));
     const moved=relocate.filter(b=>flowOf(b.t)!==destination).map(({t,item})=>{
       const f=flowOf(t),pages=item?[]:m.members(t);
@@ -192,7 +192,8 @@
     }
     const prior=layout.length?all().filter(b=>layout.some(c=>c.t===b.t)):[];
     fn();
-    const positioned=layout.length&&m.moveBoxes(layout);
+    const priorPins=pins&&{x:space.quickAccess.x,y:space.quickAccess.y};
+    const positioned=layout.length&&m.moveBoxes(layout,pins);
     if(moved.some(b=>b.item))m.canvasItems.change();
     refresh();
     // View changes between an edit and Undo do not invalidate the edit.
@@ -204,7 +205,8 @@
         (item?!m.noteBoxes().includes(t):m.members(t).length!==pages.length||pages.some((p,i)=>p!==m.members(t)[i]))))return false;
       if(positioned){
         const board=all();
-        if(!layout.every(c=>board.some(b=>b.t===c.t&&b.x===c.x&&b.y===c.y))||!m.moveBoxes(prior))return false;
+        if(pins&&(space.quickAccess?.x!==pins.x||space.quickAccess.y!==pins.y))return false;
+        if(!layout.every(c=>board.some(b=>b.t===c.t&&b.x===c.x&&b.y===c.y))||!m.moveBoxes(prior,priorPins))return false;
       }
       for(const {t,item,f,index} of moved.sort((a,b)=>a.index-b.index)){
         if(item)t.flow=f.unassigned?null:f.id;
@@ -402,7 +404,7 @@
     add("note","New note",()=>{
       const list=boxes(g),r=list.length&&frame(list,false);
       const n=m.newNote(r?{x:r.x+24,y:r.y+r.h+8}:null,null,f,{floating:true});
-      g.ids.push(key(n));g.fold=g.side=false;refresh();m.jumpNote(n);m.editNote(n);
+      g.ids.push(key(n));g.side=false;refresh();m.jumpNote(n);m.editNote(n);
     });
     add("route","Move group to flow\u2026",()=>{
       const picker=choices("cg-destinations",anchor,"Move group and cards to");
@@ -434,12 +436,14 @@
     move(list.map((b,i)=>({...b,x:r.x+24+i%cols*w,y:r.y+68+Math.floor(i/cols)*h})));
     fit(g);
   }
-  function move(changes){
+  function move(changes,pins){
     const before=all().filter(b=>changes.some(c=>c.t===b.t)),space=m.activeSpace();
-    if(!m.moveBoxes(changes))return;
+    const priorPins=pins&&{x:space.quickAccess.x,y:space.quickAccess.y};
+    if(!m.moveBoxes(changes,pins))return;
     m.offerUndo("move-group",()=>"Group layout changed",[{name:"Group layout",restore(){
       if(space!==m.activeSpace()||changes.some(c=>!all().some(b=>b.t===c.t&&c.x===b.x&&c.y===b.y)))return false;
-      return m.moveBoxes(before);
+      if(pins&&(space.quickAccess?.x!==pins.x||space.quickAccess.y!==pins.y))return false;
+      return m.moveBoxes(before,priorPins);
     }}]);
   }
   // A projection only. Keep the complete board for storage, Float and recovery.
@@ -682,12 +686,15 @@
   }
   function dragStart(e,g,node=nodes.get(g),card=null){
     if(!node||e.button||e.altKey||(!card&&e.target.closest("button,.cg-list,[data-full]"))||focus||drag)return;
-    if(e.shiftKey&&!g.space){
+    if(e.shiftKey){
       e.stopPropagation();e.preventDefault();m.selectFolder(g);return;
     }
     const picked=m.itemPicked(g);
     const groups=picked?frames.map(r=>r.g).filter(m.itemPicked):[g];
-    const list=g.space?[]:groups.flatMap(v=>boxes(v)).concat(picked?m.cardSelection():[]);
+    const folders=groups.filter(v=>!v.space);
+    const pin=frames.find(r=>r.g.space&&groups.includes(r.g));
+    // Pinned is a shortcut surface. Its tabs have independent positions.
+    const list=folders.flatMap(v=>boxes(v)).concat(picked?m.cardSelection():[]);
     if((!list.length&&!g.space)||list.some(b=>b.locked))return;
     e.stopPropagation();e.preventDefault();
     const view=m.camera(),z=view.zoom;
@@ -721,18 +728,19 @@
       node.removeEventListener("pointerup",end);
       node.removeEventListener("lostpointercapture",end);
       for(const n of elements)n.style.removeProperty("translate");
-      if(event.type==="pointerup"&&g.space){
+      if(event.type==="pointerup"&&g.space&&!list.length){
         const {x,y}=d.anchor;
         if(dx||dy)savePins(g.space,{x:x+dx,y:y+dy});
         else if(!node.hasAttribute("data-detail"))managePins();
         return;
       }
-      if(event.type==="pointerup"&&parent(g)&&(dx||dy)){
+      if(event.type==="pointerup"&&(parent(g)||g.space===m.activeSpace())&&(dx||dy)){
+        const pins=pin&&{x:pin.x+dx,y:pin.y+dy};
         const moved=list.map(b=>({...b,x:b.x+dx,y:b.y+dy}));
-        if(groups.some(v=>v.area))change("Group moved",[...new Set(groups.map(parent))],()=>{
-          for(const v of groups)if(v.area)v.area={...v.area,x:v.area.x+dx,y:v.area.y+dy};
-        },[],null,moved);
-        else move(moved);
+        if(folders.some(v=>v.area))change("Group moved",[...new Set(folders.map(parent))],()=>{
+          for(const v of folders)if(v.area)v.area={...v.area,x:v.area.x+dx,y:v.area.y+dy};
+        },[],null,moved,pins);
+        else move(moved,pins);
       }
       m.redrawBoard();
     }
@@ -1016,7 +1024,7 @@
       for(const t of members){
         if(t.localName)render(t,body);
         else{
-          const n=action(body,"",()=>{if(folded(g)){g.fold=false;m.savePositions();}m.jumpNote(t);},"cg-note");
+          const n=action(body,"",()=>m.jumpNote(t),"cg-note");
           m.canvasItems.noteIcon(n,t);el(n,"span",m.noteTitle(t));
           n.noteItem=t;
           m.wireSidebarDrag(n,t);
@@ -1114,7 +1122,12 @@
   function reveal(t){
     const g=groupOf(t);
     if(focus&&focus.g!==g)leave(false);
-    if(g&&folded(g)&&!focus){g.fold=false;m.savePositions();m.redrawBoard();}
+    // Member navigation must respect the same clearance as the expand button.
+    // Keep the saved stack compact while the member is temporarily in focus.
+    if(g&&folded(g)&&!focus){
+      if(crowded(g))fit(g,true,true);
+      else saveFold(g,false);
+    }
   }
   function fitFlow(flow){
     const board=all().filter(b=>flowOf(b.t)===flow);

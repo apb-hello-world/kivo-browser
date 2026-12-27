@@ -98,7 +98,7 @@
 #pins-sidebar .cg-row .cg-name {padding-inline:0 5px;}
 #pins-sidebar .cg-row .cg-name span {padding-left:2px;}
 #pins-sidebar .cg-name {flex:1;font-weight:600;}
-#pins-sidebar .cg-note {width:100%;color:var(--card-text);gap:8px;}
+#pins-sidebar .cg-note {width:100%;color:var(--cg);gap:8px;}
 .cg-children {border-left:1px solid color-mix(in srgb,var(--cg) 55%,transparent);margin-left:15px;padding-left:6px;}
 .cg-folder[data-drop],.cg-row[data-drop],.cg-frame[data-drop] {outline:2px solid var(--cg);background:color-mix(in srgb,var(--cg) 12%,transparent);}
 .cg-menu.card-popup {overflow:auto;}

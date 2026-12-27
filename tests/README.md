@@ -196,10 +196,10 @@ Use a fresh shell for desktop tests. `python tests/smoke.py` visits public sites
 | Change | Relevant scripts |
 | --- | --- |
 | Library | `library_test.py`, `library_actions_test.py`, `library_navigation_test.py` |
-| Sync and recovery | `sync_test.py`, `sync_race_test.py`, `sync_stress_test.py`, `sync_trust_test.py`, `vault_backup_test.py` |
-| Sync review | `sync_guided_test.py`, `sync_conflict_test.py`, `library_sync_test.py`, `sync_options_test.py` |
+| Sync and recovery | `sync_test.py`, `container_sync_test.py`, `sync_race_test.py`, `sync_stress_test.py`, `sync_trust_test.py`, `vault_backup_test.py` |
+| Sync review | `sync_guided_test.py`, `sync_conflict_test.py`, `sync_workspace_removal_test.py`, `library_sync_test.py`, `sync_options_test.py` |
 | Window startup and styles | `storage_test.py` (includes private windows), `card_groups_test.py`, `sidebar_activity_test.py`, `canvas_shortcuts_test.py` |
-| Settings and onboarding | `backup_dialog_test.py`, `new_tab_test.py`, `default_flow_test.py`, `startup_screen_test.py` |
+| Settings and onboarding | `onboarding_test.py`, `backup_dialog_test.py`, `new_tab_test.py`, `default_flow_test.py`, `startup_screen_test.py` |
 | MCP | `mcp_test.py` and the [plugin reconnect instructions](../codex-marketplace/README.md) |
 
 Check script arguments before running migration, cloud or update tests. Use disposable vaults and staged copies. The Mac packaging step flattens a subset of the tests beside the app so remote commands use the bare filenames.

@@ -33,6 +33,59 @@ try {
     if (!$source.Contains($anchor)) {throw "Upstream hook changed in $path"}
     [IO.File]::WriteAllText($full,$source.Replace($anchor,$line + "`n" + $anchor))
   }
+  # Disable global visits before the browser is attached, including restore
+  # and background tabs. Keep session Back/Forward history enabled.
+  Add-FlyHook 'browser/components/tabbrowser/Tabbrowser.sys.mjs' '      b.setAttribute("usercontextid", String(userContextId));' '      if (Number(userContextId) > 0) b.setAttribute("disableglobalhistory", "true");'
+  Add-FlyHook 'browser/components/tabbrowser/Tabbrowser.sys.mjs' '      // We need to clear the typed value' '      if (!isErrorPage && !(aFlags & Ci.nsIWebProgressListener.LOCATION_CHANGE_SESSION_STORE) &&
+          Number(this._browser.getAttribute("usercontextid")) > 0) {
+        ChromeUtils.importESModule("chrome://browser/content/LibraryStore.sys.mjs")
+          .recordVisit(this._browser, aLocation).catch(console.error);
+      }'
+  Add-FlyHook 'browser/components/tabbrowser/Tabbrowser.sys.mjs' '      let titleChanged = this.setTabTitle(tab);' '      if (tab.userContextId) {
+        ChromeUtils.importESModule("chrome://browser/content/LibraryStore.sys.mjs")
+          .recordVisit(browser, browser.currentURI, true).catch(console.error);
+      }'
+  # The default Places providers include profile-wide adaptive history,
+  # keywords and top sites. Only use local container results in named tabs.
+  # Both Places SQL queries join the open-tabs table across all identities.
+  # Default and private queries must never pick up a named tab as a visit.
+  Add-FlyHook 'browser/components/urlbar/UrlbarProviderPlaces.sys.mjs' '            AND (t.userContextId = :userContextId OR (t.userContextId <> -1 AND :userContextId IS NULL))' '            AND t.userContextId <= 0'
+  Add-FlyHook 'browser/components/urlbar/UrlbarProviderPlaces.sys.mjs' '     AND AUTOCOMPLETE_MATCH(:searchString, t.url, t.url, NULL,' '     AND t.userContextId <= 0 AND t.open_count > 0'
+  Add-FlyHook 'browser/components/urlbar/UrlbarProvidersManager.sys.mjs' '    queryContext.canceled = false;' '    if (queryContext.userContextId > 0 && !queryContext.isPrivate) {
+      providers = providers.filter(p => ["UrlbarProviderHeuristicFallback", "UrlbarProviderPlaces",
+        "UrlbarProviderAliasEngines", "UrlbarProviderCalculator", "UrlbarProviderAboutPages"].includes(p.name));
+    }'
+  Add-FlyHook 'browser/components/urlbar/UrlbarProviderPlaces.sys.mjs' '    let instance = this.queryInstance;' '    if (queryContext.userContextId > 0 && !queryContext.isPrivate) {
+      const token = this.queryInstance;
+      const { RESULT_TYPE, RESULT_SOURCE } = lazy.UrlbarShared;
+      const library = ChromeUtils.importESModule("chrome://browser/content/LibraryStore.sys.mjs");
+      return library.searchContainer(queryContext.userContextId, queryContext.trimmedSearchString,
+        queryContext.maxResults, {
+          books: queryContext.sources.includes(RESULT_SOURCE.BOOKMARKS),
+          history: queryContext.sources.includes(RESULT_SOURCE.HISTORY)
+        }).then(rows => {
+          if (queryContext.canceled || token !== this.queryInstance) return;
+          for (const {url, title, bookmarked} of rows) {
+            addCallback(this, new lazy.UrlbarResult({type: RESULT_TYPE.URL,
+              source: bookmarked ? RESULT_SOURCE.BOOKMARKS : RESULT_SOURCE.HISTORY,
+              payload: {url, title}}));
+          }
+        });
+    }'
+  Add-FlyHook 'browser/components/urlbar/UrlbarProviderPlaces.sys.mjs' '    if (details.selType == "dismiss") {' '    if (queryContext.userContextId > 0 && !queryContext.isPrivate) {
+      if (details.selType == "dismiss" && result.source === lazy.UrlbarShared.RESULT_SOURCE.HISTORY) {
+        ChromeUtils.importESModule("chrome://browser/content/LibraryStore.sys.mjs")
+          .removeVisits(queryContext.userContextId, [result.payload.url]).catch(console.error);
+        controller.removeResult(result);
+      }
+      return;
+    }'
+  Add-FlyHook 'browser/components/urlbar/UrlbarParentController.sys.mjs' '    let promise = whenReady' '    if (this.browserWindow.gBrowser?.selectedTab?.userContextId) return;'
+  Add-FlyHook 'browser/components/urlbar/UrlbarParentController.sys.mjs' '      lazy.UrlbarUtils.addToUrlbarHistory(url, this.browserWindow);' '      if (!Number(browser.getAttribute("usercontextid")) && !params.userContextId)'
+  # Firefox's profile-wide sanitizer also runs on shutdown. Kivo's own
+  # container Clear history button deliberately doesn't use this path.
+  Add-FlyHook 'browser/modules/Sanitizer.sys.mjs' '        progress.step = "clearing browsing history";' '        await ChromeUtils.importESModule("chrome://browser/content/LibraryStore.sys.mjs")
+          .sanitizeContainerHistory(range).catch(console.error);'
   # Register before the first browser window. Glean can retry a report
   # queued by an earlier version before any window loads.
   Add-FlyHook 'browser/components/BrowserGlue.sys.mjs' '    let os = Services.obs;' '    if (Services.appinfo.name === "Kivo") {
@@ -91,7 +144,7 @@ try {
     Copy-KivoAsset $file
     Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' "        content/browser/$file (content/$file)"
   }
-  foreach ($actor in "CardInputChild.sys.mjs","CardInputParent.sys.mjs","KivoStore.sys.mjs","NoteHistory.sys.mjs","SyncMerge.sys.mjs","LibrarySync.sys.mjs","kivo-storage.js","kivo-backup.js","files.js","sync-options.js","cloud-devices.js","vault-backups.js","opaque-worker.js","cloud-account.js","sync-review.js","kivo-sync.js") {
+  foreach ($actor in "CardInputChild.sys.mjs","CardInputParent.sys.mjs","KivoStore.sys.mjs","NoteHistory.sys.mjs","SyncMerge.sys.mjs","ContainerSync.sys.mjs","LibrarySync.sys.mjs","kivo-storage.js","kivo-backup.js","files.js","sync-options.js","cloud-devices.js","vault-backups.js","opaque-worker.js","cloud-account.js","sync-review.js","kivo-sync.js") {
     Copy-KivoAsset $actor
     Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' "        content/browser/$actor (content/$actor)"
   }

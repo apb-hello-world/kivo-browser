@@ -134,6 +134,7 @@ article.insert {border-left:4px solid var(--mint)}
 .exercise .controls {gap:9px}
 .exercise .shortcut {font-size:14px;color:#b4c2db}
 .exercise .status {min-height:22px;margin-top:6px}
+.exercise:has([data-step="pan"]) .status {min-height:3em;color:var(--mint)}
 .exercise nav {margin-top:12px}
 .lesson {width:100%;display:grid;grid-template-columns:21px 5.9em 1fr;gap:9px;font-size:14px;color:#adbbd2;align-items:baseline}
 .lesson i {width:21px;height:21px;text-align:center;border-radius:50%;font:600 12px/21px system-ui}
