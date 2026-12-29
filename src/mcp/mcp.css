@@ -86,9 +86,9 @@ section#mcp-request.mc-dialog:has(.mc-routine){max-height:calc(100vh - 84px)}
   & [role=alert]{color:#ffb8a0;display:block}
   &>.mc-primary{width:100%;margin-top:10px}
 }
-#flow-dock #mcp-indicator:not([hidden]){width:auto;padding:0 10px;border:1px solid #7af2db80;background:#163f41;color:#92fbe6;font:600 12px system-ui}
-#flow-dock #mcp-indicator[hidden]{display:none!important}
-#flow-dock #mcp-indicator[data-working],#pins-sidebar [data-agent-working],.card-strip[data-agent-working]{
+:is(#flow-dock,#kivo-lead) #mcp-indicator:not([hidden]){width:auto;padding:0 10px;border:1px solid #7af2db80;background:#163f41;color:#92fbe6;font:600 12px system-ui}
+:is(#flow-dock,#kivo-lead) #mcp-indicator[hidden]{display:none!important}
+:is(#flow-dock,#kivo-lead) #mcp-indicator[data-working],#pins-sidebar [data-agent-working],.card-strip[data-agent-working]{
   box-shadow:inset 0 0 0 2px var(--card-accent,#7af2db);
 }
 #settings-mcp .mc-live[hidden]{display:none}

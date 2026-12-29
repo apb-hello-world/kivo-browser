@@ -1,5 +1,6 @@
 #kivo-start,#start-picker {
-  font:14px system-ui;color:#ebf2ff;--mint:#7af2db;--line:#ffffff1c;color-scheme:dark;
+  font:14px system-ui;color:#ebf2ff;--mint:var(--card-text);--line:#ffffff1c;color-scheme:dark;
+  & button:focus-visible {outline:2px solid var(--card-text);outline-offset:2px;}
   & * {box-sizing:border-box}
   & button {appearance:none;color:inherit;background:#ffffff09;font:inherit;cursor:pointer;
     border:1px solid var(--line);border-radius:10px;padding:10px 14px;min-width:0;margin:0;}
@@ -18,7 +19,7 @@
   & .nt-grid {grid-template-columns:1fr 1fr;margin:16px 0}
   & .nt-grid button {text-align:left}
   & .nt-grid button:last-child {grid-column:1/-1}
-  & button[aria-pressed=true] {border-color:var(--mint);color:var(--mint);background:#7af2db10}
+  & button[aria-pressed=true] {border-color:var(--mint);color:var(--mint);background:color-mix(in srgb,var(--mint) 8%,transparent)}
   & small {display:block;margin-top:4px}
   & label.nt-row {font-size:14px;margin:10px 0}
   & label span:last-child {width:50px;text-align:right}
@@ -35,26 +36,32 @@
 }
 #kivo-start:not([hidden]){
   position:absolute;inset:44px 0 0;z-index:3;display:flex;overflow:auto;isolation:isolate;
-  background:radial-gradient(ellipse at 50% 10%,#172b43,transparent 68%),#0b1220;
+  container:kivo-start / inline-size;
+  background:radial-gradient(ellipse at 50% 10%,color-mix(in srgb,var(--card-accent) 9%,#172339),transparent 68%),#0b1220;
   &.focus,&.palette {background:rgba(6,11,22,var(--nt-dim));backdrop-filter:blur(var(--nt-blur))}
   & .nt-wave {position:absolute;inset:0;width:100%;height:100%;z-index:-1;fill:none;stroke:var(--mint);mask-image:linear-gradient(105deg,#000,#0004,#000)}
-  & .nt-body {width:min(740px,92%);margin:auto;padding:32px 0}
+  & .nt-body {width:min(752px,92%);min-width:0;margin:auto;padding:44px 0 64px}
   & .nt-brand {display:flex;align-items:center;justify-content:center;gap:14px;font-size:44px;letter-spacing:-2px;margin-bottom:30px}
   & .nt-brand img {width:54px;height:54px}
+  & .nt-brand strong {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   &.palette .nt-body {border:1px solid #415372;background:#162236;border-radius:18px;padding:20px;box-shadow:0 18px 56px #0006}
   &.palette .nt-brand {font-size:16px;letter-spacing:0;margin-bottom:16px;justify-content:start}
   &.palette .nt-brand img {width:22px;height:22px}
   &.palette small {margin-left:auto}
   & .nt-line {display:flex;align-items:center;gap:8px;padding:10px;background:#1c2a40;border:1px solid #647d89;box-shadow:0 12px 42px #0004;border-radius:17px}
-  &[editing] .nt-line {border-color:var(--mint);box-shadow:0 12px 42px #0004,0 0 0 4px #7af2db14}
+  &[editing] .nt-line {border-color:var(--mint);box-shadow:0 12px 42px #0005,0 0 0 4px color-mix(in srgb,var(--mint) 10%,transparent)}
   & .nt-slot {flex:1;text-align:left;font-size:16px;background:none;border:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:text;color:#b4c3d8;height:42px}
   &[editing] .nt-slot {visibility:hidden}
-  & #card-destination {display:block;padding-right:30px;max-width:31%;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;color:var(--mint);font-weight:600}
+  & #card-destination {display:block;padding:9px 30px 9px 12px;max-width:33%;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;color:var(--card-text);font-weight:600;
+    background:color-mix(in srgb,var(--card-accent) 9%,transparent);border-color:color-mix(in srgb,var(--card-text) 22%,transparent)}
+  & #card-destination:is(:hover,[aria-expanded=true]) {background:color-mix(in srgb,var(--card-accent) 18%,#1c2a40);border-color:var(--card-text)}
+  & #card-destination::before {content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;background:var(--card-accent);box-shadow:0 0 0 1px #ffffff38}
   & .nt-go {display:grid;place-items:center;flex:none;background:var(--mint);color:#14263a;padding:0;width:40px;height:40px}
   & .nt-go svg:not(.nt-wave) {width:22px;height:22px;stroke:currentColor;stroke-width:2.2;pointer-events:none}
   & .nt-go:hover {filter:brightness(1.1)}
-  & .nt-quick {display:flex;gap:12px;flex-wrap:wrap;justify-content:center;margin-top:22px}
-  & .nt-quick button {display:flex;align-items:center;gap:9px}
+  & .nt-quick {display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:22px}
+  & .nt-quick button {display:flex;align-items:center;justify-content:center;gap:8px;background:#172338e6;padding:10px 13px}
+  & .nt-quick button:hover {background:#25354c;border-color:color-mix(in srgb,var(--mint) 38%,transparent)}
   & svg:not(.nt-wave) {width:17px;height:17px;fill:none;stroke:var(--mint);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
   & .nt-edit {position:absolute;bottom:14px;right:14px;padding:10px;display:flex}
   & .nt-hint {display:block;text-align:center;position:absolute;left:0;right:0;margin-top:18px}
@@ -84,12 +91,34 @@
 :root[card-flows] #urlbar-container[data-start]:focus-within {
   background:transparent!important;box-shadow:none!important;
   & #urlbar {--urlbar-background-border-focused:none;--urlbar-background-color-focus:#1c2a40;--urlbar-border-radius:9px;--urlbar-background-border-radius:9px}
-  & #urlbar-input {font-size:16px;caret-color:#7af2db;color:#ebf2ff}
+  & #urlbar-input {font-size:16px;caret-color:var(--card-text);color:#ebf2ff}
   & #urlbar-input::placeholder {color:#b4c3d8;opacity:1}
   & #urlbar:not([open]) .urlbar-background {outline:0!important;box-shadow:none!important;background:#1c2a40!important}
 }
-#card-destinations:popover-open {border-radius:14px;overflow:auto}
+/* The sidebar can leave much less space than the window width suggests. */
+@container kivo-start (max-width: 560px) {
+  #kivo-start:not([hidden]) {
+    & .nt-brand {font-size:32px;gap:9px;margin-bottom:20px}
+    & .nt-brand img {width:38px;height:38px}
+    & .nt-quick {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-width:320px;margin:16px auto 0}
+    & .nt-quick button {font-size:13px;padding:9px 4px;gap:6px}
+    &:not(.palette) .nt-line {display:grid;grid-template-columns:minmax(0,1fr) 40px;gap:6px;padding:8px}
+    &:not(.palette) .nt-slot {grid-column:1/-1;width:100%}
+    &:not(.palette) #card-destination {max-width:100%;justify-self:start}
+    &.palette .nt-body {padding:12px}
+    &.palette .nt-brand small {display:none}
+    &.palette #card-destination {margin-left:auto;max-width:54%}
+  }
+}
+@media (max-height: 460px) {
+  #kivo-start:not([hidden]) .nt-body {padding-block:16px 56px}
+  #kivo-start:not([hidden]).quiet .nt-brand {font-size:24px;margin-bottom:12px}
+  #kivo-start:not([hidden]).quiet .nt-brand img {width:32px;height:32px}
+}
+#card-destinations:popover-open {border-radius:14px;overflow:auto;max-height:min(65vh,var(--popup-room,65vh))}
+#card-destinations [role=status] {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+#card-destinations:popover-open button:is([data-highlight],:focus-visible) {outline:2px solid var(--card-text);outline-offset:-2px}
 #card-destinations:popover-open button {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px;border-radius:9px}
 #card-destinations small {color:#adbed4;white-space:nowrap}
-#card-destinations:popover-open button::before {content:"";width:8px;height:8px;background:var(--flow-color);border-radius:50%;flex:none}
+#card-destinations:popover-open button::before {content:"";width:8px;height:8px;background:var(--card-accent);border-radius:50%;flex:none;box-shadow:0 0 0 1px #ffffff38}
 #card-destinations:popover-open small {margin-left:auto}

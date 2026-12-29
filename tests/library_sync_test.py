@@ -3,6 +3,8 @@ import base64, json, os, tempfile, time
 from pathlib import Path
 from storage_test import browser, demo, run, wait
 
+demo.use_staged_runtime()
+
 def init(js):
     js("""window.q=s=>document.querySelector(s);
       window.B=ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs").PlacesUtils.bookmarks;
@@ -46,6 +48,9 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
             run(js,"""const x=await B.insert({parentGuid:B.unfiledGuid,title:'Example',url});
               window.localGuid=x.guid;""")
         run(a,"""const state=await L.libraryReady;
+          const w=m.activeSpace(),f=m.current();
+          state.rules.push({workspace:w.id,flow:f.id,pattern:"*.example.invalid",aliases:["example.invalid","short.invalid"],enabled:true,context:-1},
+            {workspace:w.id,flow:f.id,pattern:"example.invalid",enabled:false,context:0});
           state.collections.push("Research");
           state.meta[localGuid]={groups:["Research"],tags:"interesting",note:"private note",later:true};
           state.saved.push({name:"Saved sample",pages:[{url,title:"Example",pin:true}]});
@@ -70,6 +75,8 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         assert run(b,"""const s=await L.libraryReady;
           return (await list()).length===2 && s.meta[localGuid]?.note==='private note' &&
             s.meta[localGuid].tags==='interesting' && s.meta[localGuid].later &&
+            s.rules.length===2 && s.rules[0].pattern==="*.example.invalid" && s.rules[0].context===-1 && s.rules[0].aliases.join() === "example.invalid,short.invalid" &&
+            !s.rules[1].enabled && s.rules[1].context===0 &&
             s.saved.some(x=>x.name==='Saved sample'&&x.pages[0].pin) &&
             (await B.fetch(nested))?.parentGuid===folder""")
         assert run(b,"""const snap=await IOUtils.readJSON((await m.database.snapshots())[0]);
@@ -88,13 +95,19 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         run(b,"""const s=await L.libraryReady;
           s.collections=['Reading'];s.collectionIds[0][0]='Reading';
           Object.assign(s.meta[localGuid],{groups:['Reading'],read:true,later:false});
+          s.rules.reverse();s.rules[0].enabled=true;s.rules[1].pattern="edited.invalid";s.rules[1].aliases=["short.invalid"];
           s.saved=[];L.saveLibrary();
           await B.update({guid:localGuid,title:'Edited',parentGuid:B.menuGuid,index:B.DEFAULT_INDEX});""")
         sync(b)
         sync(a)
         assert run(a,"""const s=await L.libraryReady,x=await B.fetch(localGuid);
           return x.title==='Edited' && x.parentGuid===B.menuGuid && s.meta[localGuid].read &&
-            !s.meta[localGuid].later && s.meta[localGuid].groups[0]==='Reading' && !s.saved.length""")
+            !s.meta[localGuid].later && s.meta[localGuid].groups[0]==='Reading' && !s.saved.length && s.rules[0].enabled && s.rules[1].pattern==='edited.invalid' && s.rules[1].aliases.join()==='short.invalid'""")
+        run(a,"const s=await L.libraryReady;s.rules.splice(1);L.saveLibrary()")
+        sync(a)
+        sync(b)
+        assert run(b,"const s=await L.libraryReady;return s.rules.length===1 && s.rules[0].pattern==='example.invalid'")
+        print("PASS routing order, toggle, edit and permanent removal")
         file=json.dumps(str(root/'export.kivo'))
         run(a,"await m.backup.exportFile("+file+",'temporary backup')")
         for js,note in [(a,"Desktop"),(b,"Laptop")]:

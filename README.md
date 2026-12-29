@@ -4,7 +4,7 @@ Kivo is a Firefox-based desktop browser. Read a page full screen, then zoom out 
 
 **[Try the interactive tour](https://kivo-browser.app/#tour)** · [Guides and FAQ](https://kivo-browser.app/help) · [Changelog](CHANGELOG.md)
 
-**[Beta 1.3](https://kivo-browser.app/download)** · Windows x64 and Apple silicon macOS. New profiles require an invitation code. [Join the waitlist](https://kivo-browser.app/) to request access.
+**[Download Kivo Beta](https://kivo-browser.app/download)** · Windows x64 and Apple silicon macOS. New profiles require an invitation code. [Join the waitlist](https://kivo-browser.app/) to request access.
 
 Beta 1.1 and later can update in Kivo. From Beta 1, quit Kivo and install the current beta over your existing copy. On Windows, choose the same installer type as before. Keep your existing profile.
 
@@ -19,7 +19,7 @@ Kivo uses a pinned Firefox revision and does not automatically pick up upstream 
 
 You can also [connect a local agent](https://kivo-browser.app/help#agent-approvals) over MCP. Choose which Flows it can use, review proposed edits together and pause the connection from the toolbar.
 
-**In development since Beta 1.3** — choose a default Flow per workspace and use containers to separate accounts, bookmarks and history. See [what follows you between devices](docs/sync.md#what-travels-between-devices) for the iPhone and iPad development preview.
+Choose a default Flow per workspace and use containers to separate accounts, bookmarks and history. In Beta 1.5, switch between **Flows**, **Page** and **Canvas** in the top toolbar. Use **Find on Canvas** to jump to a page, group, note or file. See [what follows you between devices](docs/sync.md#what-travels-between-devices) for the iPhone and iPad development preview.
 
 ## Getting started
 

@@ -24,14 +24,24 @@
   input.setAttribute("aria-expanded","true");
   action(header,"Esc",()=>dismiss(true),"palette-escape").title="Dismiss";
   const filters=el(box,"div",null,"palette-filters");
-  const scopes=["All","Cards","Commands"];
-  if (!privateWindow) scopes.push("Library");
-  for (const name of scopes) action(filters,name,()=>{
-    scope=name;
-    if (name!=="Commands") input.value=input.value.replace(/^\s*>\s*/,"");
-    input.focus();
-    refresh();
-  });
+  const normalScopes=["All","Cards","Commands"];
+  if (!privateWindow) normalScopes.push("Library");
+  let scopes,canvasSpace,canvasItems;
+  function configure(canvas){
+    scopes=canvas?["All","Cards","Groups","Notes","Files"]:normalScopes;
+    filters.replaceChildren();
+    for (const name of scopes) action(filters,name,()=>{
+      scope=name;
+      if (!canvas && name!=="Commands") input.value=input.value.replace(/^\s*>\s*/,"");
+      input.focus();
+      refresh();
+    });
+    box.toggleAttribute("data-canvas",canvas);
+    box.setAttribute("aria-label",canvas?"Find on Canvas":"Search and commands");
+    input.placeholder=canvas?"Find on Canvas":"Find a card or type > for commands";
+    input.setAttribute("aria-label",canvas?"Find on Canvas":"Search cards and commands");
+    hints.textContent=canvas?"↑ ↓  Navigate     Enter  Zoom to result":"Tab / Shift+Tab  Filter     ↑ ↓  Navigate     Enter  Open";
+  }
   const list=el(box,"div");
   list.id="palette-results";
   list.setAttribute("role","listbox");
@@ -43,7 +53,7 @@
   const footer=el(box,"div",null,"palette-footer");
   const count=el(footer,"span");
   count.setAttribute("role","status");
-  el(footer,"span","Tab / Shift+Tab  Filter     ↑ ↓  Navigate     Enter  Open");
+  const hints=el(footer,"span");
   let scope,entries=[],selected=0,timer,revision=0,prior,invoker,navigated=false;
   const open=()=>box.matches(":popover-open");
   const normalize=s=>s.normalize("NFKD").replace(/\p{M}/gu,"").toLowerCase();
@@ -62,22 +72,41 @@
       track=null;
       input.value="";
       list.replaceChildren();
-      invoker=null;
+      invoker=canvasSpace=canvasItems=null;
     }
   });
-  function show() {
-    if (open()) {input.focus();input.select();return;}
+  function show(anchor=null) {
+    if (open()) {
+      if(!!canvasSpace===!!anchor){input.focus();input.select();return;}
+      dismiss(false);
+    }
     if (!m.ready || document.fullscreenElement || gBrowser.tabpanels.querySelector("browser[tabDialogShowing]")) return;
     gURLBar.view.close();
-    prior=document.activeElement;
+    prior=anchor||document.activeElement;
     invoker=gBrowser.selectedTab;
     scope="All";
+    configure(!!anchor);
+    if(anchor){
+      canvasSpace=m.activeSpace();
+      canvasItems=canvasResults();
+    }
     m.diagnostics?.event("palette-open");
     box.showPopover();
+    if(anchor){
+      if(anchor.id==="kivo-canvas-find"){
+        anchor.setAttribute("aria-expanded","true");
+        box.addEventListener("beforetoggle",()=>anchor.setAttribute("aria-expanded","false"),{once:true});
+      }
+      m.placePopup(box,anchor,{fitSide:true});
+    }
     input.focus();
     refresh();
   }
-  m.openPalette=show;
+  m.openPalette=()=>show();
+  m.findOnCanvas=anchor=>show(anchor);
+  window.addEventListener("CardFlowsChanged",()=>{
+    if(canvasSpace && canvasSpace!==m.activeSpace())dismiss(false);
+  });
   window.addEventListener("keydown",e=>{
     if (m.shortcut(e)!=="search") return;
     e.preventDefault();e.stopImmediatePropagation();
@@ -105,6 +134,11 @@
       [fitted?"Restore card size":"Fit card to window",m.keyLabel("fit"),()=>m.toggleFit(),"maximize fullscreen"],
       ["Align selected card","100%",()=>m.focusCard(t),"focus zoom"],
       [m.isPinned(t)?"Unpin card":"Pin card","",()=>m.togglePin(t),"favorite"],
+      ...(document.documentElement.getAttribute("kivo-context")==="canvas"?
+        [["Find on Canvas","Current workspace",()=>{
+          const find=document.getElementById("kivo-canvas-find");
+          show(find?.clientWidth?find:document.getElementById("kivo-context"));
+        },"search locate jump"]]:[]),
       ["Auto-organize canvas","Arrange by flow",m.organize,"tidy grid layout reset"],
       ["Zoom to fit workspace","Show all visible cards",m.fitCanvas,"canvas zoom out"],
       ...(m.canUndoCanvas()?[["Undo last layout change","Canvas",m.undoCanvas,"restore positions"]]:[]),
@@ -133,6 +167,43 @@
       const detail=[space.name,flow.name,group?.name,m.context(t)?m.contextName(m.context(t)):null].filter(Boolean).join("  /  ");
       results.push({title:m.cardName(t)||address||"New card",address,site,detail,kind:"Card",tab:t,
         pin:m.isPinned(t),run:()=>jump(t)});
+    }
+    return results;
+  }
+  // Snapshot only searchable canvas metadata while open. Resolve positions
+  // afresh on activation so a sync or a resize cannot leave stale coordinates.
+  function canvasResults(){
+    const results=[],groups=new Set();
+    const pins=m.workspacePins();
+    if(pins.length)results.push({title:"Pinned",kind:"Group",icon:"pin",target:canvasSpace,
+      detail:pins.length+(pins.length===1?" shortcut":" shortcuts"),bucket:"Groups"});
+    function location(target,flow){
+      const group=m.cardGroups.groupOf(target);
+      if(group && !groups.has(group)){
+        groups.add(group);
+        results.push({title:group.name,kind:"Group",icon:"folder",target:group,bucket:"Groups",
+          detail:flow.name+(group.fold?"  /  Folded":""),color:group.color});
+      }
+      const pinned=target.localName && m.cardGroups.pinHidden(target);
+      return {detail:[flow?.name,pinned?"Pinned":group?.name].filter(Boolean).join("  /  "),
+        color:group?.color || (flow && m.flowAccent(flow))};
+    }
+    for(const {t} of m.board()){
+      const where=location(t,m.find(t));
+      const split=m.group(t);
+      if(split)results.push({...where,title:split.name,kind:"Split card",target:t,bucket:"Cards"});
+      for(const tab of m.members(t)){
+        const uri=tab.linkedBrowser?.currentURI;
+        const address=uri && ["http","https"].includes(uri.scheme)?uri.displaySpec:"";
+        results.push({...where,kind:"Card",bucket:"Cards",tab,target:tab,address,
+          site:address?uri.displayHostPort+uri.filePath.replace(/\/$/,""):"",
+          title:m.cardName(tab)||address||"New card",pin:m.isPinned(tab)});
+      }
+    }
+    for(const n of m.noteBoxes()){
+      results.push({...location(n,m.canvasItems.itemFlow(n)),title:m.noteTitle(n),target:n,
+        kind:n.asset?"File":"Note",bucket:n.asset?"Files":"Notes",icon:n.asset?"download":"note",
+        aliases:normalize(n.asset?.name||n.body||"")});
     }
     return results;
   }
@@ -232,14 +303,16 @@
       row.onmousedown=e=>e.preventDefault();
       row.onclick=()=>execute(item);
       const icon=el(row,"span",null,"result-icon");
-      if (item.kind==="Note") icon.textContent="¶";
+      if(item.color)row.style.setProperty("--result-accent",item.color);
+      if (item.icon && m.library) m.library.icon(icon,item.icon);
+      else if (item.kind==="Note") icon.textContent="¶";
       else if (item.kind==="Split card") icon.textContent="◫";
       else if (item.tab) {
         const image=el(icon,"img");
         image.alt="";
         image.src=item.tab.getAttribute("image")||"chrome://global/skin/icons/defaultFavicon.svg";
       } else if(item.kind==="Command")icon.classList.add("command-icon");
-      else icon.textContent=({Setting:"\u2699",Bookmark:"☆",History:"↶",Web:"↗"})[item.kind];
+      else icon.textContent=({Setting:"\u2699",Bookmark:"☆",History:"↶",Web:"↗",Group:"▤",File:"▧"})[item.kind];
       const text=el(row,"div",null,"result-text");
       el(text,"strong",item.title);
       const line=el(text,"small",item.detail);
@@ -278,6 +351,12 @@
     navigated=false;
     const version=++revision;
     const text=input.value.trim();
+    if(canvasSpace){
+      if(canvasSpace!==m.activeSpace())return dismiss(false);
+      for(const b of filters.children)b.setAttribute("aria-pressed",String(b.textContent===scope));
+      render(matches(scope==="All"?canvasItems:canvasItems.filter(item=>item.bucket===scope),normalize(text)));
+      return;
+    }
     const mode=text.startsWith(">")?"Commands":scope;
     const query=(text.startsWith(">")?text.slice(1):text).trim();
     for (const b of filters.children) b.setAttribute("aria-pressed",String(b.textContent===mode));
@@ -304,6 +383,12 @@
   }
   async function execute(item) {
     if (!item || !open()) return;
+    if(canvasSpace){
+      if(canvasSpace!==m.activeSpace())return dismiss(false);
+      if(m.cardGroups.locate(item.target))dismiss(true);
+      else {canvasItems=canvasResults();refresh();count.textContent="Item no longer on this canvas";}
+      return;
+    }
     if (item.tab && (!item.tab.isConnected || item.tab.closing)) {refresh();return;}
     m.diagnostics?.event("palette-select-"+item.kind.toLowerCase());
     dismiss(false);
@@ -316,7 +401,7 @@
     if (e.isComposing) return;
     if (e.key==="Escape") dismiss(true);
     else if (e.key==="Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) {
-      const mode=input.value.trimStart().startsWith(">")?"Commands":scope;
+      const mode=!canvasSpace && input.value.trimStart().startsWith(">")?"Commands":scope;
       filters.children[(scopes.indexOf(mode)+(e.shiftKey?-1:1)+scopes.length)%scopes.length].click();
     }
     else if (e.key==="ArrowDown" || e.key==="ArrowUp") {
@@ -324,7 +409,7 @@
       choose(selected+(e.key==="ArrowDown"?1:-1));
     }
     else if (e.key==="Enter" && e.target===input) {
-      if (e.ctrlKey && input.value.trim()) {
+      if (!canvasSpace && e.ctrlKey && input.value.trim()) {
         const q=input.value.trim();
         execute({run:()=>searchWeb(q)});
       } else execute(entries[selected]);

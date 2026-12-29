@@ -349,3 +349,11 @@
 .file-choice button:hover,.file-choice button:focus-visible {background:#293b55;border-color:var(--card-accent,#77ecda);}
 .file-choice small {display:block;color:#c4d1e4;font:12px/1.45 system-ui;margin-top:3px;}
 .file-choice .cancel {width:auto;margin:14px 0 0 auto;padding:8px 14px;}
+
+.canvas-file header .file-size,.file-symbol .file-size {font-size:12px;white-space:nowrap;opacity:.8;}
+.file-dialog.file-info {width:min(460px,90vw);height:auto;overflow:auto;}
+.file-info dl {display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px 20px;margin:20px;user-select:text;}
+.file-info dt {opacity:.72;}
+.file-info dd {margin:0;overflow-wrap:anywhere;}
+
+.file-thumb .file-size,.canvas-file:has(.file-content .file-symbol) header .file-size {display:none;}

@@ -7,7 +7,34 @@
   const enums={"navigation.behavior":["Always open","Shortcut","Auto-hide"],"navigation.side":["Left","Right"]};
   const jsonPrefs=["settings.v1","frameTheme","fly.appearance"];
   const names=[...values,...Object.keys(enums),...jsonPrefs];
+  // Use independent clocks for colors. Never expose the desktop settings
+  // JSON (which includes keyboard bindings) as a mobile preference.
+  const colors={
+    themeAccent:["settings.v1","accent","#7AF2DB"],
+    themeCanvas:["settings.v1","surface","#080E1A"],
+    themeChrome:["frameTheme","base","#121B2E"]
+  };
+  const engines=["Google","Bing","DuckDuckGo"];
+  const syncAppearance=()=>syncPrefs() && p.getBoolPref(key+"appearance",true);
+  const appearanceKey=name=>jsonPrefs.includes(name)||Object.hasOwn(colors,name);
+  const hex=v=>typeof v==="string" && /^#[0-9a-f]{6}$/i.test(v);
+  function object(raw){
+    try { const value=JSON.parse(raw); if(value && typeof value==="object" && !Array.isArray(value))return value; } catch {}
+    return {};
+  }
+  function engineName(engine){
+    return engine?.loadPath?.startsWith("[app]") && engines.includes(engine.name)?engine.name:null;
+  }
+  async function search(){
+    if(!syncPrefs())return null;
+    try {
+      const {SearchService}=ChromeUtils.importESModule("moz-src:///toolkit/components/search/SearchService.sys.mjs");
+      return engineName(await SearchService.getDefault());
+    } catch { return null; }
+  }
   function valid(k,v){
+    if(k==="searchEngine")return engines.includes(v);
+    if(Object.hasOwn(colors,k))return hex(v);
     if(v===null) return true;
     if(values.has(k)) return typeof v==="boolean";
     if(enums[k]) return enums[k].includes(v);
@@ -22,37 +49,77 @@
   const fxBooks=()=>!!p.getStringPref("services.sync.username","") &&
     p.getBoolPref("services.sync.engine.bookmarks",true);
   const booksEnabled=()=>!fxBooks()&&p.getStringPref(key+"library","off")==="kivo";
-  let books,bookInfo,manageBooks;
-  function preferences(state,prior,replicas,device){
+  const canHistory=()=>p.getBoolPref("places.history.enabled",true)&&
+    !(p.getStringPref("services.sync.username","")&&p.getBoolPref("services.sync.engine.history",true));
+  // Existing Kivo Library profiles inherit the default once. Keep a later
+  // provider change independent of the bookmark switch.
+  const historyEnabled=()=>canHistory()&&p.getBoolPref(key+"history",booksEnabled());
+  let books,bookInfo,manageBooks,visits,historyInfo;
+  function preferences(state,prior,replicas,device,engine){
     if(!syncPrefs()) return null;
     const result={};
-    for(const name of names){
+    for(const name of [...names,...Object.keys(colors),"searchEngine"]){
+      if(!syncAppearance() && appearanceKey(name))continue;
+      if(name==="searchEngine" && !engine)continue;
       const k=prefix+name;
       const previous=prior?.preferences?.[name];
       let best=previous;
       for(const replica of replicas){
         const candidate=replica.preferences?.[name];
-        if(!candidate || !Number.isSafeInteger(candidate.n) || candidate.n<1 ||
+        if(!candidate || !Number.isSafeInteger(candidate.n) || candidate.n<1 || candidate.n>=Number.MAX_SAFE_INTEGER ||
            typeof candidate.id!=="string" || !valid(name,candidate.v)) continue;
         if(!best || candidate.n>best.n || candidate.n===best.n && candidate.id>best.id) best=candidate;
       }
-      const v=state.settings?.[k]??null;
+      let v=state.settings?.[k]??null;
+      if(name==="searchEngine")v=engine;
+      if(Object.hasOwn(colors,name)){
+        const [pref,field,fallback]=colors[name];
+        const raw=object(state.settings?.[prefix+pref])[field];
+        v=hex(raw)?raw.toUpperCase():fallback;
+        // Upgrade an existing desktop theme, including a peer's theme
+        // on a fresh install, before creating a new per-color clock.
+        if(!best && !previous){
+          const legacy=object(result[pref]?.v)[field];
+          if(hex(legacy))v=legacy.toUpperCase();
+        }
+      }
       if(valid(name,v) && (previous?previous.v!==v:!best && v!==null))
         best={v,n:(best?.n||0)+1,id:device};
       if(best) result[name]=best;
     }
     return result;
   }
-  function apply(settings,shared){
+  async function apply(settings,shared,engine){
     if(!shared || !syncPrefs()) return;
     const changed={};
     for(const [name,{v}] of Object.entries(shared)){
       const k=prefix+name;
+      if(!syncAppearance() && appearanceKey(name))continue;
       if(!names.includes(name) || !valid(name,v) || (settings[k]??null)===v || p.prefIsLocked(k)) continue;
       if(v===null) p.clearUserPref(k);
       else changed[k]=v;
     }
+    if(syncAppearance())for(const [name,[pref,field,fallback]] of Object.entries(colors)){
+      const value=shared[name]?.v;
+      if(!hex(value))continue;
+      const k=prefix+pref;
+      if(p.prefIsLocked(k))continue;
+      const data=object(changed[k]??p.getStringPref(k,"{}"));
+      if((hex(data[field])?data[field].toUpperCase():fallback)===value.toUpperCase())continue;
+      data[field]=value;
+      changed[k]=JSON.stringify(data);
+    }
     m.importPreferences(changed);
+    const requested=shared.searchEngine?.v;
+    // Never install an engine, accept a URL or change an extension-provided default.
+    if(engine && engines.includes(requested) && requested!==engine){
+      try {
+        const {SearchService}=ChromeUtils.importESModule("moz-src:///toolkit/components/search/SearchService.sys.mjs");
+        const target=(await SearchService.getVisibleEngines()).find(e=>engineName(e)===requested);
+        if(target && syncPrefs() && engineName(await SearchService.getDefault())===engine)
+          await SearchService.setDefault(target,SearchService.CHANGE_REASON.UNKNOWN);
+      } catch { /* An unavailable or policy-managed engine stays local. */ }
+    }
     const overview=document.getElementById("fly");
     if(overview) m.applyOverviewStyle?.(overview);
   }
@@ -66,7 +133,7 @@
       !a.temporarilyInstalled && !a.appDisabled && !a.userDisabled && a.signedState>=am.SIGNEDSTATE_SIGNED)
       .map(a=>a.id).sort();
   }
-  let panel,review,info,settings,provider,fxButton,missing=[],working=false,message="";
+  let panel,review,info,settings,appearance,provider,fxButton,missing=[],working=false,message="";
   async function scan(replicas){
     const offered=new Set();
     if(extensions()) for(const r of replicas) if(Array.isArray(r.extensions))
@@ -210,14 +277,21 @@
     manageBooks.hidden=books.value!=="firefox";
     bookInfo.textContent=fxBooks()?"Firefox Sync manages bookmarks. Turn off Bookmarks there before choosing Kivo.":
       books.value==="firefox"?"Enable Bookmarks in Firefox Sync. Kivo Library details stay local.":
-      booksEnabled()?"Bookmarks, folders, collections, tags, notes, Read later and saved flows. History and routing stay local.":
+      booksEnabled()?"Bookmarks and Read Later sync by container. Saved flows and routing rules sync across the profile. Local-only destinations stay on this device.":
       connected?"Choose Kivo Sync to review your Library before merging.":"Unlock folder sync to review and share your Library.";
+    m.setDialogSelection(visits,historyEnabled()?"kivo":"off");
+    visits.disabled=working||blocked||!canHistory();
+    visits.querySelector('[value="kivo"]').disabled=!connected;
+    historyInfo.textContent=canHistory()?"Sync the latest visit to each web address. Clearing history also clears synced visits on other devices.":
+      "Enable browsing history and turn off Firefox history sync to use Kivo.";
     m.setDialogSelection(settings, syncPrefs()?"kivo":"off");
     m.setDialogSelection(provider, firefox()||requestedFx()?"firefox":extensions()?"kivo":"off");
+    m.setDialogSelection(appearance,syncAppearance()?"kivo":"off");
+    appearance.disabled=working||blocked||!syncPrefs();
     settings.disabled=provider.disabled=working||blocked;
     const locked=working||blocked||fxBooks()||firefox();
-    allKivo.disabled=locked||!connected||[settings,books,provider].every(s=>s.value==="kivo");
-    allLocal.disabled=locked||[settings,books,provider].every(s=>s.value==="off");
+    allKivo.disabled=locked||!connected||[settings,appearance,books,provider,visits].every(s=>s.value==="kivo"||s.disabled);
+    allLocal.disabled=locked||[settings,appearance,books,provider,visits].every(s=>s.value==="off");
     fxButton.hidden=!firefox() && !requestedFx();
     review.hidden=!extensions()||!connected||!missing.length;
     review.disabled=working||blocked;
@@ -231,34 +305,51 @@
     panel=el(section,"div",null,"sync-providers");
     el(panel,"h3","Sync providers");
     el(panel,"small","Kivo Sync shares changes through your encrypted vault. Local only keeps them on this profile.");
-    async function setAll(on,guide=false){
+    async function setAll(on,guide=false,choices={books:on,history:on,other:on}){
       if(working||blocked||fxBooks()||firefox())return;
       // Don't change the other providers if the Library review is canceled.
-      if(on && (!active() || (!booksEnabled() && !await m.folderSync.enableLibrary(guide))))return;
+      if(on && (!active() || (choices.books && !booksEnabled() && !await m.folderSync.enableLibrary(guide))))return;
       if(fxBooks()||firefox()||(on&&!active())){paint();return;}
-      if(!on)p.setStringPref(key+"library","off");
-      p.setBoolPref(key+"settings",on);
+      if(!choices.books)p.setStringPref(key+"library","off");
+      p.setBoolPref(key+"history",choices.history&&canHistory());
+      p.setBoolPref(key+"settings",choices.other);
+      if(!guide)p.setBoolPref(key+"appearance",on);
       p.setBoolPref(key+"useFirefox",false);
-      p.setBoolPref(key+"extensions",on);
+      p.setBoolPref(key+"extensions",choices.other);
       message="";
       paint();
       if(active() && await sync() && guide && missing.length && active())await install(confirm,active);
     }
-    m.syncOptions.finishSetup=()=>setAll(true,true);
+    m.syncOptions.finishSetup=choices=>setAll(true,true,choices);
     const bulk=el(panel,"div",null,"sync-bulk");
     allKivo=action(bulk,"Use Kivo Sync for all",()=>setAll(true));
     allLocal=action(bulk,"Keep all local",()=>setAll(false));
     const select = (title, id, options) =>
       m.dialogField(panel, "sync-provider-" + id, title, Object.entries(options));
     settings=select("Kivo settings","settings",{kivo:"Kivo Sync",off:"Local only"});
-    el(panel,"small","Sidebar behavior and edge, appearance, shortcuts and canvas controls. Window sizes, sleep, startup, Trash and backups stay local.");
+    el(panel,"small","Canvas controls, sidebar behavior and supported search engines. Desktop shortcuts stay between desktops.");
+    appearance=select("Appearance","appearance",{kivo:"Kivo Sync",off:"Local only"});
+    el(panel,"small","Default accent, canvas and sidebar colors. Workspace and Flow accents travel with the workspace.");
+    appearance.onchange=()=>{
+      p.setBoolPref(key+"appearance",appearance.value==="kivo");
+      if(active())sync();
+      paint();
+    };
     const openFx=()=>window.openPreferences("paneSync");
     books=select("Bookmarks & Library","bookmarks",{off:"Local only",kivo:"Kivo Sync",firefox:"Firefox Sync…"});
     bookInfo=el(panel,"small");
-    el(panel,"small","Only bookmarks in No container participate in sync. Named containers keep bookmarks and history on this device.");
+    el(panel,"small","Workspaces using the same container share its Library, including local-only workspaces. Turning a category off leaves existing copies in place.");
+    visits=select("Browsing history","history",{off:"Local only",kivo:"Kivo Sync"});
+    historyInfo=el(panel,"small");
+    visits.onchange=()=>{
+      p.setBoolPref(key+"history",visits.value==="kivo"&&canHistory());
+      if(active())sync();
+      paint();
+    };
     manageBooks=action(panel,"Manage Firefox bookmarks sync",openFx);
     books.onchange=async()=>{
       const choice=books.value;
+      if(!p.prefHasUserValue(key+"history"))p.setBoolPref(key+"history",historyEnabled());
       if(choice==="kivo"&&!fxBooks()){
         if(!active()){paint();return;}
         await m.folderSync.enableLibrary();
@@ -292,9 +383,11 @@
     };
     paint();
   }
-  m.syncOptions={setup,apply,preferences,inventory,scan,
+  m.syncOptions={setup,apply,preferences,search,inventory,scan,
     render(on,busy){connected=on;blocked=busy;paint();},
-    booksEnabled,fxBooks,extensionsEnabled:extensions,
+    booksEnabled,fxBooks,extensionsEnabled:extensions,historyEnabled,canHistory,
+    defaults:()=>({books:p.getStringPref(key+"library","kivo")==="kivo",history:canHistory()&&p.getBoolPref(key+"history",true),
+      other:syncPrefs()&&p.getBoolPref(key+"extensions",true)}),
     canIncludeAll:()=>!fxBooks()&&!firefox()&&!requestedFx()&&!(booksEnabled()&&syncPrefs()&&extensions()),
-    enabled:()=>[syncPrefs(),extensions(),booksEnabled(),fxBooks()]};
+    enabled:()=>[syncPrefs(),extensions(),booksEnabled(),fxBooks(),historyEnabled(),syncAppearance()]};
 })();

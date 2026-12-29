@@ -218,7 +218,7 @@
     const pdf=path(a.hash)+".pdf";
     if(!await IOUtils.exists(pdf)) throw Error("PDF preview unavailable. Save a copy to open the original.");
     if(parent && !parent.isConnected) return;
-    const frame=document.createXULElement("browser");
+    const frame=(parent?.ownerDocument||document).createXULElement("browser");
     frame.setAttribute("type","content");frame.setAttribute("remote","true");
     frame.setAttribute("remoteType","file");frame.setAttribute("disablehistory","true");
     frame.style.cssText=parent?"width:76vw;height:76vh":"position:fixed;left:-10000px;top:0;width:640px;height:840px;pointer-events:none";
@@ -242,6 +242,7 @@
     const box=el(parent,"span",null,"file-symbol");
     vector(box,"M5 3h9l5 5v13H5z M14 3v6h5 M9 13h6 M9 17h4");
     el(box,"small",ext(a).slice(0,6).toUpperCase());
+    el(box,"span",size(a.size),"file-size");
     return box;
   }
   function picture(parent,a,fullResolution=false){
@@ -452,8 +453,41 @@
     items.save();
   }
   const frameLabel=n=>n.frameless?"Show frame":"Hide frame";
+  function fileInfo(n) {
+    const a=n.asset, type=kind(a);
+    const dialog=el(document.documentElement,"dialog",null,"file-dialog file-info");
+    items.styleItem(dialog,n);
+    dialog.onclose=()=>dialog.remove();
+    const head=el(dialog,"header");
+    el(head,"strong","File info");
+    action(head,"Close",()=>dialog.close());
+    const fields=el(dialog,"dl");
+    function field(key,value){
+      el(fields,"dt",key);
+      return el(fields,"dd",value);
+    }
+    field("Name",a.name);
+    field("Type",mime(a));
+    field("Size",size(a.size)+" ("+a.size.toLocaleString()+" bytes)");
+    field("Flow",items.itemFlow(n)?.name||"Unassigned");
+    const check=field("Local copy","Checking…");
+    verifiedLocal(a).then(ok=>{check.textContent=ok?"Verified":"Missing or damaged";});
+    if(type==="video"||type==="audio"||type==="image"){
+      const probe=el(dialog,type==="image"?"img":type);
+      probe.hidden=true;
+      probe.preload="metadata";
+      probe[type==="image"?"onload":"onloadedmetadata"]=()=>{
+        if(type!=="audio") field("Dimensions",(probe.videoWidth||probe.naturalWidth)+" × "+(probe.videoHeight||probe.naturalHeight));
+        if(Number.isFinite(probe.duration))field("Duration",clock(probe.duration));
+      };
+      probe.onerror=()=>field("Preview","Unavailable");
+      media(probe,a).catch(()=>field("Preview","Unavailable"));
+    }
+    field("SHA-256",a.hash);
+    dialog.showModal();
+  }
   function commands(n){
-    const actions=[["Open preview",()=>open(n)],["Open in new Float window",()=>m.floatItem(n)],["Focus on canvas",()=>m.jumpNote(n)],
+    const actions=[["Open preview",()=>open(n)],["File info",()=>fileInfo(n)],["Open in new Float window",()=>m.floatItem(n)],["Focus on canvas",()=>m.jumpNote(n)],
       ...(canCopyImage(n)?[["Copy image",()=>copyImage(n)]]:[]),
       ["Save a copy…",()=>saveCopy(n)],["Connections…",()=>attach(n)],["Move to flow…",()=>items.chooseFlow(n)]];
     if(["image","video"].includes(kind(n.asset))) actions.push([frameLabel(n),()=>toggleFrame(n)]);
@@ -461,14 +495,16 @@
     return actions;
   }
   function menu(n,anchor){
-    const box=m.popup("kivo-file-menu",anchor);
+    const box=m.popup("kivo-file-menu",anchor,"auto",{end:true});
     items.styleItem(box,n);
     box.setAttribute("aria-label","File actions");
     el(box,"strong",n.title).title=n.title;
-    for(const [name,run] of commands(n)) action(box,name,()=>{box.hidePopover();run();});
-    const r=anchor.getBoundingClientRect();
-    box.style.left=Math.max(8,Math.min(r.right-box.offsetWidth,innerWidth-box.offsetWidth-8))+"px";
-    box.style.top=Math.max(8,r.bottom+box.offsetHeight+12<innerHeight?r.bottom+5:r.top-box.offsetHeight-5)+"px";
+    for(const [name,run] of commands(n)) action(box,name,()=>{
+      box.hidePopover();
+      if(!items.all().includes(n))return;
+      if(name==="Move to flow…"||name==="Connections…")m.switchSpace(items.space(n));
+      run();
+    });
   }
   function tile(node,n){
     node.classList.add("canvas-file");
@@ -476,6 +512,7 @@
     node.dataset.kind=type;
     const bar=el(node,"header");
     const label=el(bar,"strong",n.title);
+    el(bar,"small",size(a.size),"file-size");
     const {hash,name,size:bytes}=a;
     node.refreshFile=()=>{
       if(n.asset?.hash!==hash || n.asset.name!==name || n.asset.size!==bytes)return false;
@@ -593,19 +630,18 @@
     await add(files,point,source,destination);
   });
   let query="";
-  function sidebar(parent){
+  function sidebar(parent,owners=[m.activeSpace()]){
     const top=el(parent,"div",null,"files-tools");
     const filter=el(top,"input");filter.type="search";filter.placeholder="Search files";filter.value=query;
-    action(top,"+ Add",()=>pick());
+    action(top,"+ Add",()=>{if(owners.length===1)m.switchSpace(owners[0]);pick();});
     const list=el(parent,"div",null,"file-list");
     function render(){
       list.replaceChildren();
-      const all=items.local().filter(n=>!n.archived && n.asset && n.title.toLowerCase().includes(query.toLowerCase()));
-      const flows=m.activeSpace().flows;
-      for(const f of flows){
+      const all=items.all().filter(n=>owners.includes(items.space(n)) && !n.archived && n.asset && n.title.toLowerCase().includes(query.toLowerCase()));
+      for(const owner of owners)for(const f of owner.flows){
         const files=all.filter(n=>items.itemFlow(n)===f);
         if(!files.length) continue;
-        const group=items.groupHeading(list,f,files.length);
+        const group=items.groupHeading(list,f,files.length,owners.length>1?owner:null);
         for(const n of files){
           const row=el(group,"div",null,"file-row");row.libraryItem=n;
           const jump=action(row,"",()=>m.jumpNote(n));
@@ -757,5 +793,5 @@
     const tab=gBrowser.getTabForBrowser(ctx.browser),actor=ctx.actor,targetIdentifier=ctx.targetIdentifier;
     entry.oncommand=()=>importImage(actor,targetIdentifier,tab);
   });
-  m.files={dropped,picture,pauseCanvas,imageDrag,add,link,pick,open,commands,tile,sidebar,embed,read,validateAsset,verifyBytes,verifiedLocal,store,usage,unique,preview,limit,canCopyImage,copyImage};
+  m.files={kind,mime,size,pdfFrame,saveCopy,dropped,picture,pauseCanvas,imageDrag,add,link,pick,open,commands,tile,sidebar,embed,read,validateAsset,verifyBytes,verifiedLocal,store,usage,unique,preview,limit,canCopyImage,copyImage};
 })();

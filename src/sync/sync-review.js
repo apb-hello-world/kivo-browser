@@ -206,13 +206,17 @@ window.CardFlows.createSyncReview = ({
         el(options,"p","One-time choice for imported cards. Missing destinations use the latest visit, then home. Your open pages stay here.");
       }
       if(include && m.syncOptions.canIncludeAll()){
-        const label=el(dialog,"label",null,"remember-device");
-        const box=m.checkbox(label);
-        label.append("Also sync Kivo settings, Library and extensions");
-        box.checked=true;
-        include(true);
-        box.onchange=()=>include(box.checked);
-        el(dialog,"small","Identical bookmarks are combined. You can review differences and choose extensions before installation. Sign-ins stay local.");
+        const choices=m.syncOptions.defaults();
+        for(const [name,title] of [["books","Bookmarks, Read Later, Saved flows and Routing"],["history","Browsing history"],["other","Kivo settings and extensions"]]){
+          const label=el(dialog,"label",null,"remember-device");
+          const box=m.checkbox(label);
+          label.append(title);
+          box.checked=choices[name];
+          if(name==="history")box.disabled=!m.syncOptions.canHistory();
+          box.onchange=()=>{choices[name]=box.checked;};
+        }
+        include(choices);
+        el(dialog,"small","Library changes and deletions sync by container. Workspaces using the same container share its Library. Sign-ins stay local.");
       }
       if(m.syncOptions.enabled()[0]) el(dialog,"p","Kivo settings are shared. Existing shared preferences take priority on this device.");
       el(dialog,"p","Attachments, Trash and Card History are included. Edits and closures sync both ways.");

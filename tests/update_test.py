@@ -30,7 +30,9 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
             if(!await verify(text)||await up.verifyManifest(window.crypto,config,text)||
                await verify(text.replace("machine","user"))||await verify(text.replace("|9|","|8|")))return false;
             const get=async url=>new Response(url.endsWith(".manifest")?text:"test-data");
-            await up.download(old,folder,get);
+            if(await up.download(config,folder,get)!=="current")return false;
+            if(await up.download(old,folder,async()=>new Response(null,{status:503})))return false;
+            if(await up.download(old,folder,get)!=="staged")return false;
             return await IOUtils.readUTF8(PathUtils.join(folder,"pending"))===text""")
         print("PASS signature, replay, scope, modified manifest and streamed download")
         assert run(js,"""const [,old,text,folder]=fixture;

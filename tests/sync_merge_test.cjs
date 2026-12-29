@@ -45,8 +45,33 @@ function checkSchedule(mergeRows, seed, writers, arrival, publish) {
   }
 }
 
+// A device can receive old live data even after it has observed a deletion.
+// Only a later explicit restoration should make the item live again.
+function checkDeletionReplay(mergeRows) {
+  const [a, b, c] = ["1", "2", "3"].map(id => id.repeat(36));
+  const id = "a".repeat(36);
+  const keys = ["space/", "flow/", "page/", "note/", "place/", "collection/", "saved/"];
+  function snapshot(clock, name) {
+    return new Map(keys.map(prefix => [prefix + id, { clock, data: name ? { id, name } : null }]));
+  }
+  const old = snapshot({ [a]: 1 }, "old");
+  const deleted = snapshot({ [a]: 1, [b]: 1 }, null);
+  const restored = snapshot({ [a]: 1, [b]: 1, [c]: 1 }, "restored");
+  for (const [versions, expected] of [[[old, deleted], deleted], [[old, deleted, restored], restored]]) {
+    for (const order of permutations(versions)) {
+      const rows = new Map();
+      for (const peer of [...order, ...order]) {
+        mergeRows(rows, peer, new Set(), key => assert.fail("Unnecessary review for " + key));
+      }
+      assert.deepEqual(rows, expected);
+    }
+  }
+  console.log("PASS stale deletion replay and explicit restore in every arrival order");
+}
+
 async function main() {
   const { mergeRows } = await import("../src/sync/SyncMerge.sys.mjs");
+  checkDeletionReplay(mergeRows);
   let count = 0;
   for (const size of [3, 4]) {
     const writers = Array.from({ length: size }, (_, i) => String(i + 1).repeat(36));

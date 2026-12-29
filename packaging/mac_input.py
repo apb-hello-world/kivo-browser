@@ -43,6 +43,18 @@ def insertions(name, original, diff):
     changes = []
     for part in re.split(r"^@@ ", diff, flags=re.MULTILINE)[1:]:
         header, *lines = part.splitlines(keepends=True)
+        # One in-line insertion in the UI media directive. Accept only this
+        # exact delta and retain the same anchor checks as whole-line hooks.
+        one = re.match(r"-(\d+) \+\d+ ", header)
+        directive = "media-src chrome: moz-src: resource:"
+        if name == "browser/base/content/browser.xhtml" and one and len(lines) == 2:
+            at = int(one[1]) - 1
+            line = original[at]
+            if line.count(directive) == 1 and lines == ["-" + line, "+" + line.replace(directive, directive + " blob:")]:
+                left, right = line.split(directive)
+                changes.append(["".join(original[max(0, at-3):at]) + left + directive,
+                                right + "".join(original[at+1:at+4]), " blob:"])
+                continue
         match = re.match(r"-(\d+),0 ", header)
         if not match or not lines or any(not line.startswith("+") for line in lines):
             raise ValueError(f"Expected an insertion-only hook in {name}: {header.strip()}")

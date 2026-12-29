@@ -24,6 +24,15 @@
     }
     const target=heading || (entry && event.target.closest(".kl-entry")) || event.target.closest?.(".card-strip,.sleep-card,.live-card[data-picked],#fly .tile,.nav-card");
     const tab=target?.cardTab??target?.tab??target?.querySelector(".card-strip")?.cardTab;
+    openMenu(event,target,tab,heading,entry);
+  },true);
+  m.toolbarMenu=(event,tab,splitOnly)=>{
+    const open=document.querySelector("#card-menu:popover-open");
+    if(open?.trigger===event.currentTarget)return open.hidePopover();
+    openMenu(event,event.currentTarget,tab,null,null,splitOnly);
+  };
+  function openMenu(event,target,tab,heading,entry,splitOnly) {
+    const toolbar=splitOnly!==undefined;
     if (!m.ready || m.dragging() || (!entry&&!heading&&(!tab||!m.find(tab)||tab.closing))) return;
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -31,12 +40,12 @@
     const group=tab&&m.group(tab), flow=heading?.flow || (tab&&m.find(tab));
     // A contextmenu may precede mouseup. Automatic light dismissal
     // would immediately close the menu on that same release.
-    const box=m.popup("card-menu",target,"manual");
-    const rect=target.getBoundingClientRect();
-    const x=event.clientX||rect.left, y=event.clientY||rect.bottom;
+    const point=!toolbar && (event.clientX||event.clientY)?{x:event.clientX,y:event.clientY}:null;
+    const box=m.popup("card-menu",target,"manual",{point,end:toolbar,fitSide:toolbar});
+    if(toolbar)box.trigger=target;
     const valid=()=>entry?m.library.active:heading?m.flows.includes(flow):tab.isConnected && !tab.closing && m.find(tab)===flow && m.group(tab)===group;
     const hide=()=>box.hidePopover();
-    const outside=e=>{if (!box.contains(e.target)) hide();};
+    const outside=e=>{if (!box.contains(e.target)&&!box.trigger?.contains(e.target)) hide();};
     window.addEventListener("pointerdown",outside,true);
     window.addEventListener("focusin",outside,true);
     window.addEventListener("deactivate",hide);
@@ -50,8 +59,6 @@
     },{once:true});
     function place() {
       box.scrollTop=0;
-      box.style.left=Math.max(8,Math.min(x,innerWidth-box.offsetWidth-8))+"px";
-      box.style.top=Math.max(8,Math.min(y,innerHeight-box.offsetHeight-8))+"px";
       const input=box.querySelector("input");
       if (input) {input.focus();input.select();}
       else box.querySelector("button:enabled")?.focus({preventScroll:true});
@@ -81,6 +88,8 @@
     }
     function destinations(space) {
       el(box,"h4","Choose a flow in "+space.name);
+      if(space!==m.activeSpace()&&m.viewSplit(tab))
+        el(box,"p","Moving this card to another workspace separates the split. Both pages stay open.");
       for (const dest of space.flows) {
         if (dest===flow) continue;
         const button=item("destination",dest.name,()=>m.moveCard(tab,dest),m.cardCount(dest));
@@ -98,13 +107,24 @@
       },move);
     }
     function groupWith() {
+      const search=el(box,"input");
+      search.placeholder="Search cards, Flows and groups";
+      search.setAttribute("aria-label",search.placeholder);
+      const options=[];
+      search.oninput=()=>{
+        for(const [node,text] of options)node.hidden=!text.includes(search.value.trim().toLowerCase());
+        for(const header of box.querySelectorAll("h4"))header.hidden=!options.some(([n,,h])=>h===header&&!n.hidden);
+      };
       for (const row of m.rows()) {
-        const targets=row.tabs.filter(t=>!m.members(tab).includes(t));
+        const targets=row.tabs.filter(t=>m.canJoin(tab,t));
         if (!targets.length) continue;
-        el(box,"h4",row.flow.name);
+        const header=el(box,"h4",row.flow.name);
+        m.styleFlow(header,row.flow);
         for (const other of targets) {
           const bundle=m.group(other);
-          item("partner",bundle?.name||other.label,()=>page("Name split card",()=>{
+          const folder=m.cardGroups.groupOf(other)?.name;
+          const label=bundle?.name||m.cardName(other);
+          const choice=item("partner",label,()=>page("Name split card",()=>{
             const form=el(box,"form");
             const name=el(form,"input");
             name.setAttribute("aria-label","Split card name");
@@ -119,10 +139,13 @@
               if (!valid() || other.closing || !m.flows.includes(m.find(other))) return;
               m.join(tab,other,name.value.trim());
               m.refreshOverview();
+              if(m.viewSplit(tab))m.jumpCard(tab);
             };
-          }),"",true);
+          }),folder||"",true);
+          options.push([choice,[row.flow.name,folder,label,other.linkedBrowser.currentURI.spec].join(" ").toLowerCase(),header]);
         }
       }
+      if(!options.length)el(box,"p","Open another web card in this workspace to create a split.");
     }
     function containers() {
       el(box,"p","Save edits first. Reopening starts a new session without this page’s history.");
@@ -173,6 +196,7 @@
     const glyphs={
       "new-group":"folder","card-group":"folder",float:"out","float-copy":"page",send:"send",fit:"expand",sleep:"clock",wake:"play",pin:"pin",library:"bookmark",note:"note",attach:"folder",
       "sleep-site":"clock",connections:"route",move:"out",group:"grid",duplicate:"page",layout:"rows",settings:"settings",
+      tools:"settings",keep:"check",
       close:"x",delete:"trash",new:"plus",overview:"flow",canvas:"grid",save:"bookmark",default:"check",
       fold:"down",rename:"edit",pause:"pause",resume:"play",history:"reset",clear:"trash",import:"download",export:"out"
     };
@@ -201,6 +225,7 @@
       });
     }
     function flowMenu(){
+      const overview=heading.matches("#fly .flow");
       item("fit","Fit flow on canvas",()=>m.cardGroups.fitFlow(flow));
       item("new-group","New group...",()=>m.cardGroups.editor(flow));
       item("float","Open flow in Float",()=>m.floatFlow(flow));
@@ -268,7 +293,9 @@
       }
       box.setAttribute("aria-label","Card actions");
       el(box,"strong",group?.name||m.cardName(tab));
-      el(box,"small",group?flow.name+" · "+group.pages.length+" pages":flow.name,"location");
+      if(tab.kivoReceived)item("keep","Keep card",()=>m.keepReceived(tab));
+      const location=el(box,"small",group?flow.name+" · "+group.pages.length+" pages":flow.name,"location");
+      m.styleFlow(location,flow);
       const fit=m.isFitted(tab);
       item("fit",fit?"Restore size":"Maximize card",()=>{
         m.closeOverview();
@@ -302,8 +329,21 @@
         item("collection","Add to collection…",()=>m.library.bookmarkCard(tab,true));
         item("later","Read later…",()=>m.library.bookmarkCard(tab,false,true));
       }),"",true);
-      if(m.folderSync?.devices().length&&m.portableURL(tab.linkedBrowser.currentURI.spec))
-        item("send","Send to device…",()=>m.library.sendLink({url:tab.linkedBrowser.currentURI.spec,title:tab.label}));
+      // Device discovery can still be in progress when this menu opens.
+      // Resolve recipients in the picker so the command stays discoverable.
+      const browser=m.floatBrowser?.(tab)??tab.linkedBrowser;
+      const url=browser?.currentURI?.spec;
+      if(m.library?.sendLink && m.folderSync && !PrivateBrowsingUtils.isWindowPrivate(window) &&
+         /^https?:\/\//i.test(url)){
+        if(m.portableURL(url)){
+          const title=tab.label;
+          item("send","Send to device…",()=>m.library.sendLink({url,title,card:m.identity(tab)}));
+        }else{
+          const blocked=item("send","Send to device…",()=>{},"Unavailable");
+          blocked.disabled=true;
+          blocked.title="This address may include private sign-in information or an unsupported link.";
+        }
+      }
       item("note","Add linked note",()=>m.newNote(null,tab));
       if(m.files)item("attach","Attach file…",()=>m.files.pick(false,null,tab));
       const notes=m.notesFor(tab);
@@ -315,11 +355,13 @@
       else item("connections",target.reference?"Reference options":"Connections",links);
       el(box,"hr");
       if(m.flows.length>1||m.spaces.length>1)item("move","Move to",move,"",true);
+      if(toolbar&&(group||m.viewSplit(tab)))item("split","Split options",()=>m.splitOptions(tab,target));
       item("group","Create split card with",()=>page("Create split card with",groupWith),"",true)
-        .disabled=!m.rows().some(r=>r.tabs.some(t=>!m.members(tab).includes(t)));
-      if (group) item("ungroup","Separate pages",()=>{m.ungroup(tab);m.refreshOverview();});
+        .disabled=!m.rows().some(r=>r.tabs.some(t=>m.canJoin(tab,t)));
+      if (group||m.viewSplit(tab)) item("ungroup","Separate pages",()=>{m.ungroup(tab);m.refreshOverview();});
       item("duplicate",group?"Duplicate page":"Duplicate card",()=>m.duplicatePage(tab));
       el(box,"hr");
+      if(toolbar)item("tools","Page tools",()=>m.cardOptions(tab,target));
       item("layout","Card layout",layout,"",true);
       const current=tab.linkedBrowser.currentURI.spec,home=m.cardHome?.(tab)?.url;
       const hasDestinations=m.storageReady && m.folderSync && (m.folderSync.destinations(m.identity(tab)).length ||
@@ -342,14 +384,12 @@
         box.querySelector(".return").click();
       } else if (e.target.localName==="button") {
         const buttons=[...box.querySelectorAll("button:enabled")];
-        const i=buttons.indexOf(e.target);
+        const next=m.popupStep(buttons,e.target,e.key);
         if (e.key==="ArrowRight" && e.target.classList.contains("more")) e.target.click();
-        else if (e.key==="ArrowDown" || e.key==="ArrowUp") {
-          e.preventDefault();
-          buttons[(i+(e.key==="ArrowDown"?1:-1)+buttons.length)%buttons.length].focus();
-        }
+        else if (next) {e.preventDefault();next.focus();}
       }
     };
-    main();
-  },true);
+    if(splitOnly)page("Create split card with",groupWith);
+    else main();
+  }
 })();

@@ -9,6 +9,21 @@ from storage_test import browser, demo, wait
 
 with tempfile.TemporaryDirectory(dir=demo.ROOT, ignore_cleanup_errors=True) as temp:
     with browser(Path(temp)) as js:
+        # A real press can light-dismiss an auto popover before the click fires.
+        def switcher_click():
+            x,y=js("""const r=document.querySelector('#workspace-switch').getBoundingClientRect();
+                return [Math.floor(r.x+r.width/2),Math.floor(r.y+r.height/2)]""")
+            js.call("WebDriver:PerformActions",actions=[dict(type="pointer",id="switcher",
+                parameters={"pointerType":"mouse"},actions=[
+                    dict(type="pointerMove",duration=0,x=x,y=y,origin="viewport"),
+                    dict(type="pointerDown",button=0),dict(type="pointerUp",button=0)])])
+        for expected in (True,False,True):
+            switcher_click()
+            assert js("return !!document.querySelector('#workspace-menu:popover-open')")==expected
+        js("document.querySelector('#workspace-switch').click()")
+        assert not js("return !!document.querySelector('#workspace-menu:popover-open')")
+        wait(js,"!document.querySelector('#workspace-menu')")
+        print("PASS workspace switcher opens, closes and reopens",flush=True)
         js("""window.q=s=>document.querySelector(s);
           window.home=m.activeSpace(); window.row=m.current();
           window.menu=()=>q('#workspace-switch').click();

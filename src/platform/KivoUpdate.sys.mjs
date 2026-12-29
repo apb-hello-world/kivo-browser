@@ -40,16 +40,20 @@ export async function withUpdateRequests(run){
 }
 const hex=s=>Uint8Array.from(s.match(/../g),v=>parseInt(v,16));
 const windows=new Map();
-let current=null, dismissed="", timer, checking=false, nextFetch=0, verified="";
+let current=null, dismissed="", timer, checking=null, nextFetch=0, verified="";
 const read=path=>IOUtils.readUTF8(path,{maxBytes:513});
 function changed(value){
   current=value;
   for(const show of windows.values())show(value?.version===dismissed?null:value);
 }
 export async function verifyManifest(crypto,config,text){
-  const [format,scope,channel,installed,publicKey]=config.split("|");
+  const info=await signedManifest(crypto,config,text);
+  return info&&info.version>config.split("|")[3]?info:null;
+}
+async function signedManifest(crypto,config,text){
+  const [format,scope,channel,,publicKey]=config.split("|");
   const [v,s,c,version,length,hash,signature,...extra]=text.split("|");
-  if(extra.length||v!==format||s!==scope||c!==channel||!/^\d{14}$/.test(version)||version<=installed||
+  if(extra.length||v!==format||s!==scope||c!==channel||!/^\d{14}$/.test(version)||
      !/^[1-9]\d{0,9}$/.test(length)||Number(length)>1073741824||
      !/^[A-F0-9]{64}$/.test(hash)||!/^[A-F0-9]{128}$/.test(signature))return null;
   // Windows ECCPUBLICBLOB has an eight-byte header, followed by X and Y.
@@ -89,8 +93,10 @@ export async function download(config,folder,get){
     }
   }finally{await manifest.cancel().catch(()=>{});}
   const text=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes.subarray(0,length));
-  const info=await verifyManifest(crypto,config,text);
+  const info=await signedManifest(crypto,config,text);
   if(!info)return;
+  // A failed fetch or invalid manifest must never read as "up to date".
+  if(info.version<=config.split("|")[3])return "current";
   await IOUtils.makeDirectory(folder,{permissions:0o700});
   const target=PathUtils.join(folder,info.hash+".exe");
   const tmp=target+"."+Services.uuid.generateUUID().toString()+".part";
@@ -110,9 +116,12 @@ export async function download(config,folder,get){
       }
     }finally{await reader.cancel().catch(()=>{});}
     if(size!==info.size||!await valid(tmp,info,false))throw Error("Incomplete update");
-    if(mac)return await stageMac(tmp,folder,config,info.version);
-    await IOUtils.move(tmp,target);
-    await IOUtils.writeUTF8(marker,text,{tmpPath:tmp,flush:true});
+    if(mac)await stageMac(tmp,folder,config,info.version);
+    else{
+      await IOUtils.move(tmp,target);
+      await IOUtils.writeUTF8(marker,text,{tmpPath:tmp,flush:true});
+    }
+    return "staged";
   }finally{await IOUtils.remove(tmp,{ignoreAbsent:true});}
 }
 const macConfig=/^KIVO1\|macos-arm64\|(github|preview|beta)\|\d{14}\|[0-9A-F]{144}$/;
@@ -159,48 +168,76 @@ async function stageMac(zip,folder,config,version){
     await IOUtils.move(app,next,{noOverwrite:true});
   }finally{await IOUtils.remove(temp,{recursive:true,ignoreAbsent:true});}
 }
-async function check(){
-  if(checking||!windows.size)return;
-  checking=true;
+const windowsConfig=/^KIVO1\|(machine|user)\|(github|preview|beta|local)\|\d{14}\|[0-9A-F]{144}$/;
+async function installation(){
+  const exe=Services.dirsvc.get("XREExeF",Ci.nsIFile);
+  if(Services.appinfo.OS==="Darwin"){
+    const app=exe.parent.parent.parent;
+    const path=PathUtils.join(app.path,"Contents","Resources","update.conf");
+    const config=await IOUtils.exists(path)?await read(path):null;
+    if(config!==null&&(!macConfig.test(config)||config.split("|")[3]!==Services.appinfo.appBuildID))throw Error("Mac update configuration mismatch");
+    return {mac:true,config,channel:config?.split("|")[2]??"local",build:Services.appinfo.appBuildID,
+      folder:PathUtils.join(app.parent.path,".KivoUpdates.noindex")};
+  }
+  const config=await read(PathUtils.join(exe.parent.parent.path,"update.conf"));
+  if(!windowsConfig.test(config))throw Error("Invalid update configuration");
+  const [,scope,channel,build]=config.split("|");
+  const local=Services.dirsvc.get("LocalAppData",Ci.nsIFile).path;
+  return {config,channel,build,folder:PathUtils.join(local,"Kivo","Updates",scope+"-"+channel)};
+}
+export async function versionInfo(){
+  const setup=await installation().catch(()=>null);
+  const channel=setup?.channel;
+  // Local builds preview the next milestone. Keep published release notes
+  // tied to the actual release tag until the release is cut.
+  return {label:!channel||channel==="local"?"Beta 1.5 · Development":releaseLabel(),
+    channel:channel==="github"?"stable":channel,build:setup?.build??Services.appinfo.appBuildID,
+    available:!!setup&&!!windows.size,ready:!!current};
+}
+async function pending({mac,folder,config}){
+  if(mac){
+    const version=await pendingMacVersion(PathUtils.join(folder,"Next.app"),config);
+    return version?{version}:null;
+  }
+  const file=PathUtils.join(folder,"pending");
+  if(!await IOUtils.exists(file))return null;
+  const info=await verifyManifest(crypto,config,await read(file));
+  if(!info||!await valid(PathUtils.join(folder,info.hash+".exe"),info))throw Error("Invalid pending update");
+  return info;
+}
+async function scan(manual){
   try{
-    const exe=Services.dirsvc.get("XREExeF",Ci.nsIFile);
-    if(Services.appinfo.OS==="Darwin"){
-      const app=exe.parent.parent.parent;
-      const folder=PathUtils.join(app.parent.path,".KivoUpdates.noindex");
-      const path=PathUtils.join(app.path,"Contents","Resources","update.conf");
-      const config=await IOUtils.exists(path)?await read(path):null;
-      const version=await pendingMacVersion(PathUtils.join(folder,"Next.app"),config);
-      const next=version?{version}:null;
-      if(current?.version!==next?.version)changed(next);
-      if(!next&&Date.now()>=nextFetch&&macConfig.test(config)&&config.split("|")[3]===Services.appinfo.appBuildID){
-        nextFetch=Date.now()+4*3600000;
-        await withUpdateRequests(get=>download(config,folder,get));
-      }
-      return;
-    }
-    const root=exe.parent.parent.path;
-    const config=await read(PathUtils.join(root,"update.conf"));
-    if(!/^KIVO1\|(machine|user)\|(github|preview|beta|local)\|\d{14}\|[0-9A-F]{144}$/.test(config))return;
-    const [,scope,channel]=config.split("|");
-    const local=Services.dirsvc.get("LocalAppData",Ci.nsIFile).path;
-    const folder=PathUtils.join(local,"Kivo","Updates",scope+"-"+channel);
-    const file=PathUtils.join(folder,"pending");
-    const info=await IOUtils.exists(file)?await verifyManifest(crypto,config,await read(file)).catch(()=>null):null;
-    if(info&&await valid(PathUtils.join(folder,info.hash+".exe"),info).catch(()=>false)){
-      if(current?.version!==info.version)changed(info);
-      return;
-    }
-    if(current)changed(null);
-    if(channel!=="local"&&Date.now()>=nextFetch){
+    const setup=await installation();
+    // A stale or damaged queue must not block a fresh channel download.
+    let result=setup.channel==="local"?"local":"waiting";
+    let info=await pending(setup).catch(()=>{result="error";return null;});
+    if(!info&&current)changed(null);
+    if(!info&&setup.channel!=="local"&&(manual||Date.now()>=nextFetch)){
       nextFetch=Date.now()+4*3600000;
-      await withUpdateRequests(get=>download(config,folder,get));
+      result=await withUpdateRequests(get=>download(setup.config,setup.folder,get));
+      if(result==="staged")info=await pending(setup);
+      if(!info&&result!=="current")return "error";
     }
+    if(current?.version!==info?.version)changed(info);
+    return info?"ready":result;
   }catch(e){
     if(current)changed(null);
     console.warn("Kivo update check deferred",e.name);
-  }finally{checking=false;}
+    return "error";
+  }
 }
-function restart(){
+function check(manual=false){
+  if(!windows.size)return Promise.resolve("unavailable");
+  if(!checking)checking=scan(manual).finally(()=>{checking=null;});
+  return checking;
+}
+export async function checkForUpdates(){
+  // Share an in-flight download. Only retry if a timer just checked the
+  // local queue without contacting the configured release feed.
+  const result=await check(true);
+  return result==="waiting"?check(true):result;
+}
+export function restart(){
   if(!current)return;
   const cancel=Cc["@mozilla.org/supports-PRBool;1"].createInstance(Ci.nsISupportsPRBool);
   Services.obs.notifyObservers(cancel,"quit-application-requested","restart");
@@ -219,7 +256,8 @@ function restart(){
   finally{Services.obs.removeObserver(launch,"quit-application-granted");}
 }
 // The installed release, independent of the next queued package.
-export const installedRelease="beta-1.4";
+export const installedRelease="beta-1.5";
+const releaseLabel=()=>installedRelease.replace("preview-","Preview ").replace("beta-","Beta ").replace("stable-","");
 
 export function recordRelease(prefs,build,tag=installedRelease){
   if(!/^\d{14}$/.test(build))return false;
@@ -251,7 +289,7 @@ export async function installedNotice(){
   if(!recordRelease(prefs,build))return null;
   const origin=test||prefs.getBoolPref("cardbrowser.updates.localWebsite",false)
     ?"http://127.0.0.1:4173":"https://kivo-browser.app";
-  return {label:installedRelease.replace("preview-","Preview ").replace("beta-","Beta ").replace("stable-",""),
+  return {label:releaseLabel(),
     url:origin+"/updates#"+installedRelease};
 }
 
@@ -283,7 +321,7 @@ export function observeUpdates(w,show){
   if(current&&current.version!==dismissed)windows.get(w)(current);
   if(!timer){
     timer=Cc["@mozilla.org/timer;1"].createInstance(Ci.nsITimer);
-    timer.initWithCallback(check,test?500:15000,Ci.nsITimer.TYPE_REPEATING_SLACK);
+    timer.initWithCallback(()=>check(),test?500:15000,Ci.nsITimer.TYPE_REPEATING_SLACK);
     check();
   }
   w.addEventListener("unload",()=>{

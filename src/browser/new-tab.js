@@ -32,9 +32,9 @@
     if(document.getElementById("start-picker"))return;
     const box=el(document.documentElement,"dialog");
     box.id="start-picker";
-    box.setAttribute("aria-label","New tab page");
+    box.setAttribute("aria-label","New Card layout");
     const heading=el(box,"div",null,"nt-row");
-    el(heading,"strong","New tab page");
+    el(heading,"strong","New Card layout");
     action(heading,"×",()=>box.close()).title="Close";
     const grid=el(box,"div",null,"nt-grid");
     const buttons=new Map();
@@ -186,7 +186,9 @@
     const parent=id==="palette"?title:line;
     if(id==="palette")el(title,"small","Open in");
     trigger.textContent=f.name;
-    trigger.style.color=m.flowAccent(f);
+    m.styleFlow(trigger,f);
+    trigger.title="Choose destination Flow · "+f.name;
+    trigger.setAttribute("aria-label",trigger.title);
     parent.append(trigger);
     const go=action(line,"",e=>{
       if(!gURLBar.inputField.value)return gURLBar.select();
@@ -200,7 +202,7 @@
     else if(id==="focus")el(root,"small","Enter to open     ·     Esc to show Firefox Home","nt-hint");
     else quick(root);
     const edit=action(layer,"",()=>choose(),"nt-edit");
-    edit.title="Customize new tab";
+    edit.title="Customize New Card";
     edit.setAttribute("aria-label",edit.title);
     m.library.icon(edit,"settings");
   }
@@ -216,7 +218,12 @@
     if(!show){
       if(layer)layer.hidden=true;
       if(button.parentElement!==editor)editor.append(button);
-      if(button.style.color)button.style.removeProperty("color");
+      if(lastTab){
+        for(const name of ["--card-text","--card-accent","--card-ink"])button.style.removeProperty(name);
+        button.removeAttribute("data-own-accent");
+        button.title="Choose destination flow";
+        button.setAttribute("aria-label",button.title);
+      }
       lastTab=null;
       editor.removeAttribute("data-start");
       return;
@@ -246,7 +253,7 @@
     lastTab=null;
     const row=document.querySelector("#new-tab-setting span:last-child");
     if(row)row.textContent=label();
-    m.refreshStart?.();
+    m.refreshPageChrome?.();
   };
   prefs.addObserver(key,changed);
   window.addEventListener("unload",()=>prefs.removeObserver(key,changed),{once:true});

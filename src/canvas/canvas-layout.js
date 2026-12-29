@@ -295,8 +295,6 @@
       });
       button.disabled=!moving.length;
     }
-    const r=moveButton.getBoundingClientRect();
-    box.style.top=Math.max(6,r.top-box.offsetHeight-8)+"px";
     box.querySelector("button:enabled")?.focus();
   });
   const movable=()=>selection().filter(b=>!b.locked);
@@ -411,7 +409,9 @@
   m.quickFlows=(event=null)=>{
     if(!m.ready||m.peek)return;
     const canvas=onCanvas,space=m.activeSpace();
-    const box=m.popup("quick-flow-menu",switcher);
+    const box=m.popup("quick-flow-menu",switcher,"auto",{
+      point:event && {x:event.clientX,y:event.clientY}
+    });
     switcher.setAttribute("aria-expanded","true");
     box.addEventListener("beforetoggle",e=>{
       if(e.newState==="closed")switcher.setAttribute("aria-expanded","false");
@@ -464,19 +464,20 @@
       }else return;
       e.preventDefault();e.stopPropagation();
     };
-    box.style.left=Math.max(6,Math.min(event?.clientX??m.picker.getBoundingClientRect().left,innerWidth-box.offsetWidth-8))+"px";
-    box.style.top=Math.max(6,Math.min(event?.clientY??switcher.getBoundingClientRect().bottom+6,innerHeight-box.offsetHeight-8))+"px";
     input.focus();
   };
+  m.gridSnapping=snap;
+  m.toggleGridSnapping=()=>Services.prefs.setBoolPref("cardbrowser.gridSnap",!snap());
+  m.canvasLayoutCommands=commands;
   function commands() {
     const list=selection();
     return [
-      ["Auto-organize canvas",m.organize],
-      ["Zoom to fit workspace",m.fitCanvas],
-      ...(list.length&&!selectedFrames().length?[["Group selection...",()=>m.cardGroups.create(list)]]:[]),
-      ...(selected.size?[["Zoom to fit selection",m.fitSelection],["Clear selection",clear]]:[]),
-      ...(m.canUndoCanvas()?[["Undo last layout change",revert]]:[]),
-      [snap()?"Disable snapping":"Enable snapping",()=>Services.prefs.setBoolPref("cardbrowser.gridSnap",!snap())]
+      ["Auto-organize canvas",m.organize,"Canvas"],
+      ["Zoom to fit workspace",m.fitCanvas,"Maximize","fitWorkspace"],
+      ...(list.length&&!selectedFrames().length?[["Group selection...",()=>m.cardGroups.create(list),"Group"]]:[]),
+      ...(selected.size?[["Zoom to fit selection",m.fitSelection,"Align","fitSelection"],["Clear selection",clear,"Close"]]:[]),
+      ...(m.canUndoCanvas()?[["Undo last layout change",revert,"Undo"]]:[]),
+      [snap()?"Disable snapping":"Enable snapping",m.toggleGridSnapping,"Snap"]
     ];
   }
   surface.addEventListener("contextmenu",e=>{
@@ -484,7 +485,8 @@
     if (!m.ready || (!note && e.target!==deck && e.target!==surface) || document.getElementById("fly")) return;
     e.preventDefault();e.stopPropagation();
     const bend=!note && m.bendCommands(e);
-    const box=m.popup("canvas-menu",deck,"manual");
+    const position={point:{x:e.clientX,y:e.clientY}};
+    const box=m.popup("canvas-menu",deck,"manual",position);
     const close=()=>box.hidePopover();
     const outside=event=>{if (!box.contains(event.target)) close();};
     window.addEventListener("pointerdown",outside,true);
@@ -514,20 +516,17 @@
       m.action(box,"New note",()=>{close();m.newNote(point,null,m.current());},"new-note");
       m.action(box,"New note in flow...",()=>{
         close();
-        const picker=m.popup("cg-flows",deck);picker.classList.add("cg-menu");
+        const picker=m.popup("cg-flows",deck,"auto",position);picker.classList.add("cg-menu");
         m.el(picker,"strong","New note in");
         for(const flow of m.flows)m.action(picker,flow.name,()=>{
           picker.hidePopover();if(m.flows.includes(flow))m.newNote(point,null,flow);
         },"choice");
-        picker.style.left=Math.max(4,Math.min(e.clientX,innerWidth-picker.offsetWidth-8))+"px";
-        picker.style.top=Math.max(4,Math.min(e.clientY,innerHeight-picker.offsetHeight-8))+"px";
+        picker.querySelector("button")?.focus();
       });
       if(m.files) for(const images of [true,false])
         m.action(box,images?"Add image…":"Add file…",()=>{close();m.files.pick(images,point);});
     }
     for (const [title,run] of bend || (note?m.noteCommands(note):commands())) m.action(box,title,()=>{close();run();});
-    box.style.left=Math.max(4,Math.min(e.clientX,innerWidth-box.offsetWidth-8))+"px";
-    box.style.top=Math.max(4,Math.min(e.clientY,innerHeight-box.offsetHeight-8))+"px";
     box.querySelector("button").focus();
   },true);
 

@@ -14,6 +14,7 @@
 !/src/**/*.css
 !/src/**/*.svg
 !/src/**/*.xhtml
+!/src/library/routing-services.json
 !/scripts/
 /scripts/*
 !/scripts/*.cmd
@@ -27,6 +28,7 @@
 !/docs/
 /docs/*
 !/docs/*.md
+!/docs/cross-flow-splits.html
 !/docs/updates.json
 !/docs/history/
 /docs/history/*

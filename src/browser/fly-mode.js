@@ -30,7 +30,8 @@
   loadStyle("card-groups");
   loadScripts("flows");
   const model = window.CardFlows;
-  loadScripts("onboarding");
+  loadStyle("kivo-about");
+  loadScripts("kivo-about","onboarding");
 
   loadStyle("notes");
   loadStyle("card-tools");
@@ -58,6 +59,7 @@
     }
   }
   model.buildSettings();
+  model.initToolbar();
   let view = null;
   const cache = new Map();
   model.recentPreview=tab=>{
@@ -195,14 +197,14 @@
     prior.setAttribute("aria-selected", "false");
     prior.closest(".flow").classList.remove("current");
     const card = v.cards[i];
-    if(reveal && card.closest(".web-strip")?.hidden)
+    if(reveal && !v.filter && card.closest(".web-strip")?.hidden)
       card.closest(".flow").querySelector(".web-toggle").click();
     card.setAttribute("aria-selected", "true");
     card.closest(".flow").classList.add("current");
     v.index = i;
     if (reveal) card.scrollIntoView({block:"nearest",inline:"nearest"});
-    v.root.setAttribute("aria-activedescendant", card.id);
-    v.count.textContent = model.find(v.tabs[i]).name + "   ·   " + v.cards.length + " cards";
+    if(!v.filter) v.root.setAttribute("aria-activedescendant", card.id);
+    if (!v.filter) v.count.textContent = model.find(v.tabs[i]).name + "   ·   " + v.cards.length + " cards";
     if (reveal && i !== v.start && !reduce.matches) {
       card.animate([{transform:"scale(.97)"},{transform:"scale(1)"}], {duration:125});
     }
@@ -221,6 +223,8 @@
     v.observer.disconnect();
     v.rowSizes?.disconnect();
     v.stopDrag?.(); v.root.remove();
+    // The active page was fitted while the overview still hid its controls.
+    model.refreshPageChrome();
     model.preparePan();
     if (restore) {
       if (v.previous?.isConnected) v.previous.focus();
@@ -423,13 +427,15 @@
     add.setAttribute("aria-label",add.title=kind==="Files"?"Add file":kind==="Notes"?"New note":"New card");
     add.onclick=()=>addContent(v,flow,kind);
     function update(){
-      content.hidden=foldedSections.has(key);
+      content.hidden=!v.filter && foldedSections.has(key);
+      toggle.disabled=!!v.filter;
       toggle.setAttribute("aria-expanded",String(!content.hidden));
     }
     toggle.onclick=()=>{
       if(content.hidden) foldedSections.delete(key);else foldedSections.add(key);
       update();
     };
+    content.updateFold=update;
     update();
     parent.append(content);
   }
@@ -454,6 +460,55 @@
       }
     }
   }
+  // Search the current workspace in place. Temporarily reveal folded rows
+  // without changing their saved state or the order of their cards.
+  function applyFilter(v) {
+    const {query,kind}=v.filter || {query:"",kind:0};
+    const matches=[];
+    v.scene.toggleAttribute("data-filtered",!!v.filter);
+    for (const line of v.scene.querySelectorAll(".flow")) {
+      const start=matches.length;
+      const all=!query || line.flow.name.toLowerCase().includes(query);
+      for(const card of line.querySelectorAll(".tile,.flow-item")){
+        const type=card.tab?1:card.item.asset?3:2;
+        const show=(!kind || kind===type) && (all ||
+          card.getAttribute("aria-label").toLowerCase().includes(query) ||
+          (card.tab && model.members(card.tab).some(t=>
+            model.cardName(t).toLowerCase().includes(query) ||
+            t.linkedBrowser?.currentURI?.spec.toLowerCase().includes(query))));
+        card.toggleAttribute("data-excluded",!show);
+        if(show) matches.push(card);
+      }
+      line.toggleAttribute("data-excluded",!!v.filter && start===matches.length);
+      line.classList.toggle("folded",!v.filter && !!line.flow.collapsed && !!line.querySelector(".tile,.flow-item"));
+      for(const section of line.querySelectorAll(".web-strip,.flow-items")){
+        section.updateFold?.();
+        const empty=!!v.filter && !section.querySelector(":is(.tile,.flow-item):not([data-excluded])");
+        section.toggleAttribute("data-excluded",empty);
+        const head=section.previousElementSibling;
+        if(head?.matches(".section-head"))head.toggleAttribute("data-excluded",empty);
+      }
+      line.webRow.onscroll();
+    }
+    v.results=v.filter?matches:null;
+    if(v.filter){
+      v.count.textContent=matches.length+" result"+(matches.length===1?"":"s");
+      if(!matches.length) el(v.scene,"div","No matching cards, notes or files","no-results").setAttribute("role","status");
+      v.root.removeAttribute("aria-activedescendant");
+      v.resultIndex=0;
+    }
+  }
+  model.filterOverview=(text,kind)=>{
+    const v=view;
+    if(!v || v.closing)return;
+    const query=text.trim().toLowerCase();
+    v.filter=query || kind?{query,kind}:null;
+    v.scene.querySelector(".no-results")?.remove();
+    applyFilter(v);
+    v.scene.scrollTop=0;
+    if(!v.filter)highlight(v,v.start,false);
+  };
+  model.openFlowResult=()=>view?.results?.[view.resultIndex]?.click();
   function render(v,focusRow) {
     const scroll=v.scene.scrollTop;
     const offsets=new Map([...v.scene.querySelectorAll(".flow")].map(n=>[n.flow,n.webRow.scrollLeft]));
@@ -570,6 +625,7 @@
       row.scrollLeft=offsets.get(flow)||0;
       line.classList.toggle("current",tabs.includes(v.tabs[v.index]));
     }
+    if(v.filter)applyFilter(v);
     v.scene.scrollTop=scroll;
     if (focusRow) [...v.scene.children].find(n=>n.flow===focusRow)?.scrollIntoView({block:"nearest"});
   }
@@ -799,7 +855,7 @@
     render(v);
     highlight(v,v.index,false);
     for (const card of v.cards) v.observer.observe(card);
-    v.root.focus({preventScroll:true});
+    if(!document.activeElement?.closest("#kivo-flows-tools")) v.root.focus({preventScroll:true});
   };
   function open(fromCanvas=false) {
     if (view || document.fullscreenElement) return;
@@ -863,6 +919,7 @@
     const count = el(header, "span", null, "count");
     const scene = el(root, "div", null, "scene");
     const v = view = {root,header,scene,count,previous,tabs,start,index:start,cards:[],queue:new Set(),visible:new Set()};
+    model.refreshPageChrome();
     create.onclick=()=>edit(v);
     populateTiles(v,fromCanvas);
     render(v);
@@ -964,7 +1021,14 @@
       }
     });
   }
-  model.closeOverview=()=>{if(view) clear(view,false);};
+  model.closeOverview=({selectFallback=false}={})=>{
+    if (!view) return;
+    // Only activate a tile when switching away from a new window's blank
+    // placeholder. Otherwise retain the current page and canvas position.
+    const fallback=selectFallback && !model.find(gBrowser.selectedTab) && view.tabs[view.index];
+    clear(view,false);
+    if (fallback?.isConnected && !fallback.closing) gBrowser.selectedTab=fallback;
+  };
   model.canCloseHovered=()=>!view || !(view.closing || view.editor || view.blockClick);
   model.openOverview=open;
   model.picker.onclick=()=>view?close(false):open();
@@ -974,6 +1038,8 @@
     if (model.library?.expanded || document.getElementById("library-form") || event.isComposing || event.metaKey || document.querySelector("#pinned-cards:popover-open,.card-popup:popover-open,#close-card[open],#item-destination[open]") || event.target.closest?.("#pins-sidebar")) return;
     const key = event.key.toLowerCase();
     const binding=model.shortcut(event);
+    const quick=binding==="fly" || binding==="alternate";
+    if (view && !quick && key!=="tab" && event.target.closest?.("#kivo-context,#urlbar-container,#kivo-view")) return;
     if (view && !view.editor && !view.closing && binding==="sleep") {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -983,7 +1049,6 @@
       }
       return;
     }
-    const quick=binding==="fly" || binding==="alternate";
     if (!quick && (event.ctrlKey || event.altKey)) return;
     if (!view && !quick) return;
     if (view?.editor) {
@@ -996,7 +1061,7 @@
     if (view && !quick && key==="tab") {
       event.preventDefault();
       event.stopImmediatePropagation();
-      const controls=[view.root,...[...view.root.querySelectorAll("button:enabled:not(.tile):not([hidden])")].filter(b=>b.getClientRects().length)];
+      const controls=[view.root,...[...document.querySelectorAll("#kivo-context :is(input,select,button),#kivo-view button,#fly button:enabled:not(.tile):not([hidden])")].filter(b=>b.getClientRects().length)];
       const i=controls.indexOf(document.activeElement);
       controls[(i+(event.shiftKey?-1:1)+controls.length)%controls.length].focus();
       return;
@@ -1011,7 +1076,19 @@
     }
     const v = view;
     if (v.closing) return;
-    if (key === "escape") return close(false);
+    if (key === "escape") {
+      if(v.filter) return model.resetOverviewSearch();
+      return close(false);
+    }
+    if(v.results){
+      if(key==="enter" || key===" ")return model.openFlowResult();
+      const step={arrowright:1,arrowdown:1,arrowleft:-1,arrowup:-1,d:1,s:1,a:-1,w:-1}[key];
+      if(step && v.results.length){
+        v.resultIndex=(v.resultIndex+step+v.results.length)%v.results.length;
+        v.results[v.resultIndex].focus();
+      }
+      return;
+    }
     if (key === "enter" || key === " ") return close(true);
     const direction={a:"left",arrowleft:"left",d:"right",arrowright:"right",w:"up",arrowup:"up",s:"down",arrowdown:"down"}[key];
     if (!direction) return;

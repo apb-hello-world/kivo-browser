@@ -948,7 +948,7 @@ def test(profile, process, restore=False):
                 click("#nav-behavior [data-value='Always open']")
                 click("#card-options header button")
                 assert run("return !q('#nav-depth') && !q('#pins-sidebar').hidden")
-                assert run("return !!q('#pins-sidebar .side-heading .side-filter')")
+                assert run("return !!q('#pins-sidebar .side-controls .side-filter')")
                 pointer(point(".side-heading"),dict(type="pointerDown",button=2),dict(type="pointerUp",button=2))
                 assert run("return !!q('#sidebar-options:popover-open')")
                 click("#sidebar-options [title=Lagoon]")
@@ -1788,7 +1788,7 @@ def test(profile, process, restore=False):
         def results():
             return run("return [...d.querySelectorAll('.palette-result')].map(x=>[x.dataset.kind,x.innerText])")
         def shot(name):
-            (ROOT/(name+".png")).write_bytes(base64.b64decode(call("WebDriver:TakeScreenshot",full=False)["value"]))
+            (profile/(name+".png")).write_bytes(base64.b64decode(call("WebDriver:TakeScreenshot",full=False)["value"]))
         palette()
         assert len([r for r in results() if r[0]=='Card'])==12,results()
         press("ArrowDown")
@@ -1943,7 +1943,9 @@ def test(profile, process, restore=False):
             call("WebDriver:PerformActions",actions=[dict(type="key",id="keyboard",actions=[
                 dict(type=k,value=v) for k,vs in [("keyDown",["\ue00a","\ue008","z"]),("keyUp",["z","\ue008","\ue00a"])] for v in vs])])
             time.sleep(.85)
-        run("window.single=t;b.selectedBrowser.focus();m.togglePin(t)")
+        # The hover test below needs a visible pinned card. New pins default
+        # to the sidebar, which restores the old camera when leaving Page.
+        run("window.single=t;b.selectedBrowser.focus();m.togglePin(t);m.cardGroups.setPinVisible(t,true)")
         zoom_to_neighbors()
         hover("[...d.querySelectorAll('.sleep-card')].find(n=>{const r=n.getBoundingClientRect();return r.x+r.width/2>0 && r.x+r.width/2<window.innerWidth && r.y+r.height/2>60 && r.y+r.height/2<window.innerHeight})")
         run("window.hoverTarget=m.hoveredCard()")
@@ -2553,12 +2555,20 @@ def test(profile, process, restore=False):
               const e=document.querySelector(s),r=e.getBoundingClientRect();
               return [s,r.x,r.y,r.width,r.height,window.getComputedStyle(e).opacity,document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.id]
             })"""))
-            (ROOT/(name+".png")).write_bytes(base64.b64decode(call("WebDriver:TakeScreenshot",full=False)["value"]))
+            (profile/(name+".png")).write_bytes(base64.b64decode(call("WebDriver:TakeScreenshot",full=False)["value"]))
         snapshot("idle")
         assert js("""const c=document.getElementById('urlbar-container');
           const child=document.createElement('span');c.append(child);child.setAttribute('showing','true');
-          const hidden=window.getComputedStyle(c).opacity==='0';child.remove();return hidden""")
-        mouse(".live-card:not([data-current]) .card-site")
+          const visible=window.getComputedStyle(c).opacity==='1';child.remove();
+          return visible===document.documentElement.matches("[kivo-unified]:not([kivo-context])")""")
+        unified=js("return document.documentElement.hasAttribute('kivo-unified')")
+        if unified:
+            js("window.CardFlows.jumpCard(window.gBrowser.visibleTabs[10])")
+            time.sleep(.35)
+            assert js("return !!document.querySelector('#kivo-more').clientWidth && !!document.querySelector('#kivo-view .view-switch').clientWidth")
+            mouse("#urlbar-input")
+        else:
+            mouse(".live-card:not([data-current]) .card-site")
         snapshot("editor")
         assert state()[1]==10 and state()[-1]=="urlbar-input"
         assert js("""const input=document.getElementById("urlbar-input"),r=input.getBoundingClientRect();
@@ -2570,7 +2580,16 @@ def test(profile, process, restore=False):
         js("""window.gBrowser.tabpanels.parentElement.dispatchEvent(new window.WheelEvent('wheel',
             {altKey:true,deltaY:120,clientX:600,clientY:320,bubbles:true,cancelable:true}))""")
         time.sleep(.35)
-        assert js("return !window.gURLBar.view.isOpen && window.getComputedStyle(document.getElementById('urlbar-container')).opacity==='0'")
+        assert js("""return !window.gURLBar.view.isOpen && !window.gURLBar.focused &&
+          window.getComputedStyle(document.getElementById('urlbar-container')).opacity==='0'""")
+        if unified:
+            assert js("return !!document.querySelector('#kivo-scale')?.clientWidth")
+            mouse(".live-card[data-current] .card-site")
+            snapshot("card-address")
+            assert js("""const r=document.querySelector('.live-card[data-current] .card-site').getBoundingClientRect();
+              const e=document.querySelector('#urlbar-input').getBoundingClientRect();
+              return window.gURLBar.focused && e.bottom>r.top && e.top<r.bottom && e.top>40""")
+            js("window.gURLBar.view.close();window.gURLBar.inputField.blur()")
         print("PASS background indicator and zoom dismiss editor")
         press("Escape")
         modifier("\ue009",True)
@@ -2584,13 +2603,15 @@ def test(profile, process, restore=False):
             return js("return window.gBrowser.selectedBrowser.currentURI.spec")
         print(uri())
         assert uri()=="about:robots"
-        mouse(".live-card[data-current] [title=Back]")
+        if unified and js("return document.documentElement.hasAttribute('kivo-context')"):
+            mouse("#kivo-view button:nth-child(2)")
+        mouse("#back-button" if unified else ".live-card[data-current] [title=Back]")
         time.sleep(.6)
         assert uri()!="about:robots"
-        mouse(".live-card[data-current] [title=Forward]")
+        mouse("#forward-button" if unified else ".live-card[data-current] [title=Forward]")
         time.sleep(.6)
         assert uri()=="about:robots"
-        mouse(".live-card[data-current] [title=Reload]")
+        mouse("#reload-button" if unified else ".live-card[data-current] [title=Reload]")
         print("PASS native address, suggestions, shortcut, navigation")
         call("Marionette:Quit",flags=["eForceQuit"])
         return

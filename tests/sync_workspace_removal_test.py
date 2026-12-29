@@ -6,6 +6,8 @@ import time
 
 from storage_test import browser, demo, run, wait
 
+demo.use_staged_runtime()
+
 
 def sync(js, expression="m.folderSync.sync()"):
     assert run(js, "return await " + expression), js("return m.folderSync.status")

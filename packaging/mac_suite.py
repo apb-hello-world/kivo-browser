@@ -1,14 +1,29 @@
 """The Mac archive and native test runner must use the same ordered suite."""
 
+# The Windows release runner exercises the same cases against the staged app.
+SYNC_DELETION_TESTS = (
+    "sync_workspace_removal_test.py",
+    "library_sync_test.py",
+    "scoped_library_test.py",
+)
+
 BROWSER_TESTS = (
     "gecko_baseline_test.py",
     "beta_gate_test.py",
     "onboarding_test.py",
+    "window_header_test.py",
+    "sidebar_tools_test.py",
+    "menu_layout_test.py",
+    "kivo_about_test.py",
+    "new_tab_test.py",
+    "split_sync_test.py",
+    "settings_sync_test.py",
+    "startup_screen_test.py",
     "default_flow_test.py",
     "container_test.py",
     "container_library_test.py",
     "container_sync_test.py",
-    "sync_workspace_removal_test.py",
+    *SYNC_DELETION_TESTS,
     "site_sleep_test.py",
     "canvas_paste_test.py",
     "canvas_item_test.py",

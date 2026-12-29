@@ -628,6 +628,9 @@
   }
   function merge(rows, other, device, conflicts) {
     mergeRows(rows, other, conflicts, (key, own, incoming, clock) => {
+      // Concurrent navigation or movement must not revive a closed web card.
+      // guardedRows preserves active work locally until its owner decides.
+      if(key.startsWith("page/") && (own.data===null || incoming.data===null))return {clock,data:null};
       const item = own.data?.item || own.data || incoming.data?.item || incoming.data;
       const label = item.title || item.name || "item";
       const choice = decision(key, own, incoming,
@@ -684,25 +687,115 @@
       scope.privateRoute=pair=>previous(pair) || (!rows.get("bend/"+pair[0])?.data && pair[0].split("/").some(id=>ids.has(id)));
     }
   }
-  function guard(state,rows,device,scope){
-    const retain=key=>scope.retain?scope.retain(key):scope.records.get(key);
-    const protect=new Set();
+  // A pending close is a tombstone in the shared rows. Overlay the local
+  // card and its edges for display only. Reverse this projection before
+  // detecting local edits so unrelated edits keep their own clocks.
+  function cardParts(key,value,source,ids){
+    const matches=id=>ids.has(id);
+    const combine=(list=[],original=[],test=matches)=>{
+      const result=(list??[]).filter(id=>!test(id));
+      original?.forEach((id,i)=>{if(test(id))result.splice(i,0,id);});
+      return result;
+    };
+    if(key.startsWith("page/") && matches(key.slice(5)) ||
+       key.startsWith("bend/") && key.slice(5).split("/").some(matches))return source??null;
+    if(!value)return value;
+    if(key.startsWith("order/"))return combine(value,source??[]);
+    if(key.startsWith("note/")){
+      const test=id=>id.startsWith("card:") && matches(id.slice(5));
+      if(value.canvasLinks?.some(test)||source?.canvasLinks?.some(test))
+        return {...value,canvasLinks:combine(value.canvasLinks,source?.canvasLinks,test)};
+    }
+    if(key.startsWith("page/")){
+      const links=value.item.links||{},old=source?.item.links||{};
+      if(matches(links.parent)||matches(old.parent)||links.related?.some(matches)||old.related?.some(matches)){
+        const next={...links,related:combine(links.related,old.related)};
+        if(matches(links.parent)||matches(old.parent))next.parent=old.parent;
+        return {...value,item:{...value.item,links:next}};
+      }
+    }
+    if(key.startsWith("flow/")){
+      const test=id=>id.startsWith("p:") && matches(id.slice(2));
+      const original=source?.item.cardGroups||[];
+      const groups=(value.item.cardGroups||[]).map(g=>{
+        const prev=original.find(v=>v.id===g.id);
+        if(!g.ids?.some(test)&&!prev?.ids?.some(test)&&!g.links?.some(test)&&!prev?.links?.some(test))return g;
+        return {...g,ids:combine(g.ids,prev?.ids,test),links:combine(g.links,prev?.links,test)};
+      }).filter(g=>g.ids.length);
+      for(const group of original)if(group.ids.some(test)&&!groups.some(g=>g.id===group.id))
+        groups.push({...group,ids:group.ids.filter(test)});
+      if(groups.length||value.item.cardGroups?.length)return {...value,item:{...value.item,cardGroups:groups}};
+    }
+    return value;
+  }
+  function sharedRecords(scope,base,prior){
+    const held=new Set(prior?.heldCards);
+    if(!held.size)return scope.records;
+    const visible=new Map(scope.records),previous=new Map(base);
+    for(const [key,value] of scope.records){
+      const data=cardParts(key,value,previous.get(key)?.data,held);
+      if(data==null)visible.delete(key);else visible.set(key,data);
+    }
+    return visible;
+  }
+  function withCards(rows,scope,ids,device){
+    if(!ids.size)return rows;
+    const result=new Map(rows);
+    for(const key of new Set([...scope.records.keys(),...rows.keys()])){
+      if(!/^(page|flow|order|note|bend)\//.test(key))continue;
+      const old=rows.get(key);
+      const data=cardParts(key,old?.data,scope.records.get(key),ids);
+      if(data!=null&&!same(data,old?.data??null))result.set(key,device?edit(old,data,device):{data});
+    }
+    return result;
+  }
+  let closeAnswer;
+  async function guardedRows(state,rows,device,scope,prior){
+    const active=new Set(),held=new Set(),keep=new Set();
     for(const w of Services.wm.getEnumerator("navigator:browser")){
       const model=w.CardFlows;
-      if(model?.database!==db || !model.storageReady) continue;
-      if(model.movingNote || model.placing?.() || w.document.querySelector("#note-editor[open]")) fail("Sync will resume when editing finishes.");
-      for(const space of model.spaces) for(const flow of space.flows) for(const t of flow.tabs)
-        if(t.selected || !t.hasAttribute("pending")) protect.add(model.identity(t));
+      if(model?.database!==db || !model.storageReady)continue;
+      if(model.movingNote || model.placing?.() || w.document.querySelector("#note-editor[open]"))fail("Sync will resume when editing finishes.");
+      for(const space of model.spaces)for(const flow of space.flows)for(const t of flow.tabs){
+        const id=model.identity(t);
+        if(rows.get("page/"+id)?.data!==null || prior?.heldCards?.includes(id))continue;
+        if(model.protectRemoteClose(t,true)){active.add(id);continue;}
+        // A passive beforeunload listener alone should not generate a notice.
+        // Ask Gecko without a prompt, at most once for this document per pass.
+        const browser=t.linkedBrowser;
+        if(!t.hasAttribute("pending") && browser?.hasBeforeUnload){
+          const page=browser.browsingContext?.currentWindowGlobal;
+          if(!page || scope.held){
+            if(!page || !scope.leaveAllowed?.has(page))active.add(id);
+            continue;
+          }
+          try{
+            const result=await browser.asyncPermitUnload("dontUnload");
+            if(result.permitUnload && page===browser.browsingContext?.currentWindowGlobal)
+              (scope.leaveAllowed??=new Set()).add(page);
+            else active.add(id);
+          }catch{active.add(id);}
+        }
+      }
     }
-    for(const w of state.spaces) if(!w.localOnly && !scope.removedSpaces?.has(w.id)) for(const f of w.flows) for(const p of f.pages){
+    for(const w of state.spaces)if(!w.localOnly&&!scope.removedSpaces?.has(w.id))for(const f of w.flows)for(const p of f.pages){
       const key="page/"+p.id,next=rows.get(key);
-      if(!protect.has(p.id) || next?.data) continue;
-      const choice=decision("live/"+key,p,next,"“"+p.title+"” is open here and closed on another profile. Keep this page everywhere or apply that change here?");
-      if(!choice) continue;
-      rows.set(key,edit(next,retain(key),device));
-      for(const parent of ["flow/"+f.id,"space/"+w.id])
-        if(!rows.get(parent)?.data)rows.set(parent,edit(rows.get(parent),retain(parent),device));
+      if(next?.data!==null || !(active.has(p.id)||prior?.heldCards?.includes(p.id)))continue;
+      if(closeAnswer?.id===p.id && closeAnswer.url===p.url && same(closeAnswer.clock,next.clock)){
+        if(closeAnswer.keep)keep.add(p.id);
+      }else held.add(p.id);
+      const parent="flow/"+f.id;
+      if(!rows.get(parent)?.data && (held.has(p.id)||keep.has(p.id))){
+        if(!decision("live/"+key,p,next,"This card’s Flow was also removed. Restore the Flow and card?")){
+          held.delete(p.id);keep.delete(p.id);continue;
+        }
+        held.delete(p.id);keep.add(p.id);
+        rows.set(parent,edit(rows.get(parent),scope.records.get(parent),device));
+      }
     }
+    scope.held=held;
+    if(keep.size)for(const [key,row] of withCards(rows,scope,keep,device))rows.set(key,row);
+    return withCards(rows,scope,held);
   }
   async function attachments(s,rows,listed,checkLocal){
     const known=new Map();
@@ -824,7 +917,7 @@
         total.textContent=describe([...combined]);
       };
       if(joining)preview();
-      el(box,"p","Kivo will save a local snapshot first. Changes and deletions sync both ways, including Read later, tags and bookmark notes. Browsing history stays local.");
+      el(box,"p","Kivo will save a local snapshot first. Changes and deletions sync both ways, including Read Later, tags and bookmark notes. Browsing history has a separate sync setting.");
       if(!joining)el(box,"p","Reconnecting will reconcile edits and deletions since the last sync.");
       if(!duplicates.length)return;
       el(box,"strong","Matching bookmarks · "+duplicates.length);
@@ -904,14 +997,16 @@
     const c=checkpoint();
     return c?mailbox(c.vault,c.device):null;
   }
-  async function send(to,url,title){
-    if(other())return ownerSync()?.send(to,url,title);
+  async function send(to,url,title,card){
+    if(other())return ownerSync()?.send(to,url,title,card);
     const s=session;
     if(!s?.started || !m.portableURL(url))return false;
     const targets=visiblePeers(s).filter(p=>to==="all"||p.device===to);
     if(!targets.length || s.mail.outgoing.length+targets.length>200)return false;
     const at=Date.now();
-    for(const p of targets)s.mail.outgoing.push({id:id(),to:p.device,url,title:String(title||url).slice(0,300),at});
+    if(!card || checkpoint()?.heldCards?.includes(card) ||
+       !m.spaces.some(w=>!w.localOnly && w.flows.some(f=>f.tabs.some(t=>m.identity(t)===card))))card=undefined;
+    for(const p of targets)s.mail.outgoing.push({id:id(),to:p.device,card,url,title:String(title||url).slice(0,300),at});
     await saveMailbox(s.mail);
     schedule(150);
     return true;
@@ -936,7 +1031,7 @@
         seen.add(p.device+"/"+x.id);
         box.seen.push({from:p.device,id:x.id,at:x.at});
         if(box.hidden.includes(p.device))continue;
-        const entry={id:x.id,from:p.device,name:p.name,url:x.url,title:x.title.slice(0,300),at:x.at};
+        const entry={id:x.id,from:p.device,name:p.name,card:typeof x.card==="string" && x.card.length<=128?x.card:undefined,url:x.url,title:x.title.slice(0,300),at:x.at};
         fresh.push(entry);
         box.received.unshift(entry);
       }
@@ -962,8 +1057,7 @@
       fail("Unsupported link delivery data.");
     return {outgoing,receipts};
   }
-  // Optional replica field. Older devices can continue syncing live notes.
-  async function readReplica(s, name, tag) {
+  async function replicaData(s, name) {
     let data;
     try {
       const encrypted = await read(file(s.store, name), metaLimit);
@@ -975,6 +1069,10 @@
     if (![1,2].includes(data.version) || data.device + ".replica" !== name || !Array.isArray(data.rows)) {
       fail("Unsupported sync data. No changes applied.");
     }
+    return data;
+  }
+  async function readReplica(s, name, tag) {
+    const data=await replicaData(s,name);
     return {
       tag, version: data.version,
       histories: data.histories,
@@ -982,6 +1080,8 @@
       mail: readMail(data),
       last: data.lastSync,
       library: data.library,
+      scopedLibrary: data.scopedLibrary,
+      routing: data.routing,
       preferences: data.preferences,
       extensions: data.extensions,
       icons: data.icons,
@@ -1027,7 +1127,7 @@
     if (!Number.isSafeInteger(own.last) || payload.lastSync - own.last >= 300_000) return true;
     if (own.label !== payload.label || own.platform !== payload.platform) return true;
     if (!same(payload.histories || [], own.histories || [])) return true;
-    for (const key of ["mail", "library", "preferences", "extensions", "icons", "rows"]) {
+    for (const key of ["mail", "library", "scopedLibrary", "routing", "preferences", "extensions", "icons", "rows"]) {
       if (!same(payload[key], own[key])) return true;
     }
     return !same(payload.visits, [...own.visits]);
@@ -1052,7 +1152,7 @@
     i=>[i.userContextId,m.contextName(i.userContextId),i.color,i.icon])]);
   const reviewRequired="Choose Sync now to review containers. No pages have been opened.";
   const upgradeRequired="Sync this vault on the original desktop first to upgrade its containers.";
-  async function prepareContainers(scope,base,prior,replicas,quiet){
+  async function prepareContainers(scope,base,prior,replicas,quiet,routeContexts=[]){
     const {bindings,numericRefs,encodeRecord,catalogEntry,covers,standard}=containers;
     const before=containerSnapshot();
     const [saved,identities]=JSON.parse(before);
@@ -1090,6 +1190,7 @@
     }
     for(const [key,data] of source)if(!superseded.has(key))
       for(const n of numericRefs(key,data))used.add(n);
+    for(const n of routeContexts)used.add(n);
     // Keep default-only vaults compatible. The first named assignment in
     // an existing vault is also an upgrade, even if it was just created.
     if(legacy && (prior || replicas.length) && !replicas.some(r=>r.version===2))
@@ -1176,11 +1277,23 @@
       if(!map.byLocal.has(n))map.bind(n,id());
       const key=map.byLocal.get(n),data={id:key,...available.get(n)};
       const old=original.get("container/"+key)?.data;
-      // Keep a deliberately chosen local alias without renaming the vault.
-      if(!catalog.has(key) || old)records.set("container/"+key,
-        old && same(data,previous.get(key))?old:catalogEntry("container/"+key,data));
+      // Only publish the fields edited here. Keep local aliases and precise
+      // iOS artwork when a desktop changes just the name.
+      if(!catalog.has(key) || old){
+        const priorLabel=previous.get(key);
+        const next=old && priorLabel?{...old}:data;
+        if(old && priorLabel){
+          for(const field of ["name","color","icon"])if(data[field]!==priorLabel[field]){
+            next[field]=data[field];
+            if(field==="color")delete next.iosTint;
+            if(field==="icon")delete next.iosIcon;
+          }
+        }
+        records.set("container/"+key,catalogEntry("container/"+key,next));
+      }
       return key;
     }
+    for(const n of routeContexts)lookup(n);
     for(const [key,row] of base)if(key.startsWith("container/") && row.data)lookup(map.byID.get(row.data.id));
     for(const [key,data] of source)if(!superseded.has(key))
       records.set(key,encodeRecord(key,data,lookup,source));
@@ -1207,6 +1320,22 @@
         map.bind(n,v.id);
         available.set(n,{name,icon,color});
       }
+      // Refresh labels in place. A manually linked account or duplicate
+      // name can have a deliberate local label. Never change its binding.
+      for(const [id,local] of previous){
+        const n=map.byID.get(id),here=available.get(n);
+        const was=original.get("container/"+id)?.data, row=rows.get("container/"+id);
+        if(!here || !was || !row?.data)continue;
+        const v=catalogEntry("container/"+id,row.data);
+        const follow=field=>here[field]===local[field] && local[field]===was[field] && was[field]!==v[field];
+        const name=follow("name") && v.name.length<=48 && !names.has(v.name.toLowerCase())?v.name:here.name;
+        const color=follow("color") && ids.containerColors.includes(v.color)?v.color:here.color;
+        const icon=follow("icon") && ids.containerIcons.includes(v.icon)?v.icon:here.icon;
+        if(name===here.name && color===here.color && icon===here.icon)continue;
+        if(!ids.update(n,name,icon,color))fail("Could not update a linked container’s appearance.");
+        names.add(name.toLowerCase());
+        available.set(n,{name,icon,color});
+      }
       temporary.clear();
       if(json(map.save())!==saved){
         prefs.setStringPref(bindingKey,json(map.save()));
@@ -1218,7 +1347,21 @@
         return [id,{id,...available.get(map.byID.get(id))}];
       }).sort(([a],[b])=>a.localeCompare(b));
     }
-    return {base:base.filter(([key])=>!superseded.has(key)),version,incoming,valid,view,commit};
+    return {base:base.filter(([key])=>!superseded.has(key)),version,incoming,valid,view,commit,byID:map.byID,byLocal:map.byLocal};
+  }
+
+  function libraryStores(rows,mapping){
+    const stores=new Map();
+    for(const [key,{data}] of rows){
+      if(!data||!/^(space|flow|page)\//.test(key))continue;
+      const item=key.startsWith("space/")?data:data.item;
+      const id=item.containerId??(key.startsWith("space/")&&!item.context?containers.standard:null);
+      if(!id)continue;
+      const context=id===containers.standard?0:mapping.byID?.get(id);
+      // A newly created local container is available on the next pass.
+      if(context!==undefined)stores.set(id,context);
+    }
+    return stores;
   }
 
   async function reviewReopening(scope,next,quiet){
@@ -1261,11 +1404,14 @@
     const label=deviceName(device);
     const options=m.syncOptions;
     const enabled=options.enabled();
-    const share=enableLibrary||options.booksEnabled()&&!!prior?.library;
+    const share=enableLibrary||options.booksEnabled()&&!!prior;
+    const history=options.historyEnabled()&&!!prior;
     if(enableLibrary&&(!prior||options.fxBooks()))fail("Unlock sync and turn off Firefox bookmark sync first.");
     // An unchanged poll can skip AddonManager. Capture the revision before
     // awaiting inventory so changes during this pass invalidate the next one.
-    const profileTag=json([containerSnapshot(),db.historyGeneration,s.mail.revision,enabled,extensionRevision,share?library.revision:null]);
+    const engine=await options.search();
+    const profileTag=json([engine,containerSnapshot(),db.historyGeneration,s.mail.revision,enabled,extensionRevision,
+      share?library.revision:null,history?library.historyRevision:null]);
     // Cloud assets are immutable. Reuse verified copies only within this
     // session while their ciphertext tag and size match. Manual checks still
     // read every remote object. Folder storage has no reliable change tags.
@@ -1282,12 +1428,13 @@
     }
     s.stable=null;
     const extensions=await options.inventory().catch(()=>undefined);
-    const local=share?await library.captureLibrary():null;
     const state=JSON.parse(original),scope=project(state);
     const { replicas, peers, own } = await loadReplicas(s, device, inventoryBefore, fullCheck);
+    // A pending close decision must not hide already authenticated devices.
+    if(prior && own && !own.retired)s.peers=peers;
     const copies = new Set();
     scope.peers=peers.filter(p=>!s.mail.hidden.includes(p.device));
-    const preferences=options.preferences(state,prior,replicas,device);
+    const preferences=options.preferences(state,prior,replicas,device,engine);
     scope.icons=new Map();
     const icons=new Map();
     for(const p of scope.pages.values()) if(m.portableURL(p.url) && m.safeIcon(p.icon))
@@ -1299,9 +1446,10 @@
     const upgrade=upgradeNavigation(prior,replicas,scope);
     const base=prior?.rows||[];
     const quiet=automatic || reviewConnection===null;
+    const routeSource=share?await library.routeSource(scope):null;
     const mapping=await prepareContainers(scope,prior?.navigation===34?base:upgrade(base),prior,
-      replicas.map(r=>r.legacy?{...r,rows:upgrade(r.rows)}:r),quiet);
-    const rows=localChanges(mapping.base,scope.records,device);
+      replicas.map(r=>r.legacy?{...r,rows:upgrade(r.rows)}:r),quiet,routeSource?.contexts);
+    const rows=localChanges(mapping.base,sharedRecords(scope,mapping.base,prior),device);
     for(const incoming of mapping.incoming)merge(rows,incoming,device,copies);
     // Upgrade existing replicas after reading peers, so an established
     // reference wins over the joining profile's viewport.
@@ -1314,8 +1462,8 @@
     }
     const resolved=resolution && resolveDraft(rows,device,resolution);
     if(prior)await workspaceRemovals(state,mapping.base,rows,scope,original);
-    guard(state,rows,device,scope);
-    let next=materialize(state,mapping.view(rows),scope,original);
+    const guarded=await guardedRows(state,rows,device,scope,prior);
+    let next=materialize(state,mapping.view(guarded),scope,original);
     if(!prior){
       const start = await reviewConnection?.(summary(state), summary(next.state), peers);
       if(!start) fail("Connection canceled. Your workspace has not changed.");
@@ -1328,9 +1476,27 @@
     if(original!==db.data || window.closed) fail(retry);
     await reviewReopening(scope,next.state,quiet);
     if(resolved || (prior && prior.version!==2 && mapping.version===2)) await db.snapshot();
-    let plan;
+    const stores=libraryStores(rows,mapping);
+    const contexts=new Map();
+    for(const [id,context] of stores){
+      if(share&&context)contexts.set("b/"+id+"/",context);
+      if(history)contexts.set("h/"+id+"/",context);
+    }
+    const scoped=await library.planScoped(contexts,prior?.scopedLibrary,replicas,device,localChanges,
+      async url=>hex(new Uint8Array(await crypto.subtle.digest("SHA-256",encode.encode(url)))));
+    const routes=share?library.planRoutes(routeSource,prior?.routing,replicas,mapping,device,localChanges):null;
+    // Saved flows are profile-wide, even when no shared workspace uses Places.
+    // Freeze the Places baseline while that container is out of scope.
+    let plan,local;
+    const onlySaved=!stores.has(containers.standard);
+    const capture=onlySaved?library.captureSaved:library.captureLibrary;
     if(share){
-      try{plan=await planLibrary(local, prior.library, replicas, device, enableLibrary, libraryApproval);}
+      local=await capture();
+      const saved=([k])=>k.startsWith("saved/");
+      const priorBooks=prior?.library;
+      const previous=onlySaved&&priorBooks?{aliases:[],rows:priorBooks.rows.filter(saved)}:priorBooks;
+      const sources=onlySaved?replicas.map(r=>({...r,library:r.library?.filter(saved)})):replicas;
+      try{plan=await planLibrary(local,previous,sources,device,enableLibrary||!previous,libraryApproval??{guided:true});}
       catch(error){
         if(review&&enableLibrary)review.enableLibrary=true;
         throw error;
@@ -1349,7 +1515,9 @@
       fail("Another profile updated the folder. Retrying shortly.");
     }
     if(original!==db.data || window.closed) fail(retry);
-    guard(state,rows,device,scope);
+    const firstHeld=scope.held;
+    await guardedRows(state,rows,device,scope,prior);
+    if(!same([...firstHeld],[...scope.held]))fail(retry);
     const list=[...rows].sort(([a],[b])=>a.localeCompare(b));
     const visits=[];
     for(const [key,p] of scope.pages){
@@ -1359,11 +1527,15 @@
     visits.sort(([a],[b])=>a.localeCompare(b));
     const published=extensions===undefined?own?.extensions:extensions;
     const books=plan?.checkpoint.rows;
+    if(plan&&onlySaved){
+      const frozen=prior?.library;
+      plan.checkpoint={aliases:frozen?.aliases??[],rows:[...(frozen?.rows??[]).filter(([k])=>!k.startsWith("saved/")),...books]};
+    }
     const mail=await exchange(s,peers);
     const lastSync=Date.now();
     const payload = {
       version: mapping.version, device, label, platform, lastSync, mail, visits, preferences,
-      extensions: published, icons: iconList, library: books, rows: list
+      extensions: published, icons: iconList, library: books, routing: routes?.entries, scopedLibrary: scoped.published, rows: list
     };
     // Reserve space for the history field and encryption overhead. The
     // final serialized length below remains authoritative.
@@ -1380,29 +1552,39 @@
 
     if(original!==db.data || window.closed || !mapping.valid())fail(retry);
     const containerLabels=mapping.commit?.(rows);
-    const nextState = mapping.commit ? materialize(state,mapping.view(rows),scope,original).raw : next.raw;
+    const nextState = mapping.commit ? materialize(state,mapping.view(guarded),scope,original).raw : next.raw;
     const saved = json({
       folder: s.folder, vault, epoch: s.epoch, generation: hex(s.header.slice(7, 23)),
-      device, version:mapping.version, containerLabels, navigation: 34, preferences, library: plan?.checkpoint ?? prior?.library, rows: list
+      device, version:mapping.version, containerLabels, navigation: 34, preferences, library: plan?.checkpoint ?? prior?.library,
+      routing:routes?.entries??prior?.routing, scopedLibrary:scoped.saved, heldCards:scope.held.size?[...scope.held]:undefined, rows: list
     });
     const allowed = () => !window.closed && mapping.valid() && same(enabled, options.enabled()) && original === db.data;
     if (!allowed()) fail(retry);
-    if(plan&&(plan.changed||enableLibrary)){
+    if(plan&&(plan.changed||enableLibrary||!same(routes.entries,prior?.routing??[]))){
       for(const w of Services.wm.getEnumerator("navigator:browser")){
         if(w.document.querySelector("#library-form[open]"))fail("Finish editing your Library before syncing.");
       }
-      if(!same(local,await library.captureLibrary()))fail("Library changed during review. Retry sync.");
-      if(plan.changed)await library.applyLibrary(local,plan.after,allowed);
+      if(!same(local,await capture()))fail("Library changed during review. Retry sync.");
+      if(plan.changed)await (onlySaved?library.applySaved:library.applyLibrary)(local,plan.after,allowed);
       if(!allowed())fail(retry);
     }
+    await routes?.apply(allowed);
+    await scoped.apply(allowed);
+    if(!allowed())fail(retry);
     // Persist the local checkpoint before publishing. An interrupted
     // upload must be retryable without replaying an accepted merge.
     if (saved !== db.syncState || original !== nextState) {
       await db.applySync(original, nextState, saved);
     }
+    closeAnswer=null;
+    // A remote permanent deletion has the same revision lifetime as a
+    // local one. A missing row, ordinary Trash or workspace removal does not.
+    const purged = state.notes.filter(n => !n.asset && !scope.local.has(n.space) &&
+      rows.get("space/" + n.space)?.data && rows.get("note/" + n.id)?.data === null);
+    if (purged.length) await db.forgetPurgedNotes(purged.map(n => n.id));
     if (incoming.size) await db.importHistories(incoming);
     if (enableLibrary) prefs.setStringPref(pref + "library", "kivo");
-    options.apply(state.settings, preferences);
+    await options.apply(state.settings, preferences,engine);
     if (update) await publishReplica(s, device, own, bytes);
     await options.scan(replicas.filter(r=>r!==own)).catch(()=>{});
     if(fullCheck)s.checkedAt=lastSync;
@@ -1520,8 +1702,39 @@
     finally{s.roleChecked=Date.now();s.rolePending=false;}
     if(s===session&&ui)render();
   }
+  let closeNotice;
+  function showCloseNotice(){
+    const saved=checkpoint(),id=session && saved?.heldCards?.[0];
+    const tab=id && m.spaces.flatMap(w=>w.flows.flatMap(f=>f.tabs)).find(t=>m.identity(t)===id);
+    const title=tab?.label||"Untitled card";
+    if(tab && closeNotice?.tab===tab && closeNotice.title===title)return;
+    closeNotice?.remove();
+    closeNotice=null;
+    if(!tab || !m.library?.addNotice)return;
+    const row=closeNotice=document.createElement("div");
+    row.id="sync-close-notice";
+    row.className="kl-notice kl-blocked";
+    row.setAttribute("role","status");
+    row.tab=tab;row.title=title;
+    const link=action(row,"",()=>m.jumpCard(tab),"kl-link");
+    el(link,"strong","Card closed on another device");
+    el(link,"small",title);
+    const answer=async keep=>{
+      if(backgroundPass)await backgroundPass;
+      if(row!==closeNotice||!tab.isConnected||busy||review)return;
+      const clock=checkpoint().rows.find(([key])=>key==="page/"+id)?.[1].clock;
+      const page=project(JSON.parse(db.data)).pages.get(id);
+      if(!clock||!page)return;
+      closeAnswer={id,url:page.url,clock,keep};
+      try{await sync();}finally{closeAnswer=null;}
+    };
+    action(row,"Close here",()=>answer(false));
+    action(row,"Keep everywhere",()=>answer(true));
+    m.library.addNotice(row);
+  }
   function render(){
     if(!ui || window.closed) return;
+    showCloseNotice();
     const saved=checkpoint(),running=!!session,auto=!!remembered();
     const cloud=saved&&remote(saved.folder)?credential(saved.folder):null;
     const expired=!other()&&!running&&!!cloud?.label&&prefs.getStringPref(pref+"signedOut","")===cloud.label;
@@ -1719,7 +1932,7 @@
         throw error;
       }finally{secret?.fill(0);}
     });
-    if(ok && includeAll && session?.started)await m.syncOptions.finishSetup();
+    if(ok && includeAll && session?.started)await m.syncOptions.finishSetup(includeAll);
     return ok;
   }
   let backgroundPass;
@@ -1740,10 +1953,13 @@
   }
   function lockSession(){
     prefs.setBoolPref(pref+"paused",true);
-    clearSecurityNotice();clearPairNotice();stopWatching();session=null;review=null;notice="";choices.clear();
+    closeAnswer=null;clearSecurityNotice();clearPairNotice();stopWatching();session=null;review=null;notice="";choices.clear();
     if(db.syncOwner===window) db.syncOwner=null;
   }
-  function resolve(keep){
+  async function resolve(keep){
+    const pending=review;
+    if(backgroundPass)await backgroundPass;
+    if(review!==pending)return false;
     if(!review || busy) return false;
     const {token,enableLibrary}=review;
     choices.set(token,keep);review=null;
@@ -1759,14 +1975,24 @@
     }
   });
   function tick(){
-    if(!m.storageReady || busy || review || document.querySelector(".sync-compare[open]") || Date.now()<nextRetry) return;
+    if(!m.storageReady || busy || document.querySelector(".sync-compare[open]") || Date.now()<nextRetry) return;
     if(other()){render();return;}
+    if(review)return;
     if(session) backgroundPass=job(async()=>{await pass(session, { automatic: true });await backups.daily(session);},true).finally(()=>{backgroundPass=null;});
     else if(remembered() && !paused()) resume();
     else render();
   }
   const confirmation=m.confirmSync;
   m.folderSync={connect,sync,pause,resolve,resume,send,recover,
+    pendingClose:id=>!!checkpoint()?.heldCards?.includes(id),
+    deliveryHelp(){
+      if(other())return ownerSync()?.deliveryHelp()||"Check Sync in the main Kivo window.";
+      if(!checkpoint())return "Set up Kivo Sync on this device and another device using the same vault.";
+      if(!session)return "Sync is disconnected. Open Sync settings to sign in or unlock it.";
+      if(review||notice)return "Sync needs attention. Check Sync settings and try again.";
+      if(session.mail?.hidden.length)return "Some devices are hidden. In Sync settings, open Profiles and vault recovery and choose Show forgotten devices.";
+      return "No other devices found yet. Open Kivo on the other device, sync both devices with the same vault, then try again.";
+    },
     devices:()=>other()?ownerSync()?.devices()||[]:visiblePeers(session).map(({device,name,platform})=>({device,name,platform})),
     async received(){return (await localMailbox())?.received||[];},
     async dismiss(x){
@@ -1834,7 +2060,7 @@
     }catch{dispose();}
   }
   function edited(){if(session)schedule();}
-  function libraryEdited(){if(session && m.syncOptions.booksEnabled())schedule();}
+  function libraryEdited(){if(session && (m.syncOptions.booksEnabled()||m.syncOptions.historyEnabled()))schedule();}
   function foreground(){schedule(400);}
   function wake(){nextRetry=0;schedule(700);}
   const observers=[["kivo-library-snapshot-needed",libraryEdited],["kivo-workspace-edited",edited],
@@ -2531,7 +2757,8 @@
         }
         startSetup();
         prefs.clearUserPref(pref+"library");
-        clearSecurityNotice();clearPairNotice();stopWatching();session=null;review=null;choices.clear();activity.length=0;
+        prefs.clearUserPref(pref+"history");
+        closeAnswer=null;clearSecurityNotice();clearPairNotice();stopWatching();session=null;review=null;choices.clear();activity.length=0;
         prefs.clearUserPref(pref+"last");
         Services.obs.notifyObservers(null,"kivo-handoff-changed");
         if(db.syncOwner===window) db.syncOwner=null;

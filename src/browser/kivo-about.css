@@ -1,0 +1,35 @@
+#kivo-about {
+  color-scheme:dark;box-sizing:border-box;width:min(438px,94vw);max-height:92vh;overflow:auto;
+  margin:auto;padding:22px 24px 16px;
+  color:#eef4ff;background:#141f31;border:1px solid #3b4c64;border-radius:17px;
+  box-shadow:0 20px 65px #0008;font:13px/1.5 system-ui;
+  &::backdrop {background:#03081188;}
+  & header,& nav,& footer,& .ka-update {display:flex;align-items:center;gap:14px;}
+  & header::before {content:"";flex:none;width:42px;height:42px;background:url("chrome://browser/content/kivo-mark.svg") center/contain no-repeat;}
+  & h1,& h2,& p {margin:0;}
+  & h1 {font-size:23px;line-height:1.25;letter-spacing:-.6px;}
+  & h2 {font-size:16px;}
+  & .ka-version {color:#b1c1da;font-size:12px;font-variant-numeric:tabular-nums;}
+  & .ka-update,& section {
+    background:#0b1525;border:1px solid #ffffff16;border-radius:11px;
+    margin:21px 0 12px;padding:13px 14px;
+  }
+  & .ka-update {justify-content:space-between;flex-wrap:wrap;}
+  & .ka-update p {flex:1 1 145px;}
+  & .ka-update button {flex:none;}
+  & section {display:grid;gap:10px;color:#dce6f4;}
+  & nav,& footer {flex-wrap:wrap;gap:6px 20px;}
+  & footer {margin-top:13px;padding-top:10px;border-top:1px solid #ffffff19;}
+  & button {
+    border:none;background:transparent;color:var(--card-text);cursor:pointer;
+    padding:5px 0;font:500 13px system-ui;border-radius:5px;
+  }
+  & button:focus-visible {outline:2px solid var(--card-text);outline-offset:2px;}
+  & .ka-link:hover {text-decoration:underline;}
+  & .ka-close {margin-inline-start:auto;align-self:flex-start;flex:none;width:28px;padding:0;color:#cbd6e5;font:21px/28px system-ui;}
+  & .ka-close:hover {background:#ffffff14;}
+  & .ka-action {background:var(--card-accent);color:var(--card-ink);padding:8px 12px;font-weight:600;border-radius:8px;}
+  & .ka-action:enabled:hover {filter:brightness(1.08);}
+  & .ka-action:disabled {opacity:.6;cursor:default;}
+  & footer button {font-size:12px;color:#b1c1da;}
+}

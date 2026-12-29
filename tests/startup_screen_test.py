@@ -3,6 +3,8 @@ import base64, tempfile, time
 from pathlib import Path
 from storage_test import browser, demo, wait
 
+demo.use_staged_runtime()
+
 with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tmp:
     with browser(Path(tmp)) as js:
         wait(js,"!document.getElementById('kivo-startup')")
@@ -23,6 +25,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         wait(js,"extra.CardFlows?.storageReady && !extra.document.getElementById('kivo-startup')")
         js("extra.close();window.resizeTo(960,640);document.body.append(sampleCover)")
         time.sleep(.4)
+        (demo.ROOT/'dist').mkdir(exist_ok=True)
         (demo.ROOT/'dist/startup-preview.png').write_bytes(base64.b64decode(js.call('WebDriver:TakeScreenshot',full=False)['value']))
         js("""sampleCover.remove();Services.prefs.setIntPref('ui.prefersReducedMotion',1)""")
         wait(js,"matchMedia('(prefers-reduced-motion: reduce)').matches")

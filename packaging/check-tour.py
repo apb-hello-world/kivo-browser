@@ -12,6 +12,9 @@ profile=Path(tempfile.mkdtemp(prefix="FirstFlightTest"))
 # Exercise the packaged defaults instead, including the startup URL.
 prefs='user_pref("marionette.port",0);\nuser_pref("remote.prefs.recommended",false);\n'
 if dev: prefs+='user_pref("cardbrowser.flyMode",true);\nuser_pref("cardbrowser.firstFlight.preview",true);\nuser_pref("browser.aboutwelcome.enabled",false);\nuser_pref("datareporting.policy.dataSubmissionEnabled",false);\n'
+# Exercise the tour in an isolated, already activated profile. beta_gate_test
+# separately checks the complete activation handoff with a mock response.
+prefs+='user_pref("cardbrowser.beta.activated",true);\n'
 (profile/'user.js').write_text(prefs)
 
 def test(relaunch=False):
@@ -62,6 +65,8 @@ def test(relaunch=False):
                 Services.appinfo.name,window.CardFlows?.storageReady,gBrowser.tabs.length,gBrowser.currentURI.spec,
                 Services.prefs.getBoolPref("cardbrowser.flyMode",false),
                 Services.console.getMessageArray().filter(x=>/onboarding.js|live-cards.js|fly-mode.js|new-tab.js|flows.js/.test(x.message)).slice(-4).map(x=>x.message.slice(0,180))]""")
+            tour("if(!q('.intro').hidden)q('.skip-intro').click()")
+            assert tour("return q('.skip-intro').hidden && !q('section').inert")
             for _ in range(5):
                 tour("q('.primary:not([hidden]),.skip-lesson:not([hidden])').click()")
             assert tour("return q('.primary').textContent==='Open Kivo'")
@@ -169,9 +174,11 @@ def test(relaunch=False):
                         for(let i=0;i<14;i++) card.dispatchEvent(new WheelEvent('wheel',
                           {bubbles:true,altKey:true,deltaMode:0,deltaY:%d,clientX:b.x+60,clientY:b.y+60}));
                         return ['Canvas',q('.foot').textContent,card.offsetWidth]"""%delta)
+                assert "100%" in trackpad(-5)[1]
+                time.sleep(.45)
                 aligned=trackpad(-5)
                 assert "Aligned" in aligned[1]
-                time.sleep(.3)
+                time.sleep(.45)
                 assert tour("return Math.abs(q('.aligned').getBoundingClientRect().left-q('.viewport').getBoundingClientRect().left-6)<1")
                 fitted=trackpad(-5)
                 assert "Fit window" in fitted[1] and fitted[2]>aligned[2]
@@ -179,6 +186,8 @@ def test(relaunch=False):
                 assert wheel(3)==aligned
                 assert "5%" in wheel(3,18)[1]
                 assert wheel(3)[0]=="Canvas"
+                tour("q('.tour-more').click()")
+                assert tour("return q('.tour-flows').clientWidth>0")
                 tour("q('.tour-flows').click()")
                 time.sleep(.25)
                 assert geometry()==size,(geometry(),size)

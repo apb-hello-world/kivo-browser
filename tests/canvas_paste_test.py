@@ -9,9 +9,15 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT) as t,browser(Path(t)/'test') as 
     if sys.platform=="darwin":
         geometry=js("""const tool=document.querySelector('#navigator-toolbox');
         tool.style.setProperty('--fullscreen-menubar-shift','39px');tool.classList.add('fullscreen-floating-toolbox');tool.style.translate='0 39px';
-        return ['#sidebar-button','#fxa-toolbar-menu-button','#navigator-toolbox','#cards-dock','#tabbrowser-tabpanels'].map(s=>{let r=document.querySelector(s).getBoundingClientRect();return [s,r.x,r.right,r.y,r.bottom]})""")
+        const firstTool=document.documentElement.hasAttribute('kivo-context')?'#kivo-context':'#back-button';
+        return ['#sidebar-button',firstTool,'#navigator-toolbox','#cards-dock','#tabbrowser-tabpanels'].map(s=>{let r=document.querySelector(s).getBoundingClientRect();return [s,r.x,r.right,r.y,r.bottom]})""")
         print('GEO',geometry)
-        assert geometry[0][2]==geometry[1][1] and geometry[2][4]==geometry[3][3]==geometry[4][3]
+        assert geometry[0][2]<=geometry[1][1] and geometry[2][4]==geometry[3][3]==geometry[4][3]
+        wait(js,"""(()=>{const box=s=>document.querySelector(s).getBoundingClientRect();
+            const shelf=box('.side-browser-tools'),profile=box('#fxa-toolbar-menu-button');
+            return profile.width>0 && profile.top>=shelf.top-1 && profile.bottom<=shelf.bottom+1 &&
+              document.querySelector('#fxa-toolbar-menu-button').contains(document.elementFromPoint(
+                profile.x+profile.width/2,profile.y+profile.height/2));})()""")
         js("""let t=document.querySelector('#navigator-toolbox');t.style.translate='';t.classList.remove('fullscreen-floating-toolbox');t.style.removeProperty('--fullscreen-menubar-shift')""")
         for item in ['bookmarksShowAll','menu_showAllHistory','menu_openDownloads']:
             js("document.getElementById('"+item+"').doCommand()")

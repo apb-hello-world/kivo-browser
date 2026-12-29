@@ -292,7 +292,7 @@
     }
     if (!flows.some(f=>f.tabs.some(t=>pins.has(t)))) {
       const empty=document.createElement("p");
-      empty.textContent="Use the pin in a card header to keep it here.";
+      empty.textContent="Choose Pin card from a card’s menu to keep it here.";
       pinList.append(empty);
     }
   }
@@ -300,9 +300,7 @@
   pinList.addEventListener("beforetoggle",e=>{
     if (e.newState!=="open") return;
     renderList();
-    const r=pinsButton.getBoundingClientRect();
-    pinList.style.left=Math.max(6,Math.min(r.left,window.innerWidth-370))+"px";
-    pinList.style.top=r.bottom+7+"px";
+    window.CardFlows.placePopup(pinList,pinsButton);
   });
   let pinDrag=null, pendingPins=false;
   function reorderPins(links,from,to) {
@@ -409,14 +407,19 @@
     const f=current();
     if (!f) return;
     window.CardFlows.applyColors?.();
-    picker.textContent=f.name+"    ·    "+f.tabs.filter(t=>representative(t)===t).length;
+    updatePicker(f);
+  }
+  function updatePicker(f=current()) {
+    if(!f)return;
+    picker.textContent=document.documentElement.hasAttribute("kivo-unified")?"Flows overview":
+      f.name+"    ·    "+f.tabs.filter(t=>representative(t)===t).length;
   }
   function savePositions(viewOnly=false) {
     if (!ready || !persist || window.closed) return;
     if(!viewOnly) model.storageChanged?.();
     const state=JSON.stringify(spaces.map(w=>({
       id:w.id,name:w.name,context:w.context,folded:w.folded,free:w.free,canvas:w.canvas,accent:w.accent,surface:w.surface,quickAccess:w.quickAccess,
-      fittedPage:w.fittedPage,selected:w.flows.map(f=>f.tabs.indexOf(w.selected)),
+      splitViews:splitRecords(w),fittedPage:w.fittedPage,selected:w.flows.map(f=>f.tabs.indexOf(w.selected)),
       flows:w.flows.map(f=>({context:f.context,accent:f.accent,unassigned:f.unassigned,
       id:f.id,name:f.name,layout:f.layout,cardGroups:f.cardGroups,last:f.tabs.indexOf(f.last),offset:f.offset,collapsed:!!f.collapsed
     }))})));
@@ -434,7 +437,7 @@
   }
   function saveWidth(tab) {
     model.storageChanged?.();
-    if (group(tab)) {save();return;}
+    if (group(tab)||viewSplit(tab)) {save();return;}
     if (!ready || !persist || !tab?.isConnected || tab.closing) return;
     if (heights.has(tab)) store.setCustomTabValue(tab,heightKey,String(heights.get(tab)));
     else store.deleteCustomTabValue(tab,heightKey);
@@ -482,7 +485,10 @@
     if (pages.includes(before)) return;
     before=group(before)?.pages[0]??before;
     const old=find(tab);
-    if (old && owner(old)!==owner(f)) for (const t of pages) coordinates.delete(t);
+    if (old && owner(old)!==owner(f)) for (const t of pages) {
+      unlinkView(t);
+      coordinates.delete(t);
+    }
     if (old) {
       const index=old.tabs.indexOf(pages[0]);
       old.tabs=old.tabs.filter(t=>!pages.includes(t));
@@ -496,9 +502,61 @@
     if (pages.includes(gBrowser.selectedTab)) f.collapsed=false;
     if (commit) save();
   }
+  // View links are independent of tile membership. Only Page view should
+  // ever borrow geometry from the other card.
+  function splitRecords(w) {
+    if(!Array.isArray(w?.splitViews)||!w.splitViews.length)return;
+    const used=new Set(),keys=new Set();
+    const records=w.splitViews.filter(r=>{
+      if(typeof r?.id!=="string"||!r.id||r.id.length>128||keys.has(r.id)||
+          typeof r.name!=="string"||r.name.length>80||
+          !Array.isArray(r.pages)||r.pages.length!==2||r.pages[0]===r.pages[1]||
+          !r.pages.every(id=>typeof id==="string"&&id&&!used.has(id))||
+          !Array.isArray(r.weights)||r.weights.length!==2||
+          !r.weights.every(v=>Number.isFinite(v)&&v>0&&v<=10000))return false;
+      keys.add(r.id);
+      for(const id of r.pages)used.add(id);
+      return true;
+    });
+    return records.length?records:undefined;
+  }
+  function viewSplit(tab) {
+    const w=tab&&owner(find(tab));
+    if(!w?.splitViews?.length||group(tab))return;
+    const id=identity(tab),record=splitRecords(w)?.find(r=>r.pages.includes(id));
+    if(!record)return;
+    const all=w.flows.flatMap(f=>f.tabs);
+    const pages=record.pages.map(key=>all.find(t=>identity(t)===key));
+    if(pages.some(t=>!t||group(t)||t.kivoTemporary||t.kivoReceived))return;
+    const weights=new Map(pages.map((t,i)=>[t,record.weights[i]]));
+    return {record,pages,weights,name:record.name,id:record.id,
+      active:pages.includes(gBrowser.selectedTab)?gBrowser.selectedTab:tab};
+  }
+  function unlinkView(t) {
+    const w=owner(find(t));
+    if(!w?.splitViews?.length)return;
+    const id=identity(t);
+    w.splitViews=splitRecords(w)?.filter(r=>!r.pages.includes(id));
+  }
+  function differentLocation(a,b) {
+    return find(a)!==find(b)||model.cardGroups.groupOf(a)!==model.cardGroups.groupOf(b);
+  }
+  function canJoin(a,b) {
+    if(!a||!b||!find(a)||owner(find(a))!==owner(find(b))||members(a).includes(b)||
+       viewSplit(a)||viewSplit(b))return false;
+    return !differentLocation(a,b)||persist&&[a,b].every(t=>!group(t)&&!pinFor(t)&&
+      !t.kivoReceived&&!t.kivoTemporary&&!t.closing&&!model.fresh.has(t));
+  }
   function join(source,target,name) {
     const flow=find(target);
-    if (!flow || !find(source) || members(target).includes(source)) return;
+    if (!canJoin(source,target)) return;
+    if(differentLocation(source,target)){
+      const w=owner(flow);
+      w.splitViews=[...splitRecords(w)??[],{id:crypto.randomUUID(),name:(name||"Split card").slice(0,80),
+        pages:[identity(source),identity(target)],weights:[1,1]}];
+      save();
+      return;
+    }
     const pages=[...members(target),...members(source)];
     const active=pages.includes(gBrowser.selectedTab)?gBrowser.selectedTab:target;
     const bundle={id:crypto.randomUUID(),name,active,pages,height:group(target)?.height,width:group(target)?.width};
@@ -522,6 +580,8 @@
     save();
   }
   function renameGroup(tab,name) {
+    const link=viewSplit(tab);
+    if(link){link.record.name=name.slice(0,80);save();return;}
     const g=group(tab);
     if (!g) return;
     g.name=name;
@@ -529,6 +589,7 @@
     save();
   }
   function ungroup(tab) {
+    if(viewSplit(tab)){unlinkView(tab);save();return;}
     for (const t of members(tab)) {groups.delete(t);if(t!==tab) coordinates.delete(t);}
     renderPins();
     save();
@@ -559,7 +620,7 @@
     try { window.BrowserCommands.openTab(); }
     finally { destination=null; }
   }
-  add.onclick=()=>newCard();
+
   function selectSpace(next) {
     if (!next || next===space) return;
     window.CardFlows.closeOverview?.();
@@ -610,6 +671,7 @@
   }
   function moveFlow(source,next) {
     if (source.unassigned || !flows.includes(source) || next===space || !spaces.includes(next)) return;
+    for(const t of source.tabs)unlinkView(t);
     const selected=source.tabs.includes(gBrowser.selectedTab);
     const record=model.trackChange("Moved flow",source.name+" from "+space.name+" to "+next.name,source.tabs);
     flows.splice(flows.indexOf(source),1);
@@ -672,6 +734,7 @@
       if (dest) {
         const next=whole?dest:owner(dest);
         if (!spaces.includes(next) || (whole?next===w:dest===source)) return false;
+        if(!whole&&next!==w)for(const tab of tabs)unlinkView(tab);
         const record=model.trackChange(whole?"Deleted workspace and moved flows":"Deleted flow and moved cards",
           (whole?w.name:w.name+" / "+source.name)+" to "+next.name+(whole?"":" / "+dest.name),tabs);
         if (whole) {
@@ -883,6 +946,7 @@
     },
     links,coordinates,wakePage:t=>store.wakeKivoPage(t),wirePins,pageIcon,pinLink,configurePins,reorderPins,workspacePins:()=>[...pins].filter(t=>flows.includes(find(t))),identity,applySelection,savePositions,renderPins,reopen,planDelete,moveCard,moveFlow,moveAllCards,rows,find,current,neighbor,make,save,insert,newCard,picker,
     widths,saveWidth,saveCanvasPositions,remember,fresh,togglePin,isFavorite,toggleFavorite,isPinned:tab=>!!pinFor(tab),group,members,representative,join,ungroup,renameGroup,
+    splitRecords,viewSplit,canJoin,updatePicker,
     draggingPin:()=>!!pinDrag,get ready(){return ready;}};
   const events=gBrowser.tabContainer;
   // Capture before SessionStore's tabContainer listener. Firefox owns the
@@ -928,13 +992,13 @@
       flow:f.id,flowName:f.name,flowContext:f.context,flowAccent:f.accent,flowLayout:f.layout,unassigned:f.unassigned,row:w.flows.indexOf(f),
       i,before:identity(f.tabs[i-1]),after:identity(f.tabs[i+1]),
       links:links.get(t),xy:coordinates.get(t),id:identity(t),alias:aliases.get(t),width:widths.get(t),height:heights.get(t),pin:!!pinFor(t),
-      pinIndex:[...pins].indexOf(pinFor(t)),favorite:isFavorite(t),
+      pinIndex:[...pins].indexOf(pinFor(t)),favorite:isFavorite(t),splitView:viewSplit(t)?.record,
       group:g && {id:g.id,name:g.name,width:g.width,height:g.height,
         panes:g.pages.map(p=>[identity(p),g.weights.get(p)??1])}
     };
   }
   window.addEventListener("TabClose",e=>{
-    if (!ready || e.detail?.adoptedBy || e.detail?.skipSessionStore) return;
+    if (!ready || e.detail?.adoptedBy || e.detail?.skipSessionStore || e.target.kivoReceived) return;
     const t=e.target, f=find(t);
     if (!f) return;
     const w=owner(f), state=batchClose.get(t)??closeState(t,f);
@@ -1009,6 +1073,11 @@
     if (!group(t) && group(f.tabs[slot])) slot=f.tabs.indexOf(group(f.tabs[slot]).pages[0]);
     f.tabs.splice(slot,0,t);
     store.setCustomTabValue(t,identityKey,s.id);
+    if(s.splitView&&splitRecords({splitViews:[s.splitView]})&&s.splitView.pages.includes(s.id)){
+      const other=w.flows.flatMap(flow=>flow.tabs).find(p=>p!==t&&s.splitView.pages.includes(identity(p)));
+      if(other&&!viewSplit(other)&&!group(other)&&!group(t)&&!pinFor(other)&&!s.pin)
+        w.splitViews=[...splitRecords(w)??[],s.splitView];
+    }
     if (s.links) links.set(t,s.links);
     if(typeof s.alias==="string"&&s.alias)aliases.set(t,s.alias);
     if (s.xy) {w.free=true;coordinates.set(t,coordinates.get(group(t)?.pages.find(p=>p!==t))||s.xy);}
@@ -1129,6 +1198,13 @@
   events.addEventListener("SSTabRestored",refreshTabPresentation);
   events.addEventListener("TabOpen",e=>{
     if (e.detail?.kivoTemporary) {e.target.kivoTemporary=true;return;}
+    if (e.detail?.kivoReceived) {
+      const t=e.target,b=t.linkedBrowser;
+      t.kivoReceived=true;
+      b.kivoReceived=true;
+      b.setAttribute("disableglobalhistory","true");
+      if(b.browsingContext)b.browsingContext.useGlobalHistory=false;
+    }
     if (!ready || find(e.target) || model.adoptPeek?.(e)) return;
     const tab=e.target;
     model.keepingView?.push(tab);
@@ -1167,6 +1243,7 @@
   });
   events.addEventListener("TabClose",e=>{
     if (model.applyingStorage) return;
+    unlinkView(e.target);
     if (model.keepingView) model.closedDuringCommand=true;
     const slot=[...pins].indexOf(e.target);
     const hidden=pins.has(e.target)&&model.cardGroups.pinHidden(e.target);

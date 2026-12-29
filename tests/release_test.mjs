@@ -40,6 +40,23 @@ import {readFileSync} from 'node:fs';
 import {recordRelease,installedRelease} from '../src/platform/KivoUpdate.sys.mjs';
 const notes=JSON.parse(readFileSync(new URL('../docs/updates.json',import.meta.url)));
 assert.equal(notes[0].tag,installedRelease);
+
+// Windows exposes the same build in the launcher, setup and installed apps list.
+const resource=readFileSync(new URL('../packaging/kivo.rc',import.meta.url),'utf8');
+const setup=readFileSync(new URL('../packaging/setup.nsi',import.meta.url),'utf8');
+const numeric=resource.match(/^FILEVERSION (\d+,\d+,\d+,\d+)\s*$/m)?.[1];
+assert.ok(numeric);
+const dotted=numeric.replaceAll(',', '.');
+assert.equal(resource.match(/^PRODUCTVERSION ([\d,]+)/m)?.[1],numeric);
+assert.equal(resource.match(/VALUE "FileVersion", "([^"]+)"/)?.[1],dotted);
+assert.equal(setup.match(/^VIProductVersion "([^"]+)"/m)?.[1],dotted);
+assert.equal(setup.match(/^VIAddVersionKey "FileVersion" "([^"]+)"/m)?.[1],dotted);
+assert.equal(setup.match(/"DisplayVersion" "([^"]+)"/)?.[1],dotted);
+if(installedRelease.startsWith('beta-')){
+  const product=resource.match(/VALUE "ProductVersion", "([^"]+)"/)?.[1];
+  assert.ok(product?.endsWith(' '+installedRelease.replace('beta-', 'Beta ')));
+}
+console.log('PASS Windows launcher, setup, installed apps and beta label');
 for(const {changes} of notes){
   assert.ok(Object.keys(changes).length);
   for(const [category,items] of Object.entries(changes)){
@@ -58,6 +75,10 @@ assert.equal(recordRelease(prefs,'20260101000002','preview-99'),true);
 assert.equal(recordRelease(prefs,'20260101000002','preview-99'),false);
 assert.equal(recordRelease(prefs,'20260101000001'),false);
 assert.equal(recordRelease(prefs,'invalid'),false);
+marker=oldBuild+"|"+notes[1].tag;
+assert.equal(recordRelease(prefs,newBuild),true);
+assert.equal(marker,newBuild+"|"+installedRelease);
+assert.equal(recordRelease(prefs,"20260101000002"),false);
 console.log('PASS installed release, fresh profile, repeat, rebuild, upgrade and rollback');
 
 // Synthetic packages and an ephemeral key exercise the same signatures as the client.

@@ -969,9 +969,6 @@
         });
       }
     }
-    const rect=anchor.getBoundingClientRect();
-    box.style.left=Math.max(8,Math.min(innerWidth-box.offsetWidth-10,rect.left))+"px";
-    box.style.top=Math.max(8,Math.min(innerHeight-box.offsetHeight-10,rect.bottom+5))+"px";
     box.querySelector("button,summary")?.focus();
   }
   m.openLinks=openLinks;
@@ -1132,6 +1129,7 @@
       if (expandable) parent=el(parent,"div",null,"tree-branch");
       const row=el(parent,"div",null,"tree-row");
       row.cardTab=t;
+      row.toggleAttribute("data-received-preview",!!t.kivoReceived);
       m.styleFlow(row,f);
       if (!reference) {
         home.set(t,row);
@@ -1166,6 +1164,14 @@
           incoming.title="Opened from "+name(origin)+" in "+m.find(origin).name;
         }
         m.wireSidebarDrag(link,t);
+        const split=m.viewSplit(t);
+        if(split){
+          const peer=split.pages.find(p=>p!==t);
+          const indicator=action(row,"◫",()=>m.splitOptions(t,indicator),"tree-related");
+          indicator.title="Split with "+m.cardName(peer)+" · "+m.find(peer).name;
+          indicator.setAttribute("aria-label",indicator.title);
+          indicator.setAttribute("aria-haspopup","true");
+        }
         if (related.length) {
           const count=action(row,"",()=>openLinks(t,count,null,true),"tree-related");
           el(count,"span",null,"wire-port");

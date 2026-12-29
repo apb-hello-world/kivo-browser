@@ -164,10 +164,36 @@ python tests/canvas_item_test.py
 python tests/canvas_previews_test.py
 python tests/canvas_shortcuts_test.py
 python tests/files_test.py
+python tests/file_playback_test.py
 python tests/float_workspace_test.py
 python tests/float_handoff_test.py
 python tests/sidebar_grid_test.py
 ```
+
+### Sync deletion and recovery
+
+The file playback test uses FFmpeg to generate a silent MP4 unless you pass an existing local MP4 path. It runs with muted playback in a disposable profile and checks Canvas, File Info, Float, and Ctrl+T.
+
+Run `python -B tests/sync_test.py` for discovery, unrelated edits and **Keep everywhere** while a protected card awaits a closure decision. With the Kivo Cloud test dependencies installed, run `python -B tests/cloud_handoff_test.py ../kivo-cloud` for both link directions, **Close here** and automatic closure of a selected page against a disposable loopback server. Run `python -B tests/sleep_playback_test.py` for actual playback protection and `python -B tests/handoff_test.py` on Windows for the sidebar and Canvas menus, opening the existing card and opening a separate copy.
+
+Run these after changes to sync, Library storage or recovery. Use disposable profiles and an encrypted temporary vault only.
+
+```powershell
+node tests/sync_merge_test.cjs
+python -B tests/split_sync_test.py
+python -B tests/sync_workspace_removal_test.py
+python -B tests/library_sync_test.py
+python -B tests/settings_sync_test.py
+python -B tests/scoped_library_test.py
+```
+
+The fast merge check replays a stale copy, a deletion and an explicit restore in every arrival order. The browser tests cover both workspace removal choices, Places bookmarks and a third profile that restarts offline with a deleted bookmark still in its Library. Its unrelated addition and a copy in another container must survive. The deleted bookmark, Read Later flag and cleared visits must stay gone through two more sync rounds and another restart.
+
+The Windows release runner and Mac browser suite use `SYNC_DELETION_TESTS` in [mac_suite.py](../packaging/mac_suite.py). The iOS simulator suite runs `KivoUITests/testSyncDeletionAndRecovery` with synthetic replicas. It checks for accidental uploads as well as visible deletions. The simulator check runs independently of desktop and doesn't use a Cloud account.
+
+For workspace settings and Library changes, run `container_sync_test.py` on desktop and `testSyncDeletionAndRecovery` on the iOS simulator. They cover workspace default Flow and Canvas background changes, container appearance and bookmark metadata. Run `testBookmarkDetails` to exercise creating a subfolder and editing tags through the iOS Library.
+
+### Other browser tests
 
 For media playback and frame controls, install FFmpeg on the test machine and run `python tests/media_test.py`. For Mac packaging, register browser tests once in [mac_suite.py](../packaging/mac_suite.py). The archive and runner share that list. The [launcher](demo.py) picks the platform executable. Tests that need the Windows staging directory opt in with `demo.use_staged_runtime()`.
 
@@ -196,8 +222,8 @@ Use a fresh shell for desktop tests. `python tests/smoke.py` visits public sites
 | Change | Relevant scripts |
 | --- | --- |
 | Library | `library_test.py`, `library_actions_test.py`, `library_navigation_test.py` |
-| Sync and recovery | `sync_test.py`, `container_sync_test.py`, `sync_race_test.py`, `sync_stress_test.py`, `sync_trust_test.py`, `vault_backup_test.py` |
-| Sync review | `sync_guided_test.py`, `sync_conflict_test.py`, `sync_workspace_removal_test.py`, `library_sync_test.py`, `sync_options_test.py` |
+| Sync and recovery | `sync_test.py`, `container_sync_test.py`, `scoped_library_test.py`, `sync_race_test.py`, `sync_stress_test.py`, `sync_trust_test.py`, `vault_backup_test.py` |
+| Sync review | `sync_guided_test.py`, `sync_conflict_test.py`, `sync_workspace_removal_test.py`, `library_sync_test.py`, `sync_options_test.py`, `settings_sync_test.py` |
 | Window startup and styles | `storage_test.py` (includes private windows), `card_groups_test.py`, `sidebar_activity_test.py`, `canvas_shortcuts_test.py` |
 | Settings and onboarding | `onboarding_test.py`, `backup_dialog_test.py`, `new_tab_test.py`, `default_flow_test.py`, `startup_screen_test.py` |
 | MCP | `mcp_test.py` and the [plugin reconnect instructions](../codex-marketplace/README.md) |

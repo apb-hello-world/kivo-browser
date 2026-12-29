@@ -34,10 +34,62 @@ const currentContext=()=>m.context(gBrowser.selectedTab);
 const bookmarks=data=>data.books?namedBookmarks(data):P.bookmarks;
 let state,active=false,expanded=true,section="Bookmarks",collection="",filter="All",query="",sort="Recent",view="Grid";
 let received=[],books=[],history=[],downloads=[],list,sidebar,area,epoch=0,timer,drag,refreshTimer;
-const local=()=>m.canvasItems.local();
+let workspaceFilter=null;
+const workspaces=()=>workspaceFilter===null?m.spaces:m.spaces.filter(w=>w.id===workspaceFilter);
+function workspaceItems(){
+  const owners=new Set(workspaces());
+  return m.canvasItems.all().filter(n=>owners.has(m.canvasItems.space(n)));
+}
+function inDestination(run){
+  const target=workspaceFilter===null?m.activeSpace():workspaces()[0];
+  if(!target)return;
+  minimize();
+  if(target!==m.activeSpace())m.switchSpace(target);
+  run();
+}
 const web=url=>{try{const u=new URL(url);return ["https:","http:"].includes(u.protocol)&&!u.username&&!u.password?u.href:null;}catch{return null;}};
 const spec=t=>web(t.linkedBrowser?.currentURI?.spec);
-const meta=x=>state.meta[x.guid]||{};
+// Browsing remains attached to the selected tab. Only Library results
+// aggregate containers, and every operation follows the item's owner.
+let containerFilter=null;
+const folded=new Set();
+const targetContext=()=>containerFilter??scope;
+const shelf=x=>libraryFor(profile,x.owner??scope);
+const meta=x=>shelf(x).meta[x.guid]||{};
+const included=id=>containerFilter===null||containerFilter===id;
+const transferOwner=d=>d.source?.userContextId??-1;
+const stores=()=>[0,...m.identities().map(i=>i.userContextId)];
+const nameOf=id=>id<0||id&&!m.validContext(id)?"Unspecified":m.contextName(id);
+function byOwner(items,owner=x=>x.owner){
+  const result=new Map();
+  for(const item of items){
+    const id=owner(item);
+    if(!result.has(id))result.set(id,[]);
+    result.get(id).push(item);
+  }
+  return result;
+}
+function groups(root,items,render,owner){
+  for(const [id,group] of byOwner(items,owner)){
+    const block=el(root,"section",null,"kl-container");
+    const color=m.identities().find(i=>i.userContextId===id)?.color;
+    if(color)block.classList.add("identity-color-"+color);
+    block.dataset.container=id;
+    const key=section+"/"+id;
+    if(containerFilter===null){
+      const collapsed=!query&&folded.has(key);
+      const head=button(block,"down",nameOf(id),()=>{
+        if(folded.has(key))folded.delete(key);else folded.add(key);
+        draw();
+      },"kl-container-heading");
+      head.setAttribute("aria-expanded",String(!collapsed));
+      head.disabled=!!query;
+      el(head,"small",group.length);
+      if(collapsed)continue;
+    }
+    render(block,group);
+  }
+}
 const matches=(...values)=>values.join(" ").toLowerCase().includes(query.trim().toLowerCase());
 function icon(parent,name){
   const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
@@ -103,7 +155,7 @@ function collectionFields(box,initial,state){
   }};
 }
 function organize(x){
-  const state=libraryFor(profile,scope);
+  const state=shelf(x);
   dialog("Manage collections",(box,submit)=>{
     box.classList.add("kl-editor");
     el(box,"p",x.title||x.url,"kl-summary");
@@ -115,15 +167,15 @@ function organize(x){
     });
   });
 }
-function editBookmark(x,later=false,seed=null,groups=false,context=scope){
+function editBookmark(x,later=false,seed=null,groups=false,context=x?.owner??seed?.owner??targetContext()){
   const state=libraryFor(profile,context),B=bookmarks(state);
   dialog(groups?"Add to collection":x?"Edit bookmark":"Save bookmark",(box,submit)=>{
     box.classList.add("kl-editor");
     icon(box.querySelector("h2"),"bookmark");
     el(box,"small",m.contextName(context),"kl-summary");
-    const t=gBrowser.selectedTab,old=state.meta[x?.guid]||{};
-    const title=input(box,"Title",x?.title||seed?.title||t.label);
-    const url=input(box,"Web address",x?.url||seed?.url||spec(t)||"","url");
+    const t=context===currentContext()?gBrowser.selectedTab:null,old=state.meta[x?.guid]||{};
+    const title=input(box,"Title",x?.title||seed?.title||t?.label||"");
+    const url=input(box,"Web address",x?.url||seed?.url||(t&&spec(t))||"","url");
     const details=el(box,"div",null,"kl-fields");
     const tags=input(details,"Tags",old.tags||"");
     tags.placeholder="Add tags";
@@ -132,7 +184,7 @@ function editBookmark(x,later=false,seed=null,groups=false,context=scope){
     const read=input(box,"Read later","","checkbox");read.checked=later||!!old.later;
     const initial=new Set(old.groups||[]);
     if(seed?.group)initial.add(seed.group);
-    else if(!x&&!seed&&context===scope&&collection)initial.add(collection);
+    else if(!x&&!seed&&context===targetContext()&&collection)initial.add(collection);
     const fields=collectionFields(box,[...initial],state);
     if(groups)requestAnimationFrame(()=>fields.extra.focus());
     submit("Save bookmark",async()=>{
@@ -145,12 +197,19 @@ function editBookmark(x,later=false,seed=null,groups=false,context=scope){
       state.meta[result.guid]={groups:chosen,tags:tags.value,note:note.value,later:read.checked,read:!!old.read};
       saveLibrary();await reload();
       const group=chosen.find(n=>!old.groups?.includes(n));
-      if(context===scope)saved(group?"Added to "+group:x?"Bookmark updated":"Bookmark saved",values.title,read.checked&&!group?"Read later":"Bookmarks",group);
+      if(included(context))saved(group?"Added to "+group:x?"Bookmark updated":"Bookmark saved",values.title,read.checked&&!group?"Read later":"Bookmarks",group);
     });
   });
 }
 async function removeBookmarks(items){
-  const state=libraryFor(profile,scope),B=bookmarks(state),entries=[];
+  const entries=[];
+  for(const [context,batch] of byOwner(items)){
+    await removeBatch(batch,context,entries);
+  }
+  m.offerUndo("bookmarks",n=>n===1?"Bookmark removed":n+" bookmarks removed",entries.sort((a,b)=>b.index-a.index));
+}
+async function removeBatch(items,context,entries){
+  const state=libraryFor(profile,context),B=bookmarks(state);
   const groups=new Map(state.collectionIds);
   for(const item of items){
     const saved=await B.fetch(item.guid);
@@ -172,11 +231,10 @@ async function removeBookmarks(items){
   await B.remove(items.map(x=>({guid:x.guid})));
   for(const x of items)delete state.meta[x.guid];
   saveLibrary();
-  // Undo runs newest first. Reinsert a bulk selection in ascending index order.
-  m.offerUndo("bookmarks",n=>n===1?"Bookmark removed":n+" bookmarks removed",entries.sort((a,b)=>b.index-a.index));
+
 }
-function manageCollection(name,remove=false){
-  const state=libraryFor(profile,scope);
+function manageCollection(name,remove=false,owner=targetContext()){
+  const state=libraryFor(profile,owner);
   const apply=next=>{
     if(!state.collections.includes(name))throw Error("This collection has changed.");
     const index=state.collections.indexOf(name),id=new Map(state.collectionIds).get(name);
@@ -221,12 +279,13 @@ function manageCollection(name,remove=false){
   });
 }
 function collectionForm(){
+  const owner=targetContext(),state=libraryFor(profile,owner);
   dialog("New collection",(box,submit)=>{
     const name=input(box,"Name");
     submit("Create collection",()=>{
       const n=name.value.trim();
       if(!n||state.collections.includes(n))throw Error("Choose a unique name.");
-      state.collections.push(n);saveLibrary();choose("Bookmarks",n);
+      state.collections.push(n);saveLibrary();choose("Bookmarks",n,owner);
     });
   });
 }
@@ -249,16 +308,16 @@ m.startLinks=async()=>{
   }
   return {later,inbox:(await delivery.received()).filter(x=>web(x.url)).slice(0,3)};
 };
-function openPage(url,f=m.defaultFlow()||m.current(),background=false,context=m.newContext(f)){
+function openPage(url,f=m.defaultFlow()||m.current(),background=false,context=m.newContext(f),temporary=false){
   const href=web(url);
   if(!href||!m.owner(f))throw Error("Page or flow unavailable.");
-  const tab=gBrowser.addWebTab(href,{userContextId:context,eventDetail:{kivoFlow:f.id}});
+  const tab=gBrowser.addWebTab(href,{userContextId:context,eventDetail:{kivoFlow:f.id,kivoReceived:temporary}});
   if(context!==m.newContext(f))m.setExplicitContext(tab,true);
   if(m.find(tab)!==f)m.insert(tab,f);
   if(!background){close();m.refreshSidebar();m.jumpCard(tab);}
   return tab;
 }
-function place(x,point,f=m.current(),context=scope){
+function place(x,point,f=m.current(),context=x.owner??scope){
   const before=m.board(),camera=m.camera();
   let t=f.tabs.find(t=>m.context(t)===context&&spec(t)===x.url);
   f.collapsed=false;
@@ -283,6 +342,7 @@ function place(x,point,f=m.current(),context=scope){
   else m.redrawBoard();
 }
 function detail(x){
+  const state=shelf(x);
   dialog(x.title,(box,submit)=>{
     box.classList.add("kl-detail");
     icon(box.querySelector("h2"),"bookmark");
@@ -291,8 +351,8 @@ function detail(x){
     if(data.tags)el(box,"small",data.tags);
     const actions=el(box,"div",null,"kl-menu");
     const act=(i,label,fn)=>button(actions,i,label,()=>{box.close();box.remove();return fn();});
-    act("out","Open page",()=>{state.meta[x.guid]={...data,read:true};saveLibrary();openPage(x.url,undefined,false,scope);});
-    if(m.portableURL(x.url)&&delivery.devices().length)act("send","Send to device…",()=>sendLink(x));
+    act("out","Open page",()=>{state.meta[x.guid]={...data,read:true};saveLibrary();openPage(x.url,undefined,false,x.owner);});
+    if(m.portableURL(x.url)&&delivery)act("send","Send to device…",()=>sendLink(x));
     act("edit","Edit bookmark",()=>editBookmark(x));
     act("folder","Manage collections",()=>organize(x));
     act("clock",data.later?"Remove from Read later":"Read later",()=>{state.meta[x.guid]={...data,later:!data.later};saveLibrary();});
@@ -305,7 +365,7 @@ function detail(x){
   });
 }
 function flowDestination(box,submit,x){
-    const context=scope;
+    const context=x.owner;
     let space=m.activeSpace(),flow=m.current();
     el(box,"h3","Workspace and flow","kl-section");
     const destinations=el(box,"div",null,"kl-fields");
@@ -314,7 +374,7 @@ function flowDestination(box,submit,x){
     });
     const flowSelect=()=>select(destinations,space.flows.map(f=>[f.id,f.name]),flow.id,id=>flow=space.flows.find(f=>f.id===id));
     let flows=flowSelect();
-    submit("Add to flow",()=>{if(space!==m.activeSpace())m.switchSpace(space);place(x,null,flow,context);});
+    submit("Add to canvas",()=>{if(space!==m.activeSpace())m.switchSpace(space);place(x,null,flow,context);});
 }
 function saveFlow(f=m.current()){
   const pages=f.tabs.map(t=>({title:t.label,url:spec(t),pin:m.isPinned(t),pinHidden:m.cardGroups.pinHidden(t)})).filter(p=>p.url);
@@ -322,7 +382,7 @@ function saveFlow(f=m.current()){
     const name=input(box,"Flow name",f.name);
     el(box,"p",`${pages.length} of ${f.tabs.length} cards have web addresses. Notes and files stay in your workspace.`);
     if(pages.length)submit("Save flow",()=>{
-      profile.saved.unshift({name:name.value.trim()||f.name,pages});saveLibrary();
+      profile.saved.unshift({name:name.value.trim()||f.name,pages,localOnly:!!m.owner(f).localOnly});saveLibrary();
     });
   });
 }
@@ -337,15 +397,88 @@ function restore(saved){
   m.save();close();m.refreshSidebar();m.jumpCard(f.tabs[0]);
 }
 function resolve(rule){
-  const w=m.spaces.find(w=>w.id===rule.workspace),f=w?.flows.find(f=>f.id===rule.flow);
-  if(!f||rule.context>0&&!m.validContext(rule.context))return null;
+  const w=m.spaces.find(w=>w.id===rule.workspace),f=w?.flows.find(f=>rule.flow==="@unassigned"?f.unassigned:f.id===rule.flow);
+  if(!f||rule.context < -1||rule.context>0&&!m.validContext(rule.context))return null;
   const context=rule.context===-1?m.newContext(f):rule.context;
   return {f,context,label:[w.name,f.name,m.contextName(context)].join(" / ")};
+}
+const routeDomain=/^(\*\.)?[\w-]+(\.[\w-]+)*$/;
+function covers(pattern,host){
+  return pattern.startsWith("*.")?host.endsWith(pattern.slice(1)):host===pattern;
+}
+let routeCatalog;
+function relatedDomains(box,domain,rule){
+  const group=el(box,"div",null,"kl-related");
+  const search=el(group,"div"),options=el(group,"div");
+  const custom=el(group,"div",null,"kl-row");
+  const field=input(custom,"Additional domain");
+  field.placeholder="Another domain or wildcard";
+  let selected=new Set(rule?.aliases||[]),services=[];
+  const pattern=()=>domain.value.trim().toLowerCase();
+  const valid=x=>x.length<=255&&routeDomain.test(x);
+  const add=()=>{
+    const value=field.value.trim().toLowerCase();
+    if(!valid(value)||value===pattern())throw Error("Enter another domain or wildcard.");
+    if(selected.size>=32)throw Error("Use up to 32 additional domains per rule.");
+    selected.add(value);field.value="";render();
+  };
+  button(custom,null,"Add",add);
+  field.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();try{add();}catch(err){failure(err);}}};
+  function render(){
+    const p=pattern(),lookup=p.replace(/^\*\./,"");
+    search.replaceChildren();options.replaceChildren();
+    const service=services.find(s=>s.domains.includes(lookup));
+    const suggestions=service?.domains.filter(x=>!covers(p,x))||[];
+    if(service){
+      el(search,"strong",service.name);
+      if(suggestions.length){
+        const all=input(search,"Include related domains","","checkbox");
+        all.checked=suggestions.every(x=>selected.has(x));
+        all.indeterminate=!all.checked&&suggestions.some(x=>selected.has(x));
+        all.onchange=()=>{
+          for(const x of suggestions)all.checked?selected.add(x):selected.delete(x);
+          render();
+        };
+      }
+    }else if(lookup.length>=2){
+      const hits=services.filter(s=>[s.name,...s.domains].some(x=>x.toLowerCase().includes(lookup))).slice(0,4);
+      for(const s of hits)button(search,null,s.name+" · "+s.domains[0],()=>{
+        domain.value=s.domains[0];domain.oninput();
+      });
+    }
+    const list=el(options,"div",null,"kl-groups");
+    for(const x of new Set([...suggestions,...selected])){
+      if(x===p)continue;
+      const check=input(list,x,"","checkbox");
+      check.checked=selected.has(x);
+      check.onchange=()=>{
+        if(check.checked)selected.add(x);else selected.delete(x);
+        const all=search.querySelector("input");
+        if(all){
+          all.checked=suggestions.every(v=>selected.has(v));
+          all.indeterminate=!all.checked&&suggestions.some(v=>selected.has(v));
+        }
+      };
+    }
+  }
+  domain.oninput=render;
+  render();
+  routeCatalog??=fetch("chrome://browser/content/routing-services.json").then(r=>r.json());
+  routeCatalog.then(data=>{
+    if(!box.isConnected||data.version!==1)return;
+    services=data.services;render();
+  }).catch(()=>el(group,"small","Suggestions unavailable. You can still add domains manually."));
+  return ()=>{
+    if(field.value.trim())add();
+    const aliases=[...selected].filter(x=>x!==pattern()).sort();
+    if(aliases.length>32||!aliases.every(valid))throw Error("Check the additional domains. A rule can have up to 32.");
+    return aliases;
+  };
 }
 function matchRoute(url){
   if(!m.ready||!web(url))return null;
   const host=new URL(url).hostname;
-  const rule=profile?.rules.find(r=>r.enabled&&(r.pattern.startsWith("*.")?host.endsWith(r.pattern.slice(1)):host===r.pattern));
+  const rule=profile?.rules.find(r=>r.enabled&&(covers(r.pattern,host)||r.aliases?.some(a=>covers(a,host))));
   const matched=rule&&resolve(rule);
   if(matched)return matched;
   const f=m.defaultFlow();
@@ -354,6 +487,8 @@ function matchRoute(url){
 function ruleForm(rule){
   dialog(rule?"Edit routing rule":"New routing rule",(box,submit)=>{
     const domain=input(box,"Domain or wildcard",rule?.pattern||"");domain.placeholder="*.example.org";
+    box.classList.add("kl-routing");
+    const readAliases=relatedDomains(box,domain,rule);
     let space=m.spaces.find(w=>w.id===rule?.workspace)||m.activeSpace();
     let flow=space.flows.find(f=>f.id===rule?.flow)||space.flows[0];
     select(el(box,"label","Workspace"),m.spaces.map(w=>[w.id,w.name]),space.id,id=>{
@@ -367,7 +502,13 @@ function ruleForm(rule){
       const pattern=domain.value.trim().toLowerCase();
       if(!/^(\*\.)?[\w-]+(\.[\w-]+)*$/.test(pattern)||!context.value)throw Error("Check the domain and container.");
       const data={pattern,workspace:space.id,flow:flow.id,context:Number(context.value),enabled:rule?.enabled??true};
-      if(rule)Object.assign(rule,data);else profile.rules.push(data);
+      const aliases=readAliases();
+      if(aliases.length)data.aliases=aliases;
+      if(rule)delete rule.aliases;
+      if(space.localOnly)data.localOnly=true;
+      if(rule&&!!m.spaces.find(w=>w.id===rule.workspace)?.localOnly!==!!space.localOnly)delete rule.id;
+      if(rule)delete rule.localOnly;
+      if(rule){delete rule.pendingContainer;Object.assign(rule,data);}else profile.rules.push(data);
       saveLibrary();
     });
   });
@@ -379,8 +520,10 @@ function routing(root){
   button(test,"route","Test",()=>result.textContent=matchRoute(url.value.includes("://")?url.value:"https://"+url.value)?.label||"No matching destination");
   profile.rules.forEach((r,i)=>{
     const dest=resolve(r)?.label||"Destination unavailable";
-    if(!matches(r.pattern,dest))return;
-    const box=el(root,"div",null,"kl-box");box.libraryItem=r;el(box,"strong",r.pattern);el(box,"p",dest);
+    if(!matches(r.pattern,dest,...(r.aliases||[])))return;
+    const box=el(root,"div",null,"kl-box");box.libraryItem=r;el(box,"strong",r.pattern);
+    if(r.aliases?.length)el(box,"p",r.aliases.join(" · "),"kl-domains");
+    el(box,"p",dest);
     const row=el(box,"div",null,"kl-row");
     button(row,"arrows","",()=>{profile.rules.splice(i,1);profile.rules.splice(i-1,0,r);saveLibrary();},"","Move up").disabled=!i;
     button(row,null,r.enabled?"On":"Off",()=>{r.enabled=!r.enabled;saveLibrary();},r.enabled?"chosen":"");
@@ -574,7 +717,7 @@ const delivery=m.folderSync;
 const alerts=new Map();
 const messageKey=x=>x.from+"/"+x.id;
 async function queueLink(x,device){
-  const ok=await delivery.send(device,x.url,x.title);
+  const ok=await delivery.send(device,x.url,x.title,x.card);
   saved(ok?"Link queued for sync":"Could not queue link",ok?new URL(x.url).hostname:"Check Sync and available devices","Received");
   return ok;
 }
@@ -584,30 +727,75 @@ function sendLink(x){
     el(box,"strong",x.title||new URL(x.url).hostname);
     el(box,"p",x.url,"kl-summary");
     const devices=delivery.devices();
-    if(!devices.length)el(box,"p","Unlock folder sync and connect another device first.");
+    if(!devices.length){
+      el(box,"p",delivery.deliveryHelp(),"kl-delivery-help");
+      button(box,"settings","Open Sync settings",()=>{
+        box.close();
+        document.getElementById("sync-indicator").click();
+      },"kl-primary");
+      return;
+    }
     const target=(label,id)=>button(box,"send",label,()=>{
       box.close();return queueLink(x,id);
     },"kl-send");
     for(const d of devices)target(d.name+" · "+d.platform,d.device);
     if(devices.length>1)target("All other devices","all");
-    el(box,"small","Links travel in the shared encrypted folder. Anyone with access to the unlocked vault can read them.");
+    el(box,"small","Links travel through your encrypted sync vault. Offline devices can receive them for up to 30 days.");
   });
 }
 async function saveReceived(x,later=false){
   const context=scope,found=await bookmarks(state).fetch({url:x.url});
   editBookmark(found?{...found,url:x.url}:null,later,x,false,context);
 }
+function receivedCard(x){
+  if(!x.card || m.folderSync.pendingClose(x.card))return null;
+  for(const w of m.spaces)if(!w.localOnly)for(const flow of w.flows){
+    const tab=flow.tabs.find(t=>!t.closing && m.identity(t)===x.card);
+    if(tab)return tab;
+  }
+  return null;
+}
+function openReceived(x,done=()=>{}){
+  const tab=receivedCard(x);
+  dialog("Open received link",box=>{
+    el(box,"strong",x.title);
+    el(box,"p",x.url,"kl-summary");
+    const open=fresh=>{
+      if(receivedCard(x)!==tab || (!fresh && spec(tab)!==x.url && m.protectRemoteClose(tab))){
+        box.close();openReceived(x,done);return;
+      }
+      box.close();close();
+      if(!fresh && spec(tab)===x.url)m.jumpCard(tab);
+      else m.openDestination(tab,x.url,fresh);
+      done();
+    };
+    button(box,"out","Preview on this device",()=>{
+      const source=receivedCard(x),flow=source?m.find(source):m.current();
+      box.close();
+      openPage(x.url,flow,false,source?m.context(source):m.newContext(flow),true);
+      done();
+    });
+    if(!tab){
+      button(box,"out","Open as new card",()=>{box.close();openPage(x.url);done();});
+      return;
+    }
+    const active=m.protectRemoteClose(tab) && spec(tab)!==x.url;
+    if(active)el(box,"p","This card has active work. Open a new card to keep it intact.");
+    button(box,"out","Open existing card",()=>open(false),"kl-primary").disabled=active;
+    button(box,"out","Open as new card",()=>open(true));
+  });
+}
 function notifyReceived(x){
   const key=messageKey(x);
   if(alerts.has(key))return;
   const clear=()=>{row.remove();alerts.delete(key);};
   const {row}=notice("Received from "+x.name,new URL(x.url).hostname+" · "+x.title,()=>{
-    openPage(x.url);clear();
+    openReceived(x,clear);
   });
   row.classList.add("kl-delivery");
   alerts.set(key,row);
   const buttons=el(row,"div",null,"kl-row");
-  button(buttons,"out","Open",()=>{openPage(x.url);clear();});
+  button(buttons,"out","Open",()=>{openReceived(x,clear);});
   button(buttons,"drawer","",()=>{clear();open("Received",false,"");},"","View Received");
   button(buttons,"clock","Read later",()=>{clear();return saveReceived(x,true);});
   button(buttons,"x","",clear,"","Dismiss");
@@ -618,7 +806,7 @@ function receivedRow(root,x){
   el(row,"strong",x.title||new URL(x.url).hostname);
   el(row,"p",x.url);
   const tools=el(row,"div",null,"kl-row");
-  button(tools,"out","Open",()=>openPage(x.url));
+  button(tools,"out","Open",()=>openReceived(x));
   button(tools,"bookmark","Bookmark",()=>saveReceived(x));
   button(tools,"clock","Read later",()=>saveReceived(x,true));
   button(tools,"flow","Add to flow",()=>dialog("Add to flow",(box,submit)=>flowDestination(box,submit,x)));
@@ -904,6 +1092,12 @@ async function defaultItems(){
     ORDER BY last_visit_date DESC LIMIT 500`,{https:"https://%",http:"http://%"});
   return [map(records),map(past)];
 }
+function setContainer(id){
+  if(id!==null&&id!==0&&!m.validContext(id))return;
+  containerFilter=id;
+  books=[];history=[];downloads=[];collection="";drag=null;
+  clearSelection();draw();reload().catch(failure);
+}
 function changeScope(){
   const next=currentContext();
   if(next===scope)return false;
@@ -920,20 +1114,28 @@ async function reload(){
   const id=++epoch;
   await libraryReady;
   if(!active||id!==epoch)return;
-  if(collection&&!state.collections.includes(collection))collection="";
-  const [saved,visits]=scope?[state.books.slice().sort((a,b)=>b.stamp-a.stamp),await containerHistory(scope)]:await defaultItems();
+  if(containerFilter&&!m.validContext(containerFilter))containerFilter=null;
+  if(collection&&!libraryFor(profile,targetContext()).collections.includes(collection))collection="";
+  const saved=[],visits=[];
+  for(const id of stores().filter(included)){
+    const [items,past]=id?[libraryFor(profile,id).books,await containerHistory(id)]:await defaultItems();
+    for(const x of items)saved.push({...x,owner:id});
+    for(const x of past)visits.push({...x,owner:id});
+  }
+  saved.sort((a,b)=>b.stamp-a.stamp);
   await downloadsReady;
   const historyList=await DownloadHistory.getList();
   const files=(await historyList.getAll()).filter(d=>d.start||d.succeeded&&d.target.path);
   const inbox=await delivery.received();
   if(!active||id!==epoch)return;
-  received=inbox;books=saved;history=visits;downloads=files.slice().reverse();draw();
+  received=inbox;books=saved;history=visits;downloads=files.filter(d=>included(transferOwner(d))).reverse();draw();
 }
 function schedule(){
   if(!active)return;
   clearTimeout(timer);timer=setTimeout(()=>reload().catch(failure),120);
 }
 function bookmark(parent,x){
+  const state=shelf(x);
   const tile=el(parent,"article",null,"kl-tile"),data=meta(x);
   tile.libraryItem=x;tile.draggable=!expanded;
   tile.ondragstart=e=>{
@@ -947,39 +1149,44 @@ function bookmark(parent,x){
   const art=el(cover,"span",domain.replace(/^www\./,"")[0].toUpperCase(),"kl-art");
   art.style.setProperty("--h",hue);
   const image=el(art,"img");image.draggable=false;image.alt="";image.loading="lazy";
-  if(scope)image.remove();else{image.onerror=()=>image.remove();image.src=PageThumbs.getThumbnailURL(x.url);}
+  if(x.owner)image.remove();else{image.onerror=()=>image.remove();image.src=PageThumbs.getThumbnailURL(x.url);}
   const body=el(cover,"span",null,"kl-body");
   el(body,"strong",x.title||domain);
   const line=el(body,"span",null,"kl-meta");
-  const fav=el(line,"img");fav.draggable=false;fav.alt="";if(scope)fav.remove();else fav.src="page-icon:"+x.url;
+  const fav=el(line,"img");fav.draggable=false;fav.alt="";if(x.owner)fav.remove();else fav.src="page-icon:"+x.url;
   el(line,"span",domain);el(line,"time",new Date(x.stamp/1000).toLocaleDateString());
   const footer=el(tile,"div",null,"kl-actions");
   if(expanded){
     const group=collection||data.groups?.[0];
     button(footer,"folder",group?group+(data.groups.length>1?" +"+(data.groups.length-1):""):"Add to collection",
       ()=>organize(x),"kl-group",group?"Manage collections · "+data.groups.join(", "):"Add to collection");
-    button(footer,data.later?"check":"clock","",()=>{state.meta[x.guid]={...data,later:!data.later};saveLibrary();},data.later?"chosen":"","Toggle Read later");
+    const later=button(footer,"clock","",()=>{state.meta[x.guid]={...meta(x),later:!data.later};saveLibrary();},
+      data.later?"chosen":"",data.later?"Remove from Read later":"Save for later");
+    later.setAttribute("aria-pressed",String(!!data.later));
+    button(footer,"check","",()=>{state.meta[x.guid]={...meta(x),read:!data.read};saveLibrary();},
+      data.read?"chosen":"",data.read?"Mark unread":"Mark read");
   }
   button(footer,"dots","",()=>detail(x),"","Bookmark actions");
 }
-function media(){return local().filter(n=>!n.archived&&n.asset&&/\.(png|jpe?g|webp|gif|avif|mp4|webm|mov|ogg|mp3|wav)$/i.test(n.asset.name));}
+function media(){return workspaceItems().filter(n=>!n.archived&&n.asset&&/\.(png|jpe?g|webp|gif|avif|mp4|webm|mov|ogg|mp3|wav)$/i.test(n.asset.name));}
 function counts(){
-  const items=local();
+  const items=workspaceItems();
   return {Bookmarks:books.length,"Read later":books.filter(x=>meta(x).later).length,
     Received:received.length,Downloads:downloads.length,History:history.length,Media:media().length,
     Notes:items.filter(n=>!n.archived&&!n.asset).length,Files:items.filter(n=>!n.archived&&n.asset).length,
     Trash:items.filter(n=>n.archived).length,"Saved flows":profile.saved.length,Routing:profile.rules.length};
 }
-function choose(key,group=""){
+function choose(key,group="",owner=targetContext()){
   if(key!==section||group!==collection)rememberView();
+  if(group&&containerFilter!==owner)setContainer(owner);
   clearSelection();section=key;collection=group;filter="All";query="";draw();
 }
 function navigation(parent){
   const nums=counts();
   el(parent,"h3","Library");
-  function entry(key,group,index,total){
-    const b=button(parent,group?null:sections[key],group||key,()=>{if(parent.hasAttribute("popover"))parent.hidePopover();choose(key,group);},"kl-entry");
-    b.libraryEntry={key,group};
+  function entry(key,group,index,total,owner){
+    const b=button(parent,group?null:sections[key],group||key,()=>{if(parent.hasAttribute("popover"))parent.hidePopover();choose(key,group,owner);},"kl-entry");
+    b.libraryEntry={key,group,owner};
     if(group){
       const dot=el(b,"i");dot.style.background=colors[index%colors.length];b.prepend(dot);
     }
@@ -987,13 +1194,22 @@ function navigation(parent){
     el(b,"small",total);
   }
   for(const key of Object.keys(sections)){
-    if(key==="Notes")el(parent,"h3",m.activeSpace().name+" workspace");
+    if(key==="Trash")continue;
     entry(key,"",0,nums[key]);
   }
   const head=el(parent,"h3","Collections");
   button(head,"plus","",()=>{if(parent.hasAttribute("popover"))parent.hidePopover();collectionForm();},"","New collection");
-  state.collections.forEach((name,i)=>entry("Bookmarks",name,i,books.filter(x=>meta(x).groups?.includes(name)).length));
-  if(!state.collections.length)button(parent,"folder","Create a collection",collectionForm);
+  let any=false;
+  for(const owner of stores().filter(included)){
+    const names=libraryFor(profile,owner).collections;
+    if(!names.length)continue;
+    any=true;
+    if(containerFilter===null)el(parent,"small",nameOf(owner),"kl-collection-owner");
+    names.forEach((name,i)=>entry("Bookmarks",name,i,books.filter(x=>x.owner===owner&&meta(x).groups?.includes(name)).length,owner));
+  }
+  if(!any)button(parent,"folder","Create a collection",collectionForm);
+  entry("Trash","",0,nums.Trash);
+  parent.lastElementChild.classList.add("kl-trash-entry");
 }
 // Selection is scoped to the displayed results. Use Places GUIDs across
 // asynchronous refreshes and object identity for workspace items/transfers.
@@ -1005,7 +1221,10 @@ function clearSelection(){
 function rows(){
   return [...area.querySelectorAll("[data-kl-item]")].filter(row=>!row.closest("[hidden]"));
 }
-function identify(row){return row.libraryItem.guid??row.libraryItem;}
+function identify(row){
+  const x=row.libraryItem;
+  return x.guid!=null&&x.owner!=null?x.owner+"/"+x.guid:x.guid??x;
+}
 function selectAll(){
   selecting=true;
   for(const row of rows())selected.add(identify(row));
@@ -1057,14 +1276,37 @@ function bulk(op){
   const kind=section,items=rows().filter(row=>selected.has(identify(row))).map(row=>row.libraryItem);
   confirmBulk(kind,items,op);
 }
+function confirmPurge(items){
+  const snapshot=items.filter(n=>n.archived).map(n=>({n,time:n.removedAt,owner:m.canvasItems.space(n)}));
+  if(!snapshot.length)return;
+  const owners=[...new Set(snapshot.map(x=>x.owner))];
+  dialog("Delete permanently?",(box,submit)=>{
+    box.classList.add("kl-purge");
+    const name=snapshot.length===1?"“"+(snapshot[0].n.title||"Untitled")+"”":snapshot.length+" items";
+    const scope=owners.length===1?owners[0].name:owners.length+" workspaces";
+    el(box,"p",name+" will be deleted from "+scope+" and its Trash. This includes saved note versions.");
+    el(box,"p","Shared items will also be removed on synced devices. Linked items and existing backups are kept. This can’t be undone.","kl-summary");
+    const actions=el(box,"div",null,"kl-row");
+    const cancel=button(actions,null,"Cancel",()=>box.close());
+    cancel.autofocus=true;
+    const remove=submit("Delete permanently",async()=>{
+      const current=new Set(m.canvasItems.all());
+      if(snapshot.some(({n,time,owner})=>!current.has(n)||!n.archived||n.removedAt!==time||m.canvasItems.space(n)!==owner))
+        throw Error("Trash changed. Close this dialog and review it again.");
+      m.canvasItems.bulk(snapshot.map(x=>x.n),"purge",owners);
+      clearSelection();draw();
+    });
+    actions.append(remove);
+  });
+}
 function confirmBulk(kind,items,op){
+  if(kind==="Trash"&&op==="delete")return confirmPurge(items);
   const ids=new Set(items);
   if(!items.length)return;
   const descriptions={
-    History:"Remove all visits to the selected addresses from this container’s history. Bookmarks stay in place.",
+    History:"Remove visits to the selected addresses in their respective containers. Synced history will also be removed on other devices.",
     Bookmarks:"Delete these bookmarks from all collections. Open cards stay in place.",
     Downloads:"Remove completed transfers from the list. Files, paused and active downloads stay in place.",
-    Trash:"Permanently delete the selected items. Linked items are protected.",
     Routing:"Remove the selected routing rules.",
     "Saved flows":"Remove saved copies. Open flows stay in place."
   };
@@ -1074,17 +1316,19 @@ function confirmBulk(kind,items,op){
     el(box,"p",description);
     submit(op==="restore"?"Restore":op==="queue"?"Remove from queue":kind==="Downloads"?"Clear completed":"Confirm",async()=>{
       if(kind==="History"){
-        if(scope)await removeVisits(scope,items.map(x=>x.url));
-        else await P.history.remove(items.map(x=>x.guid));
+        for(const [owner,group] of byOwner(items)){
+          if(owner)await removeVisits(owner,group.map(x=>x.url));
+          else await P.history.remove(group.map(x=>x.guid));
+        }
       }
-      else if(op==="queue")for(const x of items)state.meta[x.guid]={...meta(x),later:false};
+      else if(op==="queue")for(const x of items)shelf(x).meta[x.guid]={...meta(x),later:false};
       else if(kind==="Bookmarks"||kind==="Read later"){
         await removeBookmarks(items);
       }else if(kind==="Downloads"){
         for(const d of items)if(d.succeeded)await removeTransfer(d);
       }else if(kind==="Routing")profile.rules=profile.rules.filter(x=>!ids.has(x));
       else if(kind==="Saved flows")profile.saved=profile.saved.filter(x=>!ids.has(x));
-      else m.canvasItems.bulk(items,kind==="Trash"&&op==="delete"?"purge":op);
+      else m.canvasItems.bulk(items,op,workspaces());
       clearSelection();saveLibrary();await reload();
     });
   });
@@ -1092,9 +1336,8 @@ function confirmBulk(kind,items,op){
 function contents(root){
   root.replaceChildren();
   progress.clear();
-  const has=x=>m.flows.some(f=>f.tabs.some(t=>m.context(t)===scope&&spec(t)===x.url));
+  const has=x=>m.flows.some(f=>f.tabs.some(t=>m.context(t)===x.owner&&spec(t)===x.url));
   if(["Bookmarks","Read later"].includes(section)){
-    const grid=el(root,"div",null,"kl-grid");grid.dataset.view=expanded?view:"Sidebar";
     let rows=books.filter(x=>{
       const a=meta(x);
       return (!collection||a.groups?.includes(collection))&&(section==="Bookmarks"||a.later)&&
@@ -1103,8 +1346,11 @@ function contents(root){
     });
     if(sort==="A–Z")rows.sort((a,b)=>a.title.localeCompare(b.title));
     if(sort==="Oldest")rows.reverse();
-    for(const x of rows)bookmark(grid,x);
-    if(!rows.length)el(root,"p",query||filter!=="All"?"No matching bookmarks.":collection?"Save a bookmark here or use the folder button on a bookmark to add it.":section==="Bookmarks"?"Save a web page here without adding a card.":"Use the clock on a bookmark to save it for later.","kl-empty");
+    groups(root,rows,(block,group)=>{
+      const grid=el(block,"div",null,"kl-grid");grid.dataset.view=expanded?view:"Sidebar";
+      for(const x of group)bookmark(grid,x);
+    });
+    if(!rows.length)el(root,"p",filter==="On canvas"&&!query?"No bookmarks are open in this workspace with the same container. Use Bookmark actions → Add to canvas.":query||filter!=="All"?"No matching bookmarks.":collection?"Save a bookmark here or use the folder button on a bookmark to add it.":section==="Bookmarks"?"Save a web page here without adding a card.":"Use the clock on a bookmark to save it for later.","kl-empty");
     return;
   }
   if(section==="Received"){
@@ -1113,15 +1359,15 @@ function contents(root){
     return;
   }
   if(section==="Routing")routing(root);
-  if(section==="Downloads")for(const d of downloads){
-    if(matches(d.target.path)&&(filter==="All"||(filter==="Completed"?d.succeeded:!d.succeeded)))downloadRow(root,d);
-  }
-  if(section==="History")for(const x of history.filter(x=>matches(x.title,x.url))){
-    const row=el(root,"div",null,"kl-box kl-row kl-history");row.libraryItem=x;
-    const b=button(row,"out",x.title||x.url,()=>openPage(x.url,undefined,false,scope),"kl-grow",x.url);
+  if(section==="Downloads")groups(root,downloads.filter(d=>matches(d.target.path)&&
+    (filter==="All"||(filter==="Completed"?d.succeeded:!d.succeeded))),
+    (block,items)=>items.forEach(d=>downloadRow(block,d)),transferOwner);
+  if(section==="History")groups(root,history.filter(x=>matches(x.title,x.url)),(block,items)=>items.forEach(x=>{
+    const row=el(block,"div",null,"kl-box kl-row kl-history");row.libraryItem=x;
+    const b=button(row,"out",x.title||x.url,()=>openPage(x.url,undefined,false,x.owner),"kl-grow",x.url);
     el(row,"small",new Date(x.stamp/1000).toLocaleString());
     button(row,"bookmark","",()=>editBookmark(null,false,x),"","Save bookmark");
-  }
+  }));
   if(section==="Saved flows")for(const s of profile.saved.filter(s=>matches(s.name,...s.pages.map(p=>p.title)))){
     const box=el(root,"article",null,"kl-box");
     box.libraryItem=s;el(box,"strong",s.name+" · "+s.pages.length);
@@ -1137,11 +1383,12 @@ function contents(root){
     for(const n of media().filter(n=>matches(n.title,n.asset.name))){
       const tile=button(grid,null,"",()=>m.files.open(n),"kl-media",n.title);
       tile.libraryItem=n;m.files.picture(tile,n.asset);el(tile,"strong",n.title);
+      if(workspaces().length>1)el(tile,"small",m.canvasItems.space(n).name);
     }
-    if(!grid.children.length)el(root,"p","No matching media in this workspace.","kl-empty");
+    if(!grid.children.length)el(root,"p","No matching media.","kl-empty");
   }
   if(["Notes","Files","Trash"].includes(section)){
-    m.noteSidebar(root,section==="Notes"?true:section.toLowerCase());
+    m.noteSidebar(root,section==="Notes"?true:section.toLowerCase(),workspaces());
     if(section==="Trash"){
       const empty=root.querySelector(".trash-head button");
       if(empty)empty.hidden=true;
@@ -1152,7 +1399,8 @@ function contents(root){
 }
 function draw(){
   if(!active||!sidebar||!state)return;
-  const key=[section,collection,expanded,view,filter,query].join("|");
+  if(workspaceFilter!==null&&!workspaces().length)workspaceFilter=null;
+  const key=[containerFilter,workspaceFilter,section,collection,expanded,view,filter,query].join("|");
   const scroll=area?.dataset.key===key?area.scrollTop:0;
   const side=sidebar.querySelector(".kl");
   if(!side)return;
@@ -1185,8 +1433,18 @@ function draw(){
     el(heading,"h1",collection||section).title=collection||section;
     if(collection)button(heading,"edit","",()=>manageCollection(collection),"","Edit collection");
   }
-  if(["Bookmarks","Read later","History"].includes(section)){
-    el(head,"small",m.contextName(scope),"kl-identity").title="Current container";
+  if(["Bookmarks","Read later","History","Downloads"].includes(section)){
+    const picker=select(head,[["all","All Containers"],...stores().map(id=>[id,nameOf(id)])],
+      containerFilter??"all",v=>setContainer(v==="all"?null:Number(v)));
+    picker.className="kl-identity";
+    picker.setAttribute("aria-label","Filter Library by container");
+    picker.title="Filter Library without switching accounts";
+  }
+  if(["Notes","Files","Media","Trash"].includes(section)){
+    const picker=select(head,[["","All Workspaces"],...m.spaces.map(w=>[w.id,w.name])],
+      workspaceFilter??"",id=>{clearSelection();workspaceFilter=id||null;draw();});
+    picker.className="kl-identity";
+    picker.setAttribute("aria-label","Filter Library by workspace");
   }
   const search=el(head,"input",null,"kl-search");
   search.type="search";search.placeholder="Search "+(collection||section);search.value=query;
@@ -1195,7 +1453,7 @@ function draw(){
   const filters=section==="Downloads"?["All","Active","Completed"]:section==="Read later"?["All","Unread","Read"]:section==="Bookmarks"?["All","Unread","On canvas"]:[];
   if(filters.length){
     const tools=el(target,"div",null,"kl-row kl-tools");
-    for(const v of filters)button(tools,null,v,()=>{clearSelection();filter=v;draw();},filter===v?"chosen":"");
+    for(const v of filters)button(tools,null,v,()=>{clearSelection();filter=v;draw();},filter===v?"chosen":"",v==="On canvas"?"Pages open in this workspace in the same container":v);
     if(expanded&&section!=="Downloads"){
       select(tools,["Recent","Oldest","A–Z"].map(v=>[v,v]),sort,v=>{sort=v;draw();});
       for(const [v,i] of [["Grid","grid"],["List","rows"],["Compact","list"]])button(tools,i,"",()=>{view=v;draw();},view===v?"chosen":"",v);
@@ -1217,23 +1475,25 @@ function draw(){
 function sectionActions(){
   return {
     Bookmarks:["Save bookmark",()=>editBookmark()],"Read later":["Save for later",()=>editBookmark(null,true)],
-    Received:["Send current page…",()=>sendLink({url:spec(gBrowser.selectedTab),title:gBrowser.selectedTab.label}),"send"],
+    Received:["Send current page…",()=>sendLink({url:spec(gBrowser.selectedTab),title:gBrowser.selectedTab.label,card:m.identity(gBrowser.selectedTab)}),"send"],
     Downloads:["Open downloads folder",async()=>{
       const {Downloads}=ChromeUtils.importESModule("resource://gre/modules/Downloads.sys.mjs");
       const dir=Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
       dir.initWithPath(await Downloads.getPreferredDownloadsDirectory());dir.launch();
     },"folder"],
-    Media:["Add images",()=>{minimize();m.files.pick(true);}],
-    History:scope?["Clear container history…",clearHistory,"reset"]:["Manage history",()=>PlacesCommandHook.showPlacesOrganizer("History"),"reset"],
+    Media:["Add images",()=>inDestination(()=>m.files.pick(true))],
+    History:containerFilter===null?["Filter by container",()=>area.parentElement.querySelector(".kl-identity")?.focus(),"reset"]:
+      containerFilter?["Clear container history…",clearHistory,"reset"]:["Manage history",()=>PlacesCommandHook.showPlacesOrganizer("History"),"reset"],
     Routing:["New rule",()=>ruleForm()],"Saved flows":["Save current flow",()=>saveFlow(),"flow"],
-    Files:["Add files",()=>{minimize();m.files.pick();}],Notes:["New note",()=>{minimize();m.newNote();}],
+    Files:["Add files",()=>inDestination(()=>m.files.pick())],Notes:["New note",()=>inDestination(()=>m.newNote())],
     Trash:["Empty Trash",()=>area.querySelector(".trash-head button")?.click(),"trash"]
   };
 }
 function clearHistory(){
-  const context=scope;
+  const context=containerFilter;
+  if(context===null)return;
   dialog("Clear browsing history?",(box,submit)=>{
-    el(box,"p","Remove all visits in "+m.contextName(context)+", including older visits outside this list. Other containers, bookmarks and open cards stay in place.");
+    el(box,"p","Remove all visits in "+m.contextName(context)+", including older visits outside this list. If history sync is on, the same visits will be removed on other devices. Other containers and open cards stay in place.");
     submit("Clear history",async()=>{
       if(context)await removeVisits(context);else await P.history.clear();
       await reload();
@@ -1251,24 +1511,24 @@ async function bookmarkFile(exporting){
   if(exporting)await BookmarkHTMLUtils.exportToFile(fp.file.path);
   else {await BookmarkHTMLUtils.importFromURL(fp.fileURL.spec);await reload();}
 }
-function context({key,group},item,divider){
+function context({key,group,owner},item,divider){
   const [title,perform]=sectionActions()[key];
   const add=(id,label,fn,enabled=true)=>{
     item(id,label,async()=>{try{await fn();}catch(e){failure(e);}}).disabled=!enabled;
   };
   const current=gBrowser.selectedTab;
   if(group){
-    add("rename","Rename collection…",()=>manageCollection(group));
-    add("save","Add current page…",()=>bookmarkCard(current,false,false,group),!!spec(current));
+    add("rename","Rename collection…",()=>manageCollection(group,false,owner));
+    add("save","Add current page…",()=>bookmarkCard(current,false,false,group),!!spec(current)&&owner===scope);
     divider();
-    add("delete","Delete collection…",()=>manageCollection(group,true));
+    add("delete","Delete collection…",()=>manageCollection(group,true,owner));
     return;
   }
   if(key==="Bookmarks"){
     add("save","Save current page…",()=>bookmarkCard(current),!!spec(current));
     add("new","New collection…",collectionForm);
     divider();
-    if(scope)return;
+    if(containerFilter!==0)return;
     add("import","Import bookmarks from HTML…",()=>bookmarkFile(false));
     add("export","Export bookmarks to HTML…",()=>bookmarkFile(true));
   }else if(key==="Received"){
@@ -1277,13 +1537,13 @@ function context({key,group},item,divider){
     const queue=books.filter(x=>meta(x).later);
     add("save","Save current page for later…",()=>bookmarkCard(current,false,true),!!spec(current));
     add("default","Mark all as read",()=>{
-      for(const x of queue)if(meta(x).later)state.meta[x.guid]={...meta(x),read:true};
+      for(const x of queue)if(meta(x).later)shelf(x).meta[x.guid]={...meta(x),read:true};
       saveLibrary();draw();
     },queue.some(x=>!meta(x).read));
     const read=queue.filter(x=>meta(x).read);
     add("clear","Clear read items…",()=>confirmBulk(key,read,"queue"),!!read.length);
   }else if(key==="Trash"){
-    const trash=local().filter(n=>n.archived);
+    const trash=workspaceItems().filter(n=>n.archived);
     add("clear","Empty Trash…",()=>confirmBulk(key,trash,"delete"),!!trash.length);
     add("settings","Trash retention…",()=>{
       document.getElementById("card-settings").click();
@@ -1292,7 +1552,7 @@ function context({key,group},item,divider){
     },!!document.getElementById("trash-days"));
   }else{
     add(key==="History"?"history":key==="Downloads"?"attach":"new",title,perform);
-    if(key==="History"&&!scope){
+    if(key==="History"&&containerFilter===0){
       add("reset","Clear recent data across all containers…",()=>Sanitizer.showUI(window));
       add("clear","Clear all history…",clearHistory);
     }else if(key==="Downloads"){
@@ -1303,7 +1563,7 @@ function context({key,group},item,divider){
       const done=downloads.filter(d=>d.succeeded);
       add("clear","Clear completed downloads…",()=>confirmBulk(key,done,"delete"),!!done.length);
     }else if(["Files","Notes","Media"].includes(key)){
-      const boxes=key==="Media"?media():m.noteBoxes().filter(n=>!!n.asset===(key==="Files"));
+      const boxes=key==="Media"?media().filter(n=>m.canvasItems.space(n)===m.activeSpace()):m.noteBoxes().filter(n=>!!n.asset===(key==="Files"));
       add("canvas","Show on canvas",()=>{minimize();m.fitItems(boxes);},!!boxes.length);
     }
   }
@@ -1313,7 +1573,7 @@ function context({key,group},item,divider){
 const pastViews=[],futureViews=[];
 let originTab,originURL;
 function snapshot(){
-  return active?{section,collection,expanded,query,filter,sort,view,scroll:area?.scrollTop||0}:null;
+  return active?{section,collection,expanded,query,filter,sort,view,containerFilter,workspaceFilter,scroll:area?.scrollTop||0}:null;
 }
 function resetViews(){
   pastViews.length=futureViews.length=0;
@@ -1348,7 +1608,8 @@ function navigate(direction){
     return true;
   }
   clearSelection();
-  ({section,collection,expanded,query,filter,sort,view}=entry);
+  ({section,collection,expanded,query,filter,sort,view,containerFilter,workspaceFilter}=entry);
+  books=[];history=[];downloads=[];
   showView();
   if(area)area.scrollTop=entry.scroll;
   return true;
@@ -1356,6 +1617,8 @@ function navigate(direction){
 function minimize(){if(active&&expanded){expanded=false;draw();}}
 function close(traversing=false){
   if(!traversing)resetViews();
+  if(containerFilter!==null){containerFilter=null;books=[];history=[];downloads=[];collection=query="";}
+  workspaceFilter=null;
   active=false;panel.hidden=true;panel.replaceChildren();drag=null;progress.clear();
   sidebar?.removeAttribute("data-library");area=null;
   clearTimeout(timer);clearTimeout(refreshTimer);epoch++;
@@ -1400,7 +1663,7 @@ function reuse(parent){
   },180);
   return true;
 }
-m.library={navigate,get handlesDownloads(){return !initializing;},sendLink,notifyReceived,notifySavedCopy,icon,context,saveFlow,mountNotices,activityStack:stack,addNotice,bookmarkCard,canBookmark:t=>!!spec(t),render,reuse,open,close,minimize,get active(){return active;},get expanded(){return active&&expanded;},
+m.library={confirmPurge,navigate,get handlesDownloads(){return !initializing;},sendLink,notifyReceived,notifySavedCopy,icon,context,saveFlow,mountNotices,activityStack:stack,addNotice,bookmarkCard,canBookmark:t=>!!spec(t),render,reuse,open,close,minimize,get active(){return active;},get expanded(){return active&&expanded;},
   openStartupLinks(){
     libraryReady.then(window.kivoOpenExternal,window.kivoOpenExternal);
   },
@@ -1436,7 +1699,13 @@ gBrowser.tabContainer.addEventListener("TabSelect",()=>{
   minimize();
 });
 Services.obs.addObserver(schedule,"kivo-library-changed");
-const historyChanged=()=>{if(scope&&section==="History")schedule();};
+const historyChanged=()=>{if(section==="History")schedule();};
+const placesChanged=events=>{
+  if(active&&included(0)&&events.some(e=>section==="History"||e.type.startsWith("bookmark-")))schedule();
+};
+const changes=["bookmark-added","bookmark-removed","bookmark-title-changed","bookmark-url-changed","page-visited","page-removed","history-cleared"];
+P.observers.addListener(changes,placesChanged);
+window.addEventListener("unload",()=>P.observers.removeListener(changes,placesChanged),{once:true});
 Services.obs.addObserver(historyChanged,"kivo-container-history-changed");
 window.addEventListener("unload",()=>{close();list?.removeView(observer);Services.obs.removeObserver(schedule,"kivo-library-changed");Services.obs.removeObserver(historyChanged,"kivo-container-history-changed");},{once:true});
 window.addEventListener("keydown",e=>{

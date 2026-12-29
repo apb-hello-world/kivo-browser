@@ -33,6 +33,13 @@ try {
     if (!$source.Contains($anchor)) {throw "Upstream hook changed in $path"}
     [IO.File]::WriteAllText($full,$source.Replace($anchor,$line + "`n" + $anchor))
   }
+  # Both normal startup and first-run migration can seed Firefox links.
+  # Keep profile HTML imports, backup recovery, and user migrations intact.
+  Add-FlyHook 'browser/components/places/PlacesBrowserStartup.sys.mjs' '              Services.policies.isAllowed("defaultBookmarks") &&' '              (!restoreDefaultBookmarks || !Services.prefs.getBoolPref("cardbrowser.flyMode", false)) &&'
+  Add-FlyHook 'browser/components/migration/MigratorBase.sys.mjs' '      Services.policies.isAllowed("defaultBookmarks")' '      !Services.prefs.getBoolPref("cardbrowser.flyMode", false) &&'
+  # A TabSelect listener may already have closed one pane of a split.
+  # Skip Firefox's repeated-switch hint if either browser was detached.
+  Add-FlyHook 'browser/components/tabbrowser/Tabbrowser.sys.mjs' '    const oldTabSpec = oldTab.linkedBrowser.currentURI.spec;' '    if (!oldTab?.linkedBrowser || !newTab?.linkedBrowser) return;'
   # Disable global visits before the browser is attached, including restore
   # and background tabs. Keep session Back/Forward history enabled.
   Add-FlyHook 'browser/components/tabbrowser/Tabbrowser.sys.mjs' '      b.setAttribute("usercontextid", String(userContextId));' '      if (Number(userContextId) > 0) b.setAttribute("disableglobalhistory", "true");'
@@ -113,6 +120,16 @@ try {
   }
   Copy-Item "$PSScriptRoot/branding/kivo.svg" "browser/base/content/kivo-mark.svg"
   Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' '        content/browser/kivo-mark.svg (content/kivo-mark.svg)'
+  # Only the browser UI's media elements need local object URLs. Keep all
+  # script, frame and object directives, and website policies, unchanged.
+  $browserUI = (Resolve-Path 'browser/base/content/browser.xhtml').Path
+  $markup = [IO.File]::ReadAllText($browserUI)
+  $oldMedia = 'media-src chrome: moz-src: resource:;'
+  $localMedia = 'media-src chrome: moz-src: resource: blob:;'
+  if (!$markup.Contains($localMedia)) {
+    if ([regex]::Matches($markup,[regex]::Escape($oldMedia)).Count -ne 1) {throw 'Browser media directive changed'}
+    [IO.File]::WriteAllText($browserUI,$markup.Replace($oldMedia,$localMedia))
+  }
   Add-FlyHook 'browser/base/content/browser.xhtml' '  <title data-l10n-id="browser-main-window-default-title">' '  <link rel="stylesheet" href="chrome://browser/content/kivo-startup.css" />'
   Add-FlyHook 'browser/base/content/browser.xhtml' '  <html:div id="fullscr-toggler"' '  <html:div id="kivo-startup" role="status" aria-label="Opening Kivo">
     <html:div aria-hidden="true"><html:span>Kivo</html:span></html:div>
@@ -140,7 +157,7 @@ try {
             openWebLinkIn(window.CardFlows.startPage.customURL(), where, options);
             return;
           }'
-  foreach ($file in "float.js","FloatHotkey.sys.mjs","KivoUpdate.sys.mjs","KivoUsage.sys.mjs","undo.js","library.js","library.css","LibraryStore.sys.mjs","notes.js","notes.css","peek.js","canvas-layout.js","CanvasGeometry.sys.mjs","card-groups.js","card-groups.css","connections.js","navigation.js","extension-recovery.js","workspaces.js","card-history.js","fly-settings.js","settings-search.js","card-settings.js","card-settings.css","card-menu.js","card-tools.js","card-tools.css","close-card.js","sleep.js","palette.js","palette.css","card-diagnostics.js","card-diagnostics.xhtml","card-diagnostics.css","playback-notice.js","playback-notice.css") {
+  foreach ($file in "kivo-about.js","kivo-about.css","float.js","FloatHotkey.sys.mjs","KivoUpdate.sys.mjs","KivoUsage.sys.mjs","undo.js","library.js","library.css","routing-services.json","LibraryStore.sys.mjs","notes.js","notes.css","peek.js","canvas-layout.js","CanvasGeometry.sys.mjs","card-groups.js","card-groups.css","connections.js","navigation.js","extension-recovery.js","workspaces.js","card-history.js","fly-settings.js","settings-search.js","card-settings.js","card-settings.css","card-menu.js","card-tools.js","card-tools.css","close-card.js","sleep.js","palette.js","palette.css","card-diagnostics.js","card-diagnostics.xhtml","card-diagnostics.css","playback-notice.js","playback-notice.css") {
     Copy-KivoAsset $file
     Add-FlyHook 'browser/base/jar.mn' '        content/browser/browser-init.js' "        content/browser/$file (content/$file)"
   }

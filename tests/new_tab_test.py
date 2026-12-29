@@ -3,6 +3,8 @@ from pathlib import Path
 import base64, os, tempfile, time
 from storage_test import browser, demo, wait, run
 
+demo.use_staged_runtime()
+
 def shot(js, name):
     if os.getenv("KIVO_SHOTS"):
         Path("dist/start-"+name+".png").write_bytes(base64.b64decode(

@@ -1,5 +1,27 @@
 [
   {
+    "tag": "beta-1.5",
+    "title": "Switch between Flows, Page and Canvas from one toolbar",
+    "changes": {
+      "New features": [
+        "Choose Flows to browse your workspace, Page to use the address bar or Canvas to arrange cards. The toolbar changes with the view.",
+        "Use Find on Canvas to jump to a card, group, note or file. Previous View takes you back to where you were.",
+        "Open two pages side by side even when they belong to different Flows or groups. Each page keeps its original location and sign-in container.",
+        "Kivo Sync now shares bookmarks, Read Later and browsing history by container. These categories start enabled during setup. Review them on each device in Settings → Sync → Sync providers."
+      ],
+      "Improvements": [
+        "Find pinned extensions, Kivo settings, profiles and the browser menu at the bottom of the sidebar. Open Help → About Kivo to check for updates.",
+        "Create notes, add files and undo layout changes from the Canvas toolbar. The updated first-run tour walks you through the new controls.",
+        "Browse bookmarks across all containers or filter by container. Open Library → Trash to restore closed pages, notes and files.",
+        "Open a link sent from another device in a temporary card. Choose Keep to add it to your workspace."
+      ],
+      "Bug fixes": [
+        "A page waiting for you to confirm a closure from another device no longer holds up sync for the rest of the workspace.",
+        "Deleting a synced bookmark now removes it from other connected devices too."
+      ]
+    }
+  },
+  {
     "tag": "beta-1.4",
     "title": "Separate accounts by workspace, Flow or card",
     "changes": {

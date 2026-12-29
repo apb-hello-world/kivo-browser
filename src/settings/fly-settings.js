@@ -58,7 +58,7 @@
   }
   m.colorField=color;
   function panel(anchor,title,dismiss="Done") {
-    const box=m.popup("fly-settings",anchor);
+    const box=m.popup("fly-settings",anchor,"auto",false);
     box.setAttribute("aria-label",title);
     const head=el(box,"div",null,"fly-settings-title");
     el(head,"strong",title);
@@ -275,6 +275,7 @@
       sizesRow.querySelector("[aria-pressed=true]"));
   }
   m.flowSettings=flowSettings;
+  m.overviewSettings=anchor=>appearance(anchor,"layout");
   m.flyGear=(parent,flow)=>{
     const gear=action(parent,"⚙",()=>flow?flowSettings(gear,flow):appearance(gear),flow?"flow-settings":"overview-settings");
     gear.title=flow?"Flow settings · "+flow.name:"Flows appearance";

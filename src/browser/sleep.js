@@ -32,6 +32,18 @@
     if (keep && t?.hasAttribute("pending")) m.togglePageSleep(t);
     notify((keep?"Keeping awake · ":"Sleep allowed · ")+host+(privateWindow?" · This private window only":""));
   };
+  // Selection and pinning alone are not evidence of ongoing work.
+  m.protectRemoteClose=(t,leaveAllowed=false)=>{
+    if(t.closing || t.hasAttribute("pending"))return false;
+    if(m.floatBrowser?.(t))return true;
+    const b=t.linkedBrowser;
+    if(!b?.isConnected)return false;
+    try{
+      return !!(t.pictureinpicture || t.soundPlaying || b.browsingContext?.mediaController?.isPlaying ||
+        webrtcUI.browserHasStreams(b) || b.browsingContext?.currentWindowGlobal?.hasActivePeerConnections() ||
+        (!leaveAllowed && b.hasBeforeUnload) || JSON.parse(SessionStore.getTabState(t)).formdata);
+    }catch{return true;}
+  };
   function blocker(t,scope="inactive") {
     if(m.floatBrowser?.(t))return "Page is open in Float";
     const b=t.linkedBrowser;

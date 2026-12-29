@@ -317,6 +317,18 @@ export const KivoStore = {
       await writeHistory(file,boundedHistory(rows));
     });
   },
+  forgetPurgedNotes(ids){
+    return queue(async()=>{
+      // A restore or local-only copy may have appeared during the sync commit.
+      // Protect it on case-insensitive profile volumes as well.
+      const live=new Set(current.notes.map(n=>n.id.toLowerCase()));
+      for(const id of ids){
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(id)||live.has(id.toLowerCase()))continue;
+        await IOUtils.remove(revisionsFile(id),{ignoreAbsent:true});
+        historyGeneration++;
+      }
+    });
+  },
   forgetNote(id){
     return queue(async()=>{await IOUtils.remove(revisionsFile(id),{ignoreAbsent:true});historyGeneration++;});
   },

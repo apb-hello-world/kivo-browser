@@ -165,7 +165,13 @@
   function align(t,forceFit=false,alignOnly=false,fromStack=false) {
     const sidebarOnly=model.cardGroups.pinHidden(t);
     const previous=sidebarOnly&&canvas?model.camera():null;
-    if(!fromStack&&!sidebarOnly)model.cardGroups.reveal(t);
+    const linked=model.viewSplit(t);
+    if(linked&&!alignOnly){
+      forceFit=true;
+      // A restored tab can still carry the sleeping flag of a former tile.
+      for(const page of linked.pages)model.sleepingPane.delete(page);
+    }
+    if(!fromStack&&!sidebarOnly&&!linked)model.cardGroups.reveal(t);
     model.returnLivePage?.(t);
     if(gesture)endGesture();
     if(canvas && model.ready && !startup)model.rememberView();
@@ -219,14 +225,43 @@
   for (const node of [destination,choices]) {
     node.addEventListener("mousedown",e=>e.preventDefault());
   }
-  function chooseFlow() {
+  let closeDestination=false;
+  destination.setAttribute("aria-expanded","false");
+  destination.setAttribute("aria-controls",choices.id);
+  destination.onpointerdown=()=>{closeDestination=choices.matches(":popover-open");};
+  choices.addEventListener("beforetoggle",e=>{
+    destination.setAttribute("aria-expanded",String(e.newState==="open"));
+  });
+  // Keep the native URL editor focused, including in Focus and Palette.
+  // Consume navigation keys only while the destination menu is open.
+  function destinationKeys(e) {
+    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    const rows=[...choices.querySelectorAll("button")];
+    const active=choices.querySelector("[data-highlight]") || choices.querySelector("[aria-pressed=true]");
+    const next=model.popupStep(rows,active,e.key);
+    if (e.key==="Escape") choices.hidePopover();
+    else if (e.key==="Enter" && active) active.click();
+    else if (next) {
+      active?.removeAttribute("data-highlight");
+      next.setAttribute("data-highlight","");
+      next.scrollIntoView({block:"nearest"});
+      choices.querySelector("[role=status]").textContent=next.title;
+    } else {
+      if (e.key.length===1 || ["Tab","Backspace","Delete"].includes(e.key)) choices.hidePopover();
+      return;
+    }
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }
+  function chooseFlow(e) {
+    if (choices.matches(":popover-open") || e.detail && closeDestination) {
+      closeDestination=false;
+      choices.hidePopover();
+      return;
+    }
     const tab=gBrowser.selectedTab;
     if (!blankPage(tab)) return;
     gURLBar.view.close();
-    const r=destination.getBoundingClientRect();
-    choices.style.left=Math.max(6,Math.min(r.left,innerWidth-304))+"px";
-    choices.style.top=Math.min(r.bottom+6,innerHeight-154)+"px";
-    choices.style.maxHeight=Math.max(140,innerHeight-r.bottom-18)+"px";
     choices.replaceChildren();
     for (const flow of model.flows) {
       const option=button(choices,flow.name,flow.name,()=>{
@@ -249,10 +284,15 @@
         positionEditor();
       });
       option.setAttribute("aria-pressed",String(flow===model.current()));
-      option.style.setProperty("--flow-color",model.flowAccent(flow));
+      model.styleFlow(option,flow);
       model.el(option,"small",flow.tabs.length+(flow.tabs.length===1?" card":" cards"));
     }
+    model.el(choices,"span").setAttribute("role","status");
     choices.showPopover();
+    model.placePopup(choices,destination,{end:true,fitSide:true,gap:16});
+    queueMicrotask(()=>choices.querySelector("[aria-pressed=true]")?.scrollIntoView({block:"nearest"}));
+    window.addEventListener("keydown",destinationKeys,true);
+    choices.addEventListener("beforetoggle",()=>window.removeEventListener("keydown",destinationKeys,true),{once:true});
   }
   gBrowser.tabContainer.addEventListener("TabOpen",e=>{
     if (!expected) return;
@@ -265,7 +305,8 @@
     if(spaceHeld)setHand(handTool,false);
     if(gesture)endGesture();
     itemFocus=null;
-    if (wheelFocus && model.members(e.target).includes(wheelFocus.tab)) wheelFocus.tab=e.target;
+    if (wheelFocus && (model.members(e.target).includes(wheelFocus.tab) ||
+        wheelFocus.maximized && model.viewSplit(e.target)?.pages.includes(wheelFocus.tab))) wheelFocus.tab=e.target;
     if (wheelFocus?.tab!==e.target) wheelFocus=null;
     if (fitRequest?.tab!==e.target) fitRequest=null;
     // Request Page view only on foreground selection. Calling align() here
@@ -333,7 +374,7 @@
     editor.style.setProperty("--card-editor-y",Math.round(Math.min(top,Math.max(d.top+8,d.bottom-310)))+"px");
     editor.style.setProperty("--card-editor-width",width+"px");
   }
-  model.refreshStart=()=>schedule();
+  model.refreshPageChrome=()=>schedule();
   editor.addEventListener("focusin",()=>{positionEditor();schedule();});
   editor.addEventListener("focusout",()=>schedule());
   function endEditing() {
@@ -342,14 +383,17 @@
     document.activeElement?.blur();
   }
   model.updatePin=t=>{
-    const pin=panels.get(t)?.pin;
+    updatePinButton(panels.get(t)?.pin,t);
+    if(t===gBrowser.selectedTab)toolbarUI.refreshPin(t);
+  };
+  function updatePinButton(pin,t) {
     if (!pin) return;
     const pinned=model.isPinned(t);
     if (pin.getAttribute("aria-pressed")===String(pinned)) return;
     pin.title=pinned?"Unpin card":"Pin card";
     pin.setAttribute("aria-label",pin.title);
     pin.setAttribute("aria-pressed",String(pinned));
-  };
+  }
   function paintTitle(t, item) {
     item.attachments.hidden=!model.notesFor(t).length;
     const uri = (model.floatBrowser?.(t)??t.linkedBrowser)?.currentURI;
@@ -374,6 +418,20 @@
     item.panel.toggleAttribute("data-current", t === gBrowser.selectedTab);
   }
   const paths={
+    Minus:"M3 8h10", Plus:"M3 8h10M8 3v10",
+    Previous:"M1.5 2v4h4M2 6a6 6 0 1 1 .8 5.8M8 4.5V8l2.5 1.5",
+    Undo:"M6 2 2 6l4 4M2 6h8a4 4 0 0 1 0 8H7",
+    Note:"M8 2H2v12h12V8M6 10l.6-2.7L12.4 1.5l2.1 2.1-5.8 5.8Z",
+    File:"M3 1.5h6l4 4v9H3ZM9 1.5v4h4",
+    Group:"M1.5 3h5l1.5 2h6.5v8h-13Z",
+    Web:"M14.5 8a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0ZM1.5 8h13M8 1.5q-5 6.5 0 13 5-6.5 0-13Z",
+    Snap:"M4 1.5v13M12 1.5v13M1.5 4h13M1.5 12h13M7 8h2M8 7v2",
+    Layout:"M2 2h12v12H2ZM2 7h12M7 7v7",
+    Filter:"M1.5 3h13M4 8h8M6.5 13h3",
+    Search:"M11 6.5a4.5 4.5 0 1 1-9 0 4.5 4.5 0 1 1 9 0M10 10l4 4",
+    Page:"M1.5 3h10v11h-10ZM5 1h9.5v10",
+    Canvas:"M2 2h4.5v4.5H2ZM9.5 2H14v4.5H9.5ZM2 9.5h4.5V14H2ZM9.5 9.5H14V14H9.5Z",
+    Split:"M3 2h10q1.5 0 1.5 1.5v9Q14.5 14 13 14H3q-1.5 0-1.5-1.5v-9Q1.5 2 3 2ZM8 2v12",
     Back:"M7 3 2 8l5 5M2 8h12",
     Forward:"M9 3l5 5-5 5M14 8H2",
     Reload:"M14 7a6 6 0 1 0-.75 4M14 2v5H9",
@@ -406,6 +464,12 @@
   // The controls belong to one Firefox panel and tab. Never cache live
   // layout state, animation objects or pan snapshots with the controls.
   const controlsByPanel=new WeakMap();
+  function openAttachments(t,anchor) {
+    const box=model.popup("card-attachments",anchor);
+    model.el(box,"strong","Linked notes and files");
+    for(const n of model.notesFor(t))
+      model.action(box,model.noteTitle(n),()=>{box.hidePopover();model.jumpNote(n);});
+  }
   function createControls(t,panel) {
     const bar = document.createElement("div");
     bar.className = "card-strip";
@@ -433,14 +497,12 @@
     title.className = "card-site";
     const siteIcon=model.el(title,"span",null,"site-icon");
     const address=model.el(title,"span",null,"site-address");
-    const attachments=button(bar,"","Linked notes and files",()=>{
-      const box=model.popup("card-attachments",attachments);
-      model.el(box,"strong","Linked notes and files");
-      for(const n of model.notesFor(t))
-        model.action(box,model.noteTitle(n),()=>{box.hidePopover();model.jumpNote(n);});
-    });
+    const attachments=button(bar,"","Linked notes and files",()=>openAttachments(t,attachments));
     attachments.hidden=true;
     drawIcon(attachments,"Attach");
+    const keep=button(bar,"Keep","Keep temporary card",()=>model.keepReceived(t));
+    keep.className="card-keep-received";
+    keep.hidden=!t.kivoReceived;
     const tools=button(bar,"...","Card size, sleep, container and screenshots",()=>model.cardOptions(t,tools));
     tools.className="card-tools";
     const flowLabel=model.el(bar,"span",null,"site-flow");
@@ -477,7 +539,7 @@
     divider.title="Resize adjacent pages · Double-click for equal widths";
     divider.setAttribute("aria-label","Resize adjacent pages");
     function pair() {
-      const g=model.group(t);
+      const g=model.group(t)??model.viewSplit(t);
       const pages=g?.pages.filter(usable);
       const left=pages?.[pages.indexOf(t)-1];
       if (!left) return null;
@@ -491,6 +553,7 @@
       const value=Math.max(min,Math.min(d.both-min,d.start+delta*d.unit));
       d.g.weights.set(d.left,value);
       d.g.weights.set(d.right,d.both-value);
+      if(d.g.record)d.g.record.weights=d.g.pages.map(page=>d.g.weights.get(page));
       if (!drag) model.saveWidth(d.t);
       schedule();
     }
@@ -508,6 +571,8 @@
     divider.onlostpointercapture=endDrag;
     divider.ondblclick=()=>{
       model.group(t)?.weights.clear();
+      const linked=model.viewSplit(t);
+      if(linked)linked.record.weights=[1,1];
       model.saveWidth(t);
       schedule();
     };
@@ -599,12 +664,11 @@
   groupMenu.id="card-group-menu";
   groupMenu.setAttribute("popover","auto");
   document.documentElement.append(groupMenu);
+  model.splitOptions=groupOptions;
   function groupOptions(tab,badge) {
-    const group=model.group(tab);
+    const group=model.group(tab)??model.viewSplit(tab);
     if (!group) return;
-    const r=badge.getBoundingClientRect();
-    groupMenu.style.left=Math.max(6,Math.min(r.left,window.innerWidth-330))+"px";
-    groupMenu.style.top=Math.max(6,Math.min(r.bottom+4,window.innerHeight-320))+"px";
+    if(groupMenu.matches(":popover-open"))groupMenu.hidePopover();
     groupMenu.replaceChildren();
     const form=document.createElement("form"),input=document.createElement("input");
     input.value=group.name;
@@ -622,19 +686,30 @@
     groupMenu.append(form);
     for (const page of group.pages) {
       const row=model.el(groupMenu,"div",null,"split-page");
-      button(row,page.label,page.label,()=>{
+      const label=group.record?model.find(page).name+" · "+model.cardName(page):page.label;
+      button(row,label,label,()=>{
         groupMenu.hidePopover();
+        if(group.record)return model.jumpCard(page);
         gBrowser.selectedTab=page;
         page.linkedBrowser.focus();
       }).setAttribute("aria-pressed",String(page===group.active));
       model.pageCloseButton(row,page,groupMenu);
     }
+    if(group.record)button(groupMenu,"Swap panes","Swap panes without moving cards",()=>{
+      groupMenu.hidePopover();
+      if(model.viewSplit(tab)?.record!==group.record)return;
+      group.record.pages.reverse();
+      group.record.weights.reverse();
+      model.save();
+      schedule();
+    });
     button(groupMenu,"Separate pages","Keep every page open as a separate card",()=>{
       groupMenu.hidePopover();
       model.ungroup(tab);
       align(tab);
     }).className="ungroup";
     groupMenu.showPopover();
+    model.placePopup(groupMenu,badge,{end:true});
   }
   // Snapshot the board once. Moving an edge should not chase cards that
   // reflow during the gesture, or do layout reads on each pointer move.
@@ -989,27 +1064,37 @@
   }
 
   // Move the same switch between the page, note and canvas headers so
-  // it retains its handlers and there is only one pair of pressed states.
+  // it retains its handlers and reflects changes from shortcuts and menus.
   function updateViewSwitch({ active, target, zoom, pageView, show, overview }) {
     const current = panels.get(active);
     const inline = current && target.has(active) && !current.bar.hidden && zoom === 1 &&
       Math.abs(current.x) < 1 && Math.abs(current.box.y) < 1;
     const aligned = !!inline && !pageView && !itemFocus && !overview && !model.peek;
     deck.toggleAttribute("data-aligned-canvas", aligned);
-    viewSwitch.hidden = !show || !!overview || !!model.peek;
+    viewSwitch.hidden = !show || (!!overview && !toolbarUI.enabled) || !!model.peek;
+    const mode=viewSwitch.hidden || (itemFocus?.maximized && !overview) ? null :
+      overview ? "flows" : pageView ? "page" : "canvas";
+    toolbarUI.update(active,mode,zoom);
 
-    const itemHeader = itemFocus?.maximized &&
+    const itemHeader = !overview && itemFocus?.maximized &&
       surface.querySelector("#canvas-notes .canvas-note[data-full]:not([data-plain]) > header");
     if (itemHeader) {
       if (viewSwitch.parentNode !== itemHeader) itemHeader.append(viewSwitch);
-    } else if (inline && pageView && !itemFocus && !model.group(active)) {
+    } else if (toolbarUI.enabled) {
+      if (viewSwitch.parentNode !== toolbarUI.view) toolbarUI.view.append(viewSwitch);
+    } else if (inline && pageView && !itemFocus && !model.group(active) && !model.viewSplit(active)) {
       if (viewSwitch.parentNode !== current.bar) current.close.before(viewSwitch);
     } else if (viewSwitch.parentNode !== surface) {
       surface.append(viewSwitch);
     }
+    // Embedded note and classic card headers have their own limited space.
+    if (viewSwitch.parentNode === toolbarUI.view) {
+      if (!flowsButton.parentNode) viewSwitch.prepend(flowsButton);
+    } else if (flowsButton.parentNode) flowsButton.remove();
     const fitted = pageView || !!itemFocus?.maximized;
-    pageButton.setAttribute("aria-pressed", String(fitted));
-    canvasButton.setAttribute("aria-pressed", String(!fitted));
+    flowsButton.setAttribute("aria-pressed", String(!!overview));
+    pageButton.setAttribute("aria-pressed", String(!overview && fitted));
+    canvasButton.setAttribute("aria-pressed", String(!overview && !fitted));
   }
 
   function layout() {
@@ -1024,12 +1109,16 @@
     if (!width || !height) return;
     const list = tabs(), active = gBrowser.selectedTab;
     const flow=model.find(active);
-    if (!flow) return;
+    const overview = document.getElementById("fly");
+    if (!flow) {
+      // A second window can open Flows before it owns a selected card.
+      updateViewSwitch({active,target:new Set(),show:!!overview,overview});
+      return;
+    }
     const index = list.indexOf(active);
     const nav = motion;
     motion = null;
     if (!nav?.vertical && active !== prior) verticalColumn = null;
-    const overview = document.getElementById("fly");
     const easeLayout=easeNext && !overview && !nav && !drag && !panning() && lastWidth===width;
     easeNext=false;
     if (nav || !usable(active) || document.fullscreenElement) canvas=null;
@@ -1062,6 +1151,7 @@
       fitRequest=null;
     }
     const maximized=!!wheelFocus?.maximized;
+    const linkedView=maximized && show ? model.viewSplit(active) : null;
     // A new tab normally opens straight into Page. Resolve its position now
     // so a restart before the first Canvas visit keeps the same placement.
     if(creating&&maximized&&model.activeSpace().free&&!model.coordinates.has(active))model.board();
@@ -1165,7 +1255,7 @@
         target.delete(t);
         continue;
       }
-      const pages=model.members(t);
+      const pages=linkedView?.pages??model.members(t);
       // Opening a group deliberately restores its other panes. A camera
       // movement alone must never instantiate a lazy browser.
       if (!pages.includes(active) && pages.every(page=>page.hasAttribute("pending"))) {
@@ -1183,7 +1273,7 @@
           target.delete(page);
           // Mixed group, e.g. one pane is still playing audio.
           if (!page.hasAttribute("pending") || (pages.includes(active) && !model.sleepingPane.has(page))) continue;
-          const p=positions.get(t),g=model.group(t);
+          const p=positions.get(t),g=linkedView??model.group(t);
           const pane = paneBounds(p.w - model.gap, pages, page, g.weights, false);
           sleeping.add(page);
           showSleeper(page, {
@@ -1236,6 +1326,7 @@
     for (const t of target) {
       const item=attach(t), {panel,grip,bar}=item;
       model.styleCard(panel,t);
+      bar.querySelector(".card-keep-received").hidden=!t.kivoReceived;
       model.stylePlacement(panel,t);
       const p=positions.get(t);
       const x=p.x-camera,y=p.y??0;
@@ -1259,12 +1350,12 @@
         }
       }
       item.box={x,y,w:p.w,zoom};
-      const group=model.group(t);
+      const group=linkedView??model.group(t);
       const pages=group?.pages.filter(occupies);
       const innerWidth = p.w - model.gap;
       const pane = group ? paneBounds(innerWidth, pages, t, group.weights, true) : null;
       const slot = pane?.slot ?? 0;
-      const h=maximized && model.representative(t)===active?height:cardHeight(t,height);
+      const h=maximized && (linkedView||model.representative(t)===active)?height:cardHeight(t,height);
 
       const secondary=!!group && (usable(group.active)?group.active:pages.find(usable))!==t;
       for (const edge of item.edges) {
@@ -1340,7 +1431,7 @@
     priorFlow=flow;
     if (active===gBrowser.selectedTab) prior=active;
     lastWidth=width;
-    model.startPage.update(show && !overview && pageView && !model.group(active),destination);
+    model.startPage.update(show && !overview && pageView && !model.group(active) && !linkedView,destination);
     if (!panning() && editor.matches(":focus-within")) positionEditor();
     model.diagnostics?.layout(performance.now()-began);
     if (panning()) {stageFrames();model.diagnostics?.move();}
@@ -1481,7 +1572,12 @@
     // Selecting another card clears the old return view during TabSelect.
     if (previous) returnView={t,canvas:previous};
   }
+  const flowsButton=button(viewSwitch,"Flows","Flows overview",()=>model.openOverview());
+  const star=document.createElement("span");
+  star.className="flows-icon";
+  flowsButton.prepend(star);
   const pageButton=button(viewSwitch,"Page","Fit selected page",()=>{
+    model.closeOverview({selectFallback:true});
     const focus=focusedItem();
     if(focus)focusItem(focus.item,focus.x,focus.y,true);
     else openPage(gBrowser.selectedTab);
@@ -1505,7 +1601,327 @@
     model.restoreCamera(next);
     if(saved?.group?.g.fold)focusItem(saved.group,0,0,true);
   };
-  const canvasButton=button(viewSwitch,"Canvas","Show canvas",model.showLibraryCanvas);
+  const canvasButton=button(viewSwitch,"Canvas","Show canvas",()=>{
+    model.closeOverview({selectFallback:true});
+    model.showLibraryCanvas();
+  });
+  for(const b of [pageButton,canvasButton]){
+    const icon=document.createElement("span");
+    drawIcon(icon,b.textContent);
+    b.prepend(icon);
+  }
+
+  function toolbarZoom(factor) {
+    if (!available() || drag || hand || model.placing()) return;
+    const current=model.camera();
+    const zoom=Math.max(minimum,Math.min(1,factor?current.zoom*factor:1));
+    if (zoom===current.zoom) return;
+    endEditing();
+    model.rememberView();
+    beginTransition();
+    // Unlike a wheel gesture, toolbar zoom has no pointer anchor on the board.
+    const delta=(1/current.zoom-1/zoom)/2;
+    model.restoreCamera({zoom,x:current.x+deck.clientWidth*delta,y:current.y+deck.clientHeight*delta});
+  }
+
+  function contextTools() {
+    const host=document.createElement("div");
+    host.id="kivo-context";
+    host.setAttribute("overflows","false");
+    const tools=name=>{
+      const row=model.el(host,"div");
+      row.id="kivo-"+name+"-tools";
+      row.setAttribute("role","group");
+      row.setAttribute("aria-label",name==="canvas"?"Canvas tools":"Flows tools");
+      return row;
+    };
+    function tool(row,icon,title,action,label) {
+      const b=button(row,"",title,action);
+      drawIcon(b,icon);
+      if(label) model.el(b,"span",label);
+      return b;
+    }
+    function menuTool(row,icon,title,label,id,populate){
+      let dismiss=false;
+      const trigger=tool(row,icon,title,e=>{
+        const current=document.querySelector("#"+id+":popover-open");
+        if(current)return current.hidePopover();
+        if(e.detail && dismiss)return;
+        const box=model.popup(id,trigger,"auto",{fitSide:true});
+        box.classList.add("toolbar-choices");
+        box.setAttribute("aria-label",title);
+        trigger.setAttribute("aria-expanded","true");
+        box.addEventListener("beforetoggle",()=>trigger.setAttribute("aria-expanded","false"),{once:true});
+        function choice(text,run,symbol,binding){
+          const b=model.action(box,"",()=>{box.hidePopover();run();},"choice");
+          drawIcon(b,symbol);
+          model.el(b,"span",text);
+          if(binding) model.el(b,"small",model.keyLabel(binding));
+          return b;
+        }
+        populate(choice);
+        box.onkeydown=event=>{
+          if(event.isComposing || event.ctrlKey || event.altKey || event.metaKey)return;
+          if(event.key==="Escape"){
+            box.hidePopover();
+            trigger.focus({preventScroll:true});
+          }else{
+            const next=model.popupStep([...box.querySelectorAll("button:enabled")],event.target,event.key);
+            if(!next)return;
+            next.focus();
+          }
+          event.preventDefault();
+          event.stopPropagation();
+        };
+        (box.querySelector("[aria-pressed=true]") || box.querySelector("button:enabled"))?.focus();
+      },label);
+      trigger.setAttribute("aria-haspopup","dialog");
+      trigger.setAttribute("aria-expanded","false");
+      // Native light-dismiss closes an open popover before click.
+      trigger.onpointerdown=()=>{dismiss=trigger.getAttribute("aria-expanded")==="true";};
+      return trigger;
+    }
+    const board=tools("canvas");
+    let closingFind=false;
+    const find=tool(board,"Search","Find on Canvas",e=>{
+      const open=document.querySelector("#card-palette[data-canvas]:popover-open");
+      if(open)return open.hidePopover();
+      if(!e.detail || !closingFind)model.findOnCanvas(find);
+    },"Find");
+    find.onpointerdown=()=>{closingFind=find.getAttribute("aria-expanded")==="true";};
+    find.id="kivo-canvas-find";
+    find.setAttribute("aria-expanded","false");
+    find.setAttribute("aria-haspopup","dialog");
+    find.setAttribute("aria-controls","card-palette");
+    const previousButton=tool(board,"Previous","Previous canvas view",previousView,"Previous View");
+    previousButton.className="canvas-extra";
+    const divider=()=>model.el(board,"i",null,"tool-divider").setAttribute("aria-hidden","true");
+    divider();
+    const out=tool(board,"Minus","Zoom out",()=>toolbarZoom(.8));
+    const scale=button(board,"","Zoom to 100%",()=>toolbarZoom(0));
+    scale.id="kivo-scale";
+    const zoomIn=tool(board,"Plus","Zoom in",()=>toolbarZoom(1.25));
+    tool(board,"Maximize","Zoom to fit workspace",model.fitCanvas,"Fit");
+    divider();
+    const snap=tool(board,"Snap","Snap to grid",model.toggleGridSnapping,"Snap");
+    const undo=tool(board,"Undo","Undo last layout change",model.undoCanvas,"Undo Layout");
+    undo.className="canvas-extra";
+    const refreshSnap=()=>snap.setAttribute("aria-pressed",String(model.gridSnapping()));
+    refreshSnap();
+    Services.prefs.addObserver("cardbrowser.gridSnap",refreshSnap);
+    window.addEventListener("unload",()=>Services.prefs.removeObserver("cardbrowser.gridSnap",refreshSnap),{once:true});
+    const layout=menuTool(board,"Layout","Canvas layout","Layout","kivo-layout",choice=>{
+      if(!find.getClientRects().length)choice("Find on Canvas",()=>model.findOnCanvas(layout),"Search");
+      for(const args of model.canvasLayoutCommands())choice(...args);
+      if(!previousButton.getClientRects().length){
+        choice("Previous view",previousView,"Previous","previousView").disabled=previousButton.disabled;
+        choice("New note",newNote,"Note");
+        choice("Add files…",addFiles,"Attach");
+      }
+    });
+    divider();
+    const newNote=()=>model.newNote(null,null,model.current());
+    const addFiles=()=>model.files.pick(false,null,null,model.current());
+    tool(board,"Note","New note",newNote,"New Note").className="canvas-extra";
+    tool(board,"Attach","Add files…",addFiles,"Add Files").className="canvas-extra";
+    const flows=tools("flows");
+    const field=model.el(flows,"label");
+    drawIcon(field,"Search");
+    const search=model.el(field,"input");
+    search.type="search";
+    search.placeholder="Find cards, notes and files";
+    search.setAttribute("aria-label","Search Flows");
+    search.autocomplete="off";
+    search.spellcheck=false;
+    let kind=0;
+    const types=["All types","Web pages","Notes","Files"];
+    const filter=menuTool(flows,"Filter","Filter by card type",types[0],"kivo-types",choice=>{
+      types.forEach((title,i)=>{
+        const item=choice(title,()=>{
+          setType(i);
+          search.focus();
+        },["Canvas","Web","Note","File"][i]);
+        item.setAttribute("aria-pressed",String(i===kind));
+      });
+    });
+    function setType(i){
+      kind=i;
+      filter.querySelector("span").textContent=types[i];
+      filter.setAttribute("aria-label",filter.title="Filter by card type · "+types[i]);
+      filter.setAttribute("aria-pressed",String(!!i));
+      model.filterOverview(search.value,kind);
+    }
+    search.oninput=()=>model.filterOverview(search.value,kind);
+    search.onkeydown=e=>{
+      if (e.isComposing) return;
+      if(e.key==="Enter"){
+        e.preventDefault();
+        model.openFlowResult();
+      } else if(e.key==="Escape"){
+        e.preventDefault();
+        if(search.value || kind) resetSearch();
+        else document.getElementById("fly")?.focus();
+      }
+    };
+    model.resetOverviewSearch=resetSearch;
+    function resetSearch(){
+      search.value="";
+      setType(0);
+    }
+    const appearance=tool(flows,"Layout","Flows layout",()=>model.overviewSettings(appearance),"Layout");
+    appearance.setAttribute("aria-haspopup","dialog");
+
+    const selection=document.getElementById("canvas-selection");
+    const wide=matchMedia("(min-width: 1480px)");
+    const compact=matchMedia("(max-width: 820px)");
+    const hint=()=>search.placeholder=compact.matches?"Find":"Find cards, notes and files";
+    hint();
+    compact.addEventListener("change",hint);
+    let previous;
+    return function update(mode,zoom){
+      if(previous!==mode || ((mode==="canvas" || mode==="flows") && host.parentNode!==editor.parentNode)){
+        if(previous==="flows") resetSearch();
+        if(mode==="flows" || mode==="canvas"){
+          if(host.nextSibling!==editor) editor.before(host);
+          document.documentElement.setAttribute("kivo-context",mode);
+        }else{
+          document.documentElement.removeAttribute("kivo-context");
+          host.remove();
+        }
+        board.hidden=mode!=="canvas";
+        flows.hidden=mode!=="flows";
+        previous=mode;
+      }
+      const dock=mode==="canvas" && wide.matches;
+      if(dock && selection.parentNode!==host)host.append(selection);
+      if(!dock && selection.parentNode===host)surface.append(selection);
+      if(mode!=="canvas") return;
+      previousButton.disabled=!model.cardGroups.focused && !previousViews.has(model.activeSpace());
+      undo.disabled=!model.canUndoCanvas();
+      const text=Math.round(zoom*100)+"%";
+      if(scale.textContent!==text)scale.textContent=text;
+      out.disabled=zoom<=minimum;
+      zoomIn.disabled=zoom>=1;
+    };
+  }
+
+  // Own only Kivo controls. Firefox retains its customizable widgets, the
+  // identity panel, suggestion controller, overflow and OS caption buttons.
+  function installToolbar() {
+    const root=document.documentElement;
+    const nav=document.getElementById("nav-bar");
+    const overflow=document.getElementById("nav-bar-overflow-button");
+    const dock=document.getElementById("flow-dock");
+    const original=dock.parentNode;
+    const pref="cardbrowser.unifiedToolbar";
+    const updateContext=contextTools();
+    const lead=document.createElement("div");
+    lead.id="kivo-lead";
+    // Keep the sidebar toggle stationary when the workspace controls move.
+    nav.insertBefore(lead,overflow);
+    const hub=button(lead,"","Kivo menu",null);
+    hub.id="kivo-menu-button";
+    hub.setAttribute("aria-haspopup","dialog");
+    hub.popoverTargetElement=dock;
+    const add=document.getElementById("new-card");
+    const beforeAdd=add.previousElementSibling;
+    const actions=model.el(editor,"div");
+    actions.id="kivo-page-actions";
+    const active=()=>gBrowser.selectedTab;
+    const keep=button(actions,"Keep","Keep temporary card",()=>model.keepReceived(active()));
+    const attachments=button(actions,"","Linked notes and files",()=>openAttachments(active(),attachments));
+    drawIcon(attachments,"Attach");
+    const pin=button(actions,"","Pin card",()=>model.togglePin(active()));
+    pin.className="card-pin";
+    const more=button(actions,"","Page actions",e=>model.toolbarMenu(e,active(),false));
+    drawIcon(more,"More");
+    more.id="kivo-more";
+    const split=button(actions,"","Split view",e=>{
+      if(model.group(active())||model.viewSplit(active()))groupOptions(active(),split);
+      else model.toolbarMenu(e,active(),true);
+    });
+    drawIcon(split,"Split");
+    split.id="kivo-split";
+    for(const b of [attachments,more,split])b.setAttribute("aria-haspopup","dialog");
+    actions.addEventListener("mousedown",e=>{e.preventDefault();gURLBar.view.close();});
+    actions.addEventListener("pointerdown",()=>model.returnLivePage?.(active()),true);
+    const view=document.createElement("div");
+    view.id="kivo-view";
+    nav.insertBefore(view,overflow);
+    const prefs=Services.prefs;
+    let enabled=false;
+    function change() {
+      const next=prefs.getBoolPref(pref,true)&&!root.hasAttribute("customizing");
+      if(enabled===next)return;
+      enabled=next;
+      if(!enabled)updateContext(null);
+      root.toggleAttribute("kivo-unified",enabled);
+      const indicator=document.getElementById("mcp-indicator");
+      if(enabled){
+        lead.append(add);
+        root.append(dock);
+        dock.setAttribute("popover","auto");
+        dock.setAttribute("role","dialog");
+        dock.setAttribute("aria-label","Kivo menu");
+        if(indicator)lead.append(indicator);
+      }else{
+        if(dock.matches(":popover-open"))dock.hidePopover();
+        for(const attr of ["popover","role","aria-label"])dock.removeAttribute(attr);
+        if(indicator)dock.append(indicator);
+        beforeAdd.after(add);
+        original.prepend(dock);
+        if(view.contains(viewSwitch))surface.append(viewSwitch);
+      }
+      const setting=document.getElementById("unified-toolbar");
+      if(setting)setting.checked=prefs.getBoolPref(pref,true);
+      model.updatePicker();
+      model.refreshSidebar();
+      schedule();
+    }
+    dock.addEventListener("beforetoggle",e=>{
+      if(e.newState!=="open")return;
+      model.placePopup(dock,hub,{end:true});
+    });
+    dock.addEventListener("keydown",e=>{
+      if(!dock.matches(":popover-open") || e.isComposing || e.altKey || e.ctrlKey || e.metaKey)return;
+      const rows=[...dock.querySelectorAll("button:enabled")].filter(b=>b.getClientRects().length);
+      const next=model.popupStep(rows,e.target,e.key);
+      if(next){e.preventDefault();e.stopPropagation();next.focus();}
+    });
+    dock.addEventListener("toggle",()=>{
+      if(dock.matches(":popover-open") && hub.matches(":focus-visible"))
+        dock.querySelector("button:not([hidden])")?.focus();
+    });
+    dock.addEventListener("click",e=>{
+      if(e.target.closest("button")&&dock.matches(":popover-open"))dock.hidePopover();
+    });
+    const customization=new MutationObserver(change);
+    customization.observe(root,{attributes:true,attributeFilter:["customizing"]});
+    prefs.addObserver(pref,change);
+    window.addEventListener("unload",()=>{
+      customization.disconnect();
+      prefs.removeObserver(pref,change);
+    },{once:true});
+    // MCP and the settings controls are installed later in this script turn.
+    model.initToolbar=change;
+    return {
+      view,
+      get enabled(){return enabled;},
+      refreshPin(t){if(enabled)updatePinButton(pin,t);},
+      update(t,mode,zoom){
+        updateContext(enabled?mode:null,zoom);
+        actions.hidden=!enabled||mode!=="page";
+        if(actions.hidden)return;
+        keep.hidden=!t.kivoReceived;
+        attachments.hidden=!model.notesFor(t).length;
+        split.hidden=!!t.kivoReceived;
+        split.setAttribute("aria-pressed",String(!!(model.group(t)||model.viewSplit(t))));
+        updatePinButton(pin,t);
+        model.styleCard(actions,t);
+      }
+    };
+  }
+  const toolbarUI=installToolbar();
   gBrowser.tabContainer.addEventListener("TabSelect",()=>{returnView=null;});
   const sleepClip=model.el(surface,"div");
   sleepClip.id="sleep-clip";

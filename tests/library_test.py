@@ -56,11 +56,26 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         js("window.n=m.flows.length;q('.kl-box button').click()")
         wait(js,"m.flows.length===n+1 && !m.library.active")
         js("""m.library.open('Routing');q('aside .kl-primary').click();
-          q('#library-form input').value='*.route.invalid';
+          window.domain=q('#library-form input');
+          domain.value='redd.it';domain.oninput()""")
+        wait(js,"q('.kl-related strong')?.textContent==='Reddit'")
+        js("""q('.kl-related input[type=checkbox]').click();
+          const old=all('.kl-related label').find(l=>l.textContent==='old.reddit.com');
+          old.querySelector('input').click();
+          q('.kl-related input[type=text]').value='*.route.invalid';
+          q('.kl-related .kl-row button').click();
           const f=all('#library-form select')[1];f.selectedIndex=0;f.onchange();
           window.dest=f.value;
           q('#library-form .kl-primary').click()""")
-        wait(js,"q('.kl-box strong')?.textContent==='*.route.invalid'")
+        wait(js,"q('.kl-box strong')?.textContent==='redd.it'")
+        assert js("""const v=q('.kl-domains').textContent;
+          return v.includes('www.reddit.com')&&!v.includes('old.reddit.com')&&v.includes('*.route.invalid')""")
+        js("""q('.kl-box [aria-label=Edit]').click()""")
+        wait(js,"q('.kl-related strong')?.textContent==='Reddit'")
+        assert js("""return q('.kl-related input[type=checkbox]').indeterminate""")
+        js("q('#library-form .kl-primary').click()")
+        wait(js,"!q('#library-form')")
+        print("PASS service lookup by short domain, exclusions and custom alias")
         js("""Services.prefs.setStringPref(m.defaultKey,m.flows.find(f=>f.id!==dest).id);
           window.browserDOMWindow.openURI(Services.io.newURI('https://test.route.invalid/'),null,
             Ci.nsIBrowserDOMWindow.OPEN_NEWTAB,Ci.nsIBrowserDOMWindow.OPEN_EXTERNAL,

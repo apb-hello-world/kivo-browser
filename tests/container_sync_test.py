@@ -5,6 +5,8 @@ import tempfile
 from pathlib import Path
 from storage_test import browser, demo, run, wait
 
+demo.use_staged_runtime()
+
 init = """
   window.svc=ChromeUtils.importESModule(
     'moz-src:///toolkit/components/contextualidentity/ContextualIdentityService.sys.mjs').ContextualIdentityService;
@@ -108,6 +110,42 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT, ignore_cleanup_errors=True) as t
         verify(a, n, ads)
         verify(b, other, chosen)
         print('Separate same-name store, explicit link, overrides and two-way sync passed')
+        if not stage:
+            key = a("""const w=work(), id=w.flows.find(f=>f.name==='Override').id;
+                Services.prefs.setStringPref("cardbrowser.defaultFlow."+w.id,id);
+                w.surface='#193951';m.save();
+                svc.update(w.context,'Business','briefcase','red');return id""")
+            checked(a)
+            checked(b)
+            assert b("return Services.prefs.getStringPref('cardbrowser.defaultFlow.'+work().id,'')")==key
+            assert b("return work().surface")=="#193951"
+            assert b("""const i=svc.getPublicIdentityFromId(work().context);
+                return i.color==='red' && i.icon==='briefcase' && m.contextName(window.chosen)==='Existing ads'""")
+            b("""Services.prefs.clearUserPref('cardbrowser.defaultFlow.'+work().id);
+                delete work().surface;m.save();
+                svc.update(work().context,'Business (2)','circle','green')""")
+            checked(b)
+            checked(a)
+            assert a("""const i=svc.getPublicIdentityFromId(work().context);
+                return i.color==='green' && !work().surface && m.contextName(work().context)==='Business' &&
+                   !Services.prefs.prefHasUserValue('cardbrowser.defaultFlow.'+work().id)""")
+            print('PASS workspace color, default Flow, linked container styling and device aliases')
+            for client in (a,b):
+                client("""window.shelf=ChromeUtils.importESModule("chrome://browser/content/LibraryStore.sys.mjs");
+                    Services.prefs.setStringPref("kivo.localSync.library","kivo")""")
+            run(a, """const s=await shelf.libraryReady, w=work(), privateSpace=m.spaces.find(x=>x.localOnly);
+                s.rules.push({pattern:'business.invalid',workspace:w.id,flow:w.flows[0].id,context:w.flows.find(f=>f.name==='Override').context,enabled:true},
+                    {pattern:'private.invalid',workspace:privateSpace.id,flow:privateSpace.flows[0].id,context:privateSpace.context,enabled:true});
+                s.saved.push({name:'Private copy',localOnly:true,pages:[{url:'https://private.invalid/',title:'Private',pin:false}]});
+                shelf.saveLibrary()""")
+            checked(a)
+            assert a("""return cp().routing.length===1 && !JSON.stringify(cp().routing).includes('private.invalid')
+                && !JSON.stringify(cp().library).includes('private.invalid') && !('context' in cp().routing[0][1].data)""")
+            checked(b)
+            assert run(b,"""const s=await shelf.libraryReady;return s.rules.length===1 &&
+                s.rules[0].context===window.chosen && s.rules[0].pattern==='business.invalid' &&
+                !s.saved.some(x=>x.name==='Private copy')""")
+            print('PASS portable route destination, separate Firefox IDs and local-only exclusions')
         b("m.folderSync.pause()")
         a("m.folderSync.pause()")
     with browser(root/'laptop') as b:

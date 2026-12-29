@@ -12,8 +12,12 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
           window.flowQA=m.make("Test flow");m.flows.push(flowQA);
           m.save();m.restoreCamera({zoom:.25,x:0,y:0})""")
         wait(js,"q('.map-tile')")
-        x,y=js("const r=q('#quick-flows').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]")
         for opened in [True,False,True]:
+            if opened:
+                js("q('#kivo-menu-button').click()")
+                wait(js,"q('#flow-dock:popover-open #quick-flows')?.clientWidth")
+            x,y=js("""const r=q('#quick-flows').getBoundingClientRect();
+                return r.width?[r.x+r.width/2,r.y+r.height/2]:[12,12]""")
             js.call("WebDriver:PerformActions",actions=[dict(type="pointer",id="mouse",parameters={"pointerType":"mouse"},
                 actions=[dict(type="pointerMove",x=round(x),y=round(y)),dict(type="pointerDown",button=0),dict(type="pointerUp",button=0)])])
             wait(js,("!!" if opened else "!")+"q('#quick-flow-menu:popover-open')")

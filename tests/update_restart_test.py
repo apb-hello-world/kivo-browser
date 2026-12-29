@@ -39,6 +39,10 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
                 if(rows.length!==1||getComputedStyle(rows[0]).animationName!=='none')return false;
             }return true""")
             print("PASS update notice stays steady through repeated redraws")
+            js("window.openAboutDialog()")
+            wait(js,"document.querySelector('#kivo-about .ka-action')?.textContent==='Restart now'")
+            js("document.querySelector('#kivo-about').close()")
+            print("PASS About recognizes the verified staged update")
             print("Restarting from sidebar")
             js("window.setTimeout(()=>document.querySelector('.kl-update .kl-row button').click(),50)")
             clicked=True

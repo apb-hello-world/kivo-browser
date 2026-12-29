@@ -87,7 +87,10 @@
     const luminance=r*.2126+g*.7152+b*.0722;
     node.style.setProperty("--card-accent",accent);
     node.style.setProperty("--card-ink",luminance>.18?"#071221":"#fff");
-    node.style.setProperty("--card-text",luminance>.38?accent:"color-mix(in srgb, "+accent+" 48%, white)");
+    // Lift very dark accents further on the dark toolbar and sidebar.
+    // Preserve the selected color for fills, borders and synced settings.
+    const strength=Math.min(48,28+Math.round(luminance*100));
+    node.style.setProperty("--card-text",luminance>.38?accent:"color-mix(in srgb, "+accent+" "+strength+"%, white)");
   }
   let baseAccent;
   // Rebuild the lookup when membership or the theme changes, outside pan frames.
@@ -114,7 +117,10 @@
     m.applyColors();
     window.dispatchEvent(new CustomEvent("CardFlowsChanged"));
   };
-  m.styleCard=(node,tab)=>paint(node,tabAccents.get(tab)??baseAccent);
+  m.styleCard=(node,tab)=>{
+    node.toggleAttribute("data-received-preview",!!tab?.kivoReceived);
+    return paint(node,tabAccents.get(tab)??baseAccent);
+  };
   m.applyColors=()=>{
     const {accent,surface}=colors("Flow");
     baseAccent=colors("Workspace").accent;
@@ -417,7 +423,7 @@
     if (m.startPage?.enabled) {
       const row=el(general,"button",null,"setting-line");
       row.id="new-tab-setting";
-      el(row,"span","New tab page");
+      el(row,"span","New Card layout");
       const value=el(row,"span");
       const update=()=>value.textContent=m.startPage.label();
       row.onclick=()=>m.startPage.choose(update);
@@ -466,6 +472,13 @@
       m.showTour();
     }).id="kivo-replay";
     const title=(parent,name)=>el(parent,"h3",name);
+    title(look,"Toolbar · This device");
+    const toolbar=el(look,"label",null,"setting-line");
+    el(toolbar,"span","Use unified toolbar");
+    const unified=m.checkbox(toolbar);
+    unified.id="unified-toolbar";
+    unified.checked=prefs.getBoolPref("cardbrowser.unifiedToolbar",true);
+    unified.onchange=()=>prefs.setBoolPref("cardbrowser.unifiedToolbar",unified.checked);
     const scopes=el(look,"div",null,"color-scopes");
     const description=el(look,"div",null,"color-description");
     const resetColors=action(description,"Use defaults",()=>{

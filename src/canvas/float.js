@@ -27,12 +27,14 @@
   }
   m.refreshFloat();
   const live=()=>m.floatWindow&&!m.floatWindow.closed;
+  let lastFloat;
   m.toggleFloat=()=>{
-    if(!live())return m.openFloat();
-    const w=m.floatWindow;
+    const w=lastFloat&&!lastFloat.closed?lastFloat:live()?m.floatWindow:[...extras].at(-1);
+    if(!w||w.closed)return m.openFloat();
+    if(w.windowState===w.STATE_MINIMIZED){w.restore();w.focus();return;}
     if(w.kivoUnroll?.()){w.focus();return;}
-    if(w.document.hasFocus())w.BrowserCommands.tryToCloseWindow();
-    else {w.focus();if(!w.document.documentElement.hasAttribute("float-board"))w.gURLBar?.select();}
+    if(w.document.hasFocus())w.minimize();
+    else w.focus();
   };
   window.addEventListener("unload",()=>{if(live())m.floatWindow.close();},{once:true});
 
@@ -610,6 +612,29 @@
       };
       refresh();
     }
+    async function openFile(n){
+      const a=n.asset,type=m.files.kind(a);
+      const body=el(detail,"section");body.className="float-file";
+      const info=el(body,"small",a.name+" · "+m.files.size(a.size));
+      const save=el(body,"button","Save a copy…");save.onclick=()=>m.files.saveCopy(n);
+      const fail=()=>{if(body.isConnected)info.textContent=a.name+" · Preview unavailable. Save a copy to open it.";};
+      try{
+        if(type==="pdf"){
+          const frame=await m.files.pdfFrame(a,body);
+          if(frame)frame.style.cssText="width:100%;flex:1;min-height:0";
+          return;
+        }
+        if(!["audio","video","image"].includes(type))return;
+        const bytes=await m.files.read(a);
+        if(!body.isConnected)return;
+        const media=el(body,type==="image"?"img":type);
+        const url=w.URL.createObjectURL(new w.Blob([bytes],{type:m.files.mime(a)}));
+        release=()=>{media.pause?.();media.removeAttribute("src");media.load?.();w.URL.revokeObjectURL(url);};
+        media.onerror=fail;
+        if(type!=="image")media.controls=true;
+        media.src=url;
+      }catch{fail();}
+    }
     function open(n,reading=false){
       lastNote=n;
       edit.hidden=true;
@@ -617,7 +642,7 @@
       opened=n;overlay.hidden=true;project();add.hidden=create.hidden=true;
       grip.textContent=m.noteTitle(n);scene.hidden=fit.hidden=true;
       clearEditor();detail.hidden=false;
-      if(n.asset){picture(detail,n);return;}
+      if(n.asset){openFile(n);return;}
       const done=()=>spec.item?read(n):overview();
       if(reading){read(n);return;}
       if(!valid(n)){el(detail,"small","Note unavailable");return;}
@@ -815,7 +840,7 @@
     let refreshTimer;
     function refreshBoard(){
       if(opened){
-        if(opened.asset&&!valid(opened))detail.textContent="File unavailable";
+        if(opened.asset&&!valid(opened)){clearEditor();detail.textContent="File unavailable";}
         refresh?.();
       }else if(!drag){
         render();
@@ -860,6 +885,9 @@
   function setup(w,blank,spec){
     if(spec)w.addEventListener("unload",()=>extras.delete(w),{once:true});
     const doc=w.document,gb=w.gBrowser;
+    lastFloat=w;
+    w.addEventListener("activate",()=>{lastFloat=w;});
+    w.addEventListener("unload",()=>{if(lastFloat===w)lastFloat=null;},{once:true});
     const style=doc.createElement("style");
     style.textContent=`
       :root[mini-window] #TabsToolbar {display:none!important;}
@@ -1042,6 +1070,11 @@
       #float-browse button {padding:9px;border:0;border-radius:7px;color:inherit;background:none;font:inherit;}
       #float-browse div button:first-child {flex:1;color:var(--dot);font-weight:600;}
       #float-browse div button:last-child {font-size:12px;background:#ffffff09;padding:6px 10px;}
+      #float-browse section>button :is(img,b) {width:16px;height:16px;flex:none;}
+      #float-detail .float-file {display:flex;flex:1;min-height:0;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:10px;}
+      #float-detail .float-file :is(video,img,browser) {min-height:0;flex:1;width:100%;object-fit:contain;}
+      #float-detail .float-file audio {width:90%;}
+      #float-detail .float-file button {background:#22324a;color:inherit;border:0;border-radius:7px;padding:8px 14px;}
       #float-browse section>button {width:100%;padding-left:32px;}
       #float-browse span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
       #float-browse i {margin-left:auto;color:#a7bad6;font:12px system-ui;}
@@ -1356,7 +1389,7 @@
       const byFlow=new Map(rows.map(r=>[r.flow,r.entries]));
       for(const {flow,entries} of rows){
         for(const t of flow.tabs)if(!t.closing&&m.canFloatPage(t))
-          entries.push({name:m.cardName(t),kind:"Page",url:sourceBrowser(t).currentURI.spec,separate:()=>m.floatPage(t,w),run:()=>openCard(t)});
+          entries.push({name:m.cardName(t),tab:t,kind:"Page",url:sourceBrowser(t).currentURI.spec,separate:()=>m.floatPage(t,w),run:()=>openCard(t)});
       }
       for(const n of items.all())if(!n.archived)
         byFlow.get(items.itemFlow(n))?.push({name:m.noteTitle(n),kind:n.asset?"File":"Note",separate:()=>m.floatItem(n,w),run:()=>display({item:n})});
@@ -1386,6 +1419,13 @@
           open.onclick=()=>{if(m.owner(flow))display({flow});};
           if(shown)for(const entry of visible){
             const row=add(list,"button");
+            if(entry.tab){
+              row.append(m.pageIcon(entry.tab));
+              row.title=entry.name+" · "+entry.url;
+            }else{
+              const mark=add(row,"b");
+              icon(mark,entry.kind==="File"?"M5 3h9l5 5v13H5z M14 3v6h5":"M5 3h14v18H5z M8 9h8M8 14h6");
+            }
             add(row,"span",entry.name);add(row,"i",entry.kind);
             row.onclick=entry.run;
             separateWindow(row,w,entry.separate,entry.kind==="Page");
@@ -1555,7 +1595,17 @@
     }
     w.addEventListener("keyup",hand,true);
     w.addEventListener("blur",()=>root.removeAttribute("float-hand"));
+    function newFloat(e){
+      e.preventDefault();e.stopImmediatePropagation();
+      if(e.repeat)return;
+      launch("about:blank",{userContextId:gb.selectedTab.userContextId||0,
+        triggeringPrincipal:Services.scriptSecurityManager.getSystemPrincipal()},{external:true,flow:destination()},w);
+    }
+    w.addEventListener("command",e=>{
+      if(["cmd_newNavigatorTab","cmd_newNavigatorTabNoEvent"].includes(e.target.id))newFloat(e);
+    },true);
     w.addEventListener("keydown",e=>{
+      if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&e.key.toLowerCase()==="t")return newFloat(e);
       hand(e);
       if(separate.matches(":popover-open")||menu.matches(":popover-open")||browse.matches(":popover-open")||doc.querySelector("#float-note-picker:popover-open"))return;
       if(e.target.closest?.("#note-editor")&&e.key==="Escape"){

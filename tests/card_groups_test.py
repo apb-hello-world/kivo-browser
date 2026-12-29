@@ -3,9 +3,10 @@ from storage_test import demo, browser, run, wait
 from pathlib import Path
 import sys, tempfile, time
 
+demo.use_staged_runtime()
 demo.SITES=["https://example.invalid/"+str(i) for i in range(3)]
 demo.PREFS+='user_pref("cardbrowser.firstFlight.v1",true);\nuser_pref("cardbrowser.gridSnap",false);\n'
-with tempfile.TemporaryDirectory(dir=demo.ROOT) as t:
+with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as t:
   profile=Path(t)/"profile"
   with browser(profile) as js:
     time.sleep(.7)
@@ -150,6 +151,39 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT) as t:
     assert js("""const delta=pos().map(([x,y],i)=>[x-oldPos[i][0],y-oldPos[i][1]]);
       return delta[0][0]>0&&delta[0][1]>0&&delta[0].join()===delta[3].join()&&!delta[1][0]"""),js("return [pos(),oldPos]")
 
+    # Locating a match must preserve the folded stack, selected tab and layout.
+    js("""window.cam=m.camera();window.originalTab=gBrowser.selectedTab;window.foundPos=pos();
+        window.locateItem=(query,type)=>{
+          q('#kivo-canvas-find').click();
+          const i=q('#palette-query');i.value=query;i.dispatchEvent(new Event('input'));
+          if(type)Array.from(document.querySelectorAll('.palette-filters button')).find(b=>b.textContent===type).click();
+        };
+        window.atTarget=b=>{
+          const v=m.camera(),d=gBrowser.tabpanels;
+          return Math.abs((b.x+b.w/2-v.x)*v.zoom-d.clientWidth/2)<2 &&
+            Math.abs((b.y+b.h/2-v.y)*v.zoom-d.clientHeight/2)<2;
+        };
+        window.prevCanvas=()=>q('#kivo-canvas-tools button[title="Previous canvas view"]').click();
+        locateItem('Mockups','Groups')""")
+    wait(js,"q('#card-palette[data-canvas]:popover-open .palette-result[data-kind=Group]')")
+    js("q('.palette-result').click()")
+    wait(js,"q('.cg-found') && cg.frames[0].fold && atTarget(cg.frames[0]) && !cg.focused")
+    js("prevCanvas()")
+    wait(js,"m.camera().zoom===cam.zoom")
+    js("locateItem('Research','Notes')")
+    wait(js,"q('.palette-result[data-kind=Note]')")
+    js("q('#palette-query').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))")
+    wait(js,"cg.focused?.fold && !cg.hidden(note) && atTarget(note) && !q('#note-editor[open]')")
+    js("prevCanvas()")
+    wait(js,"!cg.focused && cg.hidden(note) && ['x','y','zoom'].every(k=>cam[k]===m.camera()[k])")
+    js("locateItem('File.txt','Files')")
+    wait(js,"q('.palette-result[data-kind=File]')")
+    js("q('.palette-result').click()")
+    wait(js,"atTarget(m.noteBoxes().find(n=>n.asset)) && !q('dialog[open]')")
+    assert js("return gBrowser.selectedTab===originalTab && JSON.stringify(foundPos)===JSON.stringify(pos())")
+    js("prevCanvas()")
+    wait(js,"['x','y','zoom'].every(k=>cam[k]===m.camera()[k])")
+    print('PASS Find on Canvas centers stacks, folded notes and files without changing layout')
     js("window.cam=m.camera();q('.cg-name').click()")
     wait(js,"cg.focused && !cg.hidden(note)&&cg.hidden(tabs[1])")
     assert js("return !q('.cg-explanation')")
@@ -447,6 +481,13 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT) as t:
     wait(js,"m.cardGroups.hidden(shortcut)&&q('.qa-toggle').getAttribute('aria-checked')==='false'")
     js("q('.cg-pinned [data-cmd=back]').click()")
     wait(js,"!q('.cg-pinned[data-full]')&&m.cardGroups.hidden(shortcut)")
+    js("""q('#kivo-canvas-find').click();
+      const query=q('#palette-query');query.value='Pinned';query.dispatchEvent(new Event('input'))""")
+    wait(js,"q('#card-palette:popover-open .palette-result[data-kind=Group]')")
+    js("q('.palette-result[data-kind=Group]').click()")
+    wait(js,"q('.cg-found') && m.cardGroups.hidden(shortcut) && !q('.cg-pinned[data-full]')")
+    assert js("""const r=m.cardGroups.frames.find(b=>b.g.space),v=m.camera();
+        return Math.abs((r.x+r.w/2-v.x)*v.zoom-gBrowser.tabpanels.clientWidth/2)<1""")
     js("""const r=m.cardGroups.frames.find(b=>b.g.space);
       m.restoreCamera({zoom:.52,x:r.x-120,y:r.y-120})""")
     wait(js,"q('.cg-pinned[data-detail]:not([data-full]) .qa-unpin')?.offsetHeight")

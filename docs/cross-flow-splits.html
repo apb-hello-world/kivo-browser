@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kivo · Cross-Flow splits</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--mint:#76efdb;--sub:#a1b3c9;--line:#2b374b;--deep:#0d1523;--side:#131e30}
+body{margin:0;background:#080f1c;color:#edf4ff;font:15px/1.45 system-ui,sans-serif}
+button,input{font:inherit;color:inherit;border:0;outline-offset:3px}button{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;background:none;padding:8px 10px;border-radius:8px;white-space:nowrap}button:hover{background:#ffffff0e}button:disabled{opacity:.4;cursor:default}button:focus-visible{outline:2px solid var(--mint)}input{background:#0c1524;border:1px solid var(--line);padding:10px 12px;border-radius:10px;width:100%}
+svg{vertical-align:middle;flex:none}h1,h2,h3,p{margin:0}small,.muted{color:var(--sub)}small{font-size:12px}h1{font-size:clamp(18px,2.2vw,28px);letter-spacing:-.04em;font-weight:630}h2{font-size:19px;letter-spacing:-.02em}h3{font-size:14px}
+.flex,header,nav,.item,.subhead,.panehead,.legend,.routefoot{display:flex;align-items:center;gap:9px}
+.grow{flex:1;min-width:0}.crop{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+main{max-width:1520px;margin:auto;padding:22px clamp(12px,3vw,50px)}
+header{margin:0 auto 20px;gap:14px;flex-wrap:wrap}.brand{width:34px;height:34px}
+.segment{display:flex;background:#152135;padding:4px;border-radius:12px;gap:3px}.segment button{font-size:13px;padding:8px 14px}
+.active{background:#293950!important;color:white}.accent{color:var(--mint)}.primary{background:var(--mint);color:#091823;font-weight:650}.primary:hover{background:#abf7e9}
+#device{container-type:inline-size;margin:auto;border:1px solid #3a485e;border-radius:18px;overflow:hidden;background:var(--deep);height:clamp(570px,calc(100dvh - 174px),830px);position:relative;box-shadow:0 15px 40px #0002}
+#device.duo{max-width:1030px;max-height:720px;border-radius:24px}
+#device.phone{max-width:400px;max-height:782px;border-radius:28px}
+#app{height:100%;display:flex;font-size:14px}aside{width:244px;background:var(--side);border-right:1px solid var(--line);overflow:auto;padding:16px 12px}
+.duo aside{width:218px}.top{padding:1px 10px 20px;font-weight:650;font-size:17px;gap:11px}
+.section{margin:16px 0 8px;padding:0 8px;color:var(--flow);font-size:14px;font-weight:620;display:flex;align-items:center;gap:8px}
+.section small{margin-left:auto;color:inherit;opacity:.85;font-weight:500}
+.folder{font-size:13px;display:flex;align-items:center;color:var(--group);padding:8px 10px;gap:7px}
+.branch{margin-left:16px;padding-left:6px;border-left:1px solid color-mix(in srgb,var(--group) 42%,transparent)}
+.item{min-width:0;gap:2px;border:1px solid transparent;border-radius:9px;margin:2px 0}
+.item>button:first-child{padding:9px 7px;justify-content:start;gap:9px;text-align:left}.item>button+button{padding:8px 6px}
+.item.current{background:color-mix(in srgb,var(--flow) 11%,transparent);border-color:var(--flow)}.item.other{background:#ffffff06}
+.item.current>button:first-child,.item.other>button:first-child{font-weight:560}.badge{color:var(--flow)}
+.fav{width:22px;height:22px;display:inline-grid;place-items:center;flex:none;background:var(--icon);color:#0e2132;border-radius:6px}
+.work{min-width:0;flex:1;display:flex;flex-direction:column;position:relative}
+nav{border-bottom:1px solid var(--line);background:#121d2e;padding:10px;gap:6px}
+.omni{background:#0a1322;border:1px solid var(--line);border-radius:12px;color:#e1eaf8;height:38px;padding:0 13px}.omni svg{color:var(--flow)}
+.panehead{height:47px;background:#162236;border-top:3px solid var(--flow);font-weight:600;color:var(--flow);padding:0 12px;width:100%;border-radius:0;opacity:.78}.panehead.chosen{background:color-mix(in srgb,var(--flow) 11%,#122033);opacity:1}
+.panehead:hover{opacity:1}.panehead .fav{width:20px;height:20px}
+.panes{display:flex;flex:1;min-height:0;gap:0;overflow:hidden}.pane{min-width:0;display:flex;flex-direction:column;container-type:inline-size}
+.divider{width:13px;background:#0a1322;display:grid;place-items:center;cursor:col-resize;touch-action:none;flex-shrink:0}.divider:before{content:"";display:block;width:4px;height:45px;border-radius:5px;background:#8193ab}.divider:hover:before{background:var(--mint)}
+.paper{overflow:auto;flex:1;padding:clamp(16px,5cqw,36px);background:#121e2f}.paper h2{font-size:clamp(20px,6cqw,35px);margin:23px 0 5px;line-height:1.15;font-weight:600;letter-spacing:-.04em}
+.eyebrow{font-size:12px;letter-spacing:.12em;text-transform:uppercase;font-weight:700}
+.map{width:100%;border-radius:14px;overflow:hidden;margin:20px 0 0;display:block}
+.routefoot{justify-content:space-between;gap:8px;padding:15px 0}.metric b{display:block;font-size:clamp(16px,4cqw,22px);font-weight:580}
+.weather{background:linear-gradient(170deg,#203d5b,#152840 49%,#101d2f)}
+.temp{font-size:clamp(47px,14cqw,84px);font-weight:350;letter-spacing:-.07em}
+.sky{font-size:12px;font-weight:650;letter-spacing:.08em;text-transform:uppercase;color:#bbd5ef}
+.week{justify-content:space-between;border-top:1px solid #ffffff21;padding:14px 0;gap:4px}.week span:first-child{width:36%}
+#hint{margin:18px auto 0;color:#bdcce0;text-align:center;font-size:14px}#hint b{color:var(--mint)}
+.bar{display:flex;align-items:center;justify-content:space-around;background:var(--side);padding:7px;border-top:1px solid var(--line)}
+.bar button{flex-direction:column;gap:3px;font-size:12px;min-width:58px;padding:6px 10px}
+.switch{display:flex}.switch button{flex:1;min-width:0}.switch .panehead:not(.chosen){background:#101a2a}
+.sheet{position:absolute;inset:0;background:var(--side);overflow:auto;padding:14px 15px 70px}.sheet header{margin:0 0 11px;gap:5px}
+.sheet .item{height:54px;background:var(--side);position:relative;margin:0;touch-action:pan-y;transition:transform .16s}
+.sheet .item.current{background:color-mix(in srgb,var(--flow) 14%,var(--side))}
+.sheet .item button{min-height:44px}.sheet .item button:first-child{font-size:15px}
+.sheet .section{font-size:16px;margin-top:19px}.sheet .folder{font-size:14px}
+.swipe{position:relative;overflow:hidden;margin:3px 0;border-radius:10px}
+.close{background:#bd3d4f;color:white;position:absolute;width:80px;height:100%;right:0;top:0}.close:hover{background:#dd4256}
+.sheet .segment{background:#0b1525;margin-top:10px}.sheet .segment button{flex:1;padding:8px 3px}
+.backdrop{position:absolute;inset:0;background:#020916ae;display:grid;place-items:center;padding:16px;z-index:4}
+.dialog{width:min(430px,100%);border-radius:18px;border:1px solid #3e4e63;background:#162337;max-height:100%;overflow:auto;padding:16px;box-shadow:0 12px 34px #0004}.dialog header{margin:0 0 12px}.dialog p{font-size:14px;color:#becee2;margin-bottom:12px}
+.dialog>button{width:100%;justify-content:start;padding:13px;text-align:left}.dialog>button+button{border-top:1px solid var(--line)}
+.dialog .primary{justify-content:center;margin-top:12px}.danger{color:#ff9d9d}
+.toast{position:absolute;z-index:5;bottom:14px;left:50%;transform:translateX(-50%);width:min(420px,94%);padding:8px 14px;box-shadow:0 5px 18px #0004;border:1px solid #526885;background:#203349;border-radius:12px}
+.canvas{background:radial-gradient(#253648 1px,transparent 1px) center/19px 19px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr));align-content:center;gap:20px;padding:20px}
+.box{border-radius:16px;padding:14px;background:#162237;border:1px solid var(--group);box-shadow:3px 3px #101a2b,4px 4px var(--group)}
+.box h3{color:var(--group);margin:6px 0 16px}.box .item{background:#0f1b2c}
+@container(max-width:740px){aside{display:none}nav{flex-wrap:wrap}.canvas{align-content:start}}
+@media(max-width:680px){main{padding:10px}header{margin-bottom:10px;gap:8px}header .segment{order:3;width:100%}header .segment button{flex:1;padding:6px 3px}#device{height:calc(100dvh - 165px);min-height:465px}#hint{font-size:12px;margin:9px 6px}h1{font-size:19px}.brand{width:27px;height:27px}}
+#device.desktop{min-width:900px}#device.duo{min-width:770px}
+.close{visibility:hidden}.swipe:has(.item[data-left="-80"]) .close,.swipe:has(.item.drag) .close{visibility:visible}
+.swipe .item[data-left="-80"]>button:first-child{padding-left:87px}
+.swipe .item[data-left="-80"]>button+button{display:none}
+.sheet .item.other>button:first-child{background:none}
+.sheet .item.other{background:#1e2b3e}
+.sheet .item:not([data-left="-80"]){touch-action:pan-y}
+.dialog{z-index:6}
+</style>
+<style>
+.desktop .window {height:100%;width:100%;display:flex;flex-direction:column}
+.window .rail {display:flex;min-height:0;flex:1}
+.window .work {overflow:hidden}
+.window nav {height:52px;gap:2px;padding:6px 8px;background:#111b2a}
+.window nav .omni {height:34px;gap:10px;margin:0 10px;border-radius:9px;box-shadow:inset 0 1px 6px #05090f44}
+.window nav .omni button {padding:4px}
+.window nav .segment {background:#0a1322;padding:3px;border-radius:10px;margin-right:18px}
+.window nav .segment button {padding:5px 11px;font-size:12px}
+.window nav .segment .active {color:var(--mint)}
+.window aside {width:266px;display:flex;flex-direction:column;overflow:hidden;padding:0 10px;background:linear-gradient(165deg,#162337,#101a2b)}
+.window aside[hidden] {display:none}
+.window .tree {overflow:auto;flex:1;scrollbar-width:thin;padding:0 2px 8px}
+.window .section {margin:9px 0 2px}
+.window .section button {padding:4px}
+.window .folder {padding:5px 10px}
+.window .item button {font-size:13px;padding-block:5px}
+.window .top {padding:10px 0 5px;gap:0}
+.window .top button {font-size:15px;font-weight:620}
+.window .top .grow {justify-content:start}
+.window .tabs {margin-bottom:6px;border-bottom:1px solid var(--line);gap:0}
+.window .tabs button {font-size:13px;flex:1;border-radius:0;border-bottom:2px solid transparent}
+.window .tabs button.accent {border-color:var(--mint)}
+.window .tools {border-top:1px solid var(--line);padding:8px 1px;gap:2px}
+.window .tools button {padding:8px}
+.window .status {padding:9px;font-size:12px;font-weight:500;margin:6px 0;background:#77efd40d;border-radius:9px}
+.window .frame-btn {width:37px;pointer-events:none;color:var(--sub)}
+.window .popover {position:absolute;top:103px;left:15px;padding:7px;z-index:5;width:238px;background:#1e2d43;border:1px solid #3a4c66;box-shadow:0 16px 36px #02061188;border-radius:12px}
+.window .popover button {display:flex;width:100%;justify-content:flex-start;font-size:13px;gap:12px}
+.window .popover button:hover {background:#34465d}
+.window .library {padding:8px;overflow:auto;flex:1}
+.window .library button {display:flex;width:100%;justify-content:start}
+.window .pinrow {gap:4px}
+.window .pinrow button {padding:6px}
+.window .panehead {min-height:34px;font-size:13px;padding:5px 14px}
+.window .panehead .fav {width:18px;height:18px}
+@container(max-width:1040px){.window .frame-btn{display:none}.window aside{width:224px}.window nav .segment button{font-size:0;gap:0}}
+</style>
+<main>
+<header><img class="brand" src="../branding/kivo.svg" alt="Kivo"><h1 class="grow">Cross-Flow splits</h1><div id="modes" class="segment"></div><button id="reset">Reset demo</button></header>
+<div id="device"><div id="app"></div></div>
+<p id="hint"></p>
+</main>
+<script>
+'use strict'
+const $=s=>document.querySelector(s)
+const paths={
+ split:"M4 4h16v16H4zM12 4v16",cards:"M4 8h12v12H4zM8 4h12v12",
+ canvas:"M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+ desktop:"M3 4h18v13H3zM8 21h8M12 17v4",phone:"M6 2h12v20H6zM11 19h2",
+ duo:"M2 5h20v14H2zM12 5v14",note:"M5 3h14v18H5zM8 8h8M8 12h8M8 16h4",
+ folder:"M2 6h7l2 2h11v12H2z",lock:"M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z",
+ map:"M2 6l7-3 6 3 7-3v15l-7 3-6-3-7 3zM9 3v15M15 6v15",
+ sun:"M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1 1m14 14 1 1M4 20l1-1M19 5l1-1",
+ cloud:"M6 18a5 5 0 0 1 0-10 7 7 0 0 1 13 2 4 4 0 0 1 0 8z",
+ hill:"M2 20 10 4l5 9 2-4 5 11zM7 10l3 2 2-3M11 20l4-7",
+ dots:"M4 12h.1M12 12h.1M20 12h.1",x:"M6 6l12 12M18 6 6 18",back:"M19 12H5m6 6-6-6 6-6",
+ star:"M12 2q1 9 10 10-9 1-10 10Q11 13 2 12 11 11 12 2Z",check:"m5 12 4 4L19 6",
+}
+function icon(k,n=18){return '<svg aria-hidden="true" width="'+n+'" height="'+n+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="'+(k==='dots'?4:1.85)+'"><path d="'+paths[k]+'"/></svg>'}
+const flows=[['Explore','#77efd4','Weekend hikes','#b9abff'],['Planning','#ffbc75','Conditions','#ff929f'],['Reading','#89bcff','Field guides','#a9c8ff']]
+const data=[
+ ['Ridge Trail',0,'hill','#6ee6ac','ridge.guide'],
+ ['Trail permits',0,'note','#b9abff','Note'],
+ ['Campsites',0,'map','#99c9ff','camp.example'],
+ ['Peak weather',1,'sun','#ffcd72','summit.weather'],
+ ['Shuttle times',1,'cards','#90b9fc','transit.example'],
+ ['Packing list',1,'note','#ff9390','Note'],
+ ['Wildflowers',2,'star','#e7a7ff','flora.example'],
+ ['Alpine lakes',2,'map','#83cfee','lakes.example']]
+const pages=data.map(([name,f,ico,color,url],id)=>({id,name,f,ico,color,url,note:ico==='note'}))
+const theme=p=>'--flow:'+flows[p.f][1]+';--group:'+flows[p.f][3]+';--icon:'+p.color
+const fav=p=>'<span class="fav" style="'+theme(p)+'">'+icon(p.ico,15)+'</span>'
+const dev=$('#device'),app=$('#app')
+let mode=innerWidth<700?'phone':'desktop',s
+const narrow=()=>dev.clientWidth<741
+const get=id=>pages.find(p=>p.id===id&&!s.closed.includes(id))
+const openPages=()=>pages.filter(p=>get(p.id))
+function reset(){s={id:0,links:[{ids:[0,3],ratio:.51}],closed:[],view:'page',filter:'all',query:'',dialog:null,undo:null,
+ get pair(){return link(this.id)?.ids||[]},get ratio(){return link(this.id)?.ratio??.5},set ratio(v){link(this.id).ratio=v}};render()}
+const link=id=>s.links.find(entry=>entry.ids.includes(id))
+const paired=p=>!!p&&!!link(p.id)
+const act=(id,html,cls='',title='')=>'<button data-a="'+id+'" class="'+cls+'" '+(title?'title="'+title+'" aria-label="'+title+'"':'')+'>'+html+'</button>'
+const label=p=>fav(p)+'<span class="grow crop">'+p.name+'</span>'
+function row(p,swipe=false){
+ const member=paired(p)
+ const marker=member?act('manage:'+p.id,icon('split',17),'badge','Manage split for '+p.name):''
+ const style=theme(p)
+ const item='<div style="'+style+'" class="item '+(p.id===s.id?'current':s.pair.includes(p.id)?'other':'')+'">'+
+ act('open:'+p.id,label(p),'grow')+marker+act('menu:'+p.id,icon('dots',15),'muted','Actions for '+p.name)+'</div>'
+ if(swipe&&!p.note)return '<div class="swipe" data-id="'+p.id+'">'+act('close:'+p.id,'Close','close','Close '+p.name)+item+'</div>'
+ return item
+}
+function list(sheet=false,canvas=false){
+ return flows.map(([name,color,group,ink],i)=>{
+  const items=openPages().filter(p=>p.f===i&&(!sheet||((s.filter==='all'||!p.note)&&[name,group,p.name,p.url].join(' ').toLowerCase().includes(s.query.trim().toLowerCase()))))
+  if(!items.length)return ''
+  const title='<div class="section">'+icon('star',16)+name+'<small>'+items.length+'</small></div>'
+  const folder='<div class="folder">'+icon('folder',17)+group+'</div>'
+  const rows=items.map(p=>row(p,sheet)).join('')
+  return '<section style="--flow:'+color+';--group:'+ink+'">'+title+(canvas?'<div class="box">'+folder+rows+'</div>':folder+'<div class="branch">'+rows+'</div>')+'</section>'
+ }).join('')||'<p class="muted" style="margin:22px">No matching cards</p>'
+}
+function mapArt(){
+ let rings=''
+ for(const [x,y,r] of [[62,60,25],[323,251,27],[399,2,18],[13,285,13]]){
+  for(let i=0;i<r;i++)rings+='<path transform="translate('+x+' '+y+') rotate('+(-17+i*.3)+') scale('+(i+1)*.081+')" d="M-80 5Q-66-36-23-39T36-51Q78-48 76-11T55 26Q30 53-2 42T-58 48Q-101 49-80 5Z"/>'
+ }
+ return '<svg class="map" viewBox="0 0 420 304" role="img" aria-label="Loop route from Pine Creek to North Ridge"><rect width="420" height="304" fill="#193c38"/><g stroke="#51806a" fill="none" opacity=".56">'+rings+'</g>'+
+ '<path d="M148-8q-12 60 18 107t-28 122q-34 34 15 93" stroke="#61bfda" stroke-width="2.5" fill="none"/>'+
+ '<path fill="#367a93" d="M-4 218Q52 182 71 211T38 242Q16 246-6 282"/>'+
+ '<path d="M136 250 120 239 109 196 87 186 91 160 128 179 164 158 160 142 203 98 230 109 253 71 280 72 301 107 299 134 324 153 300 182 278 173 259 206 213 190 208 206 186 210 174 234Z" stroke="#ffcb75" stroke-linejoin="round" stroke-width="4.4" fill="#e0b87616"/>'+
+ '<circle cx="136" cy="250" r="7" fill="#0f2234" stroke="white" stroke-width="3"/><path d="m251 73 11-19 11 19z" fill="#fff2bc"/>'+
+ '<g fill="#fff" font-family="system-ui" font-size="13" font-weight="600" paint-order="stroke" stroke="#1a3836" stroke-width="3"><text x="227" y="44">North Ridge</text><text x="88" y="279">Pine Creek</text><text x="24" y="111">Wolf Peak</text></g></svg>'
+}
+function weather(){
+ return '<article class="paper weather"><div class="sky flex">'+icon('cloud',23)+' Summit Weather</div><h2>North Ridge</h2><p class="muted">Saturday · 9:00 AM</p>'+
+ '<div class="flex" style="gap:22px;margin:18px 0"><span class="temp">16°</span><div style="color:#ffda85">'+icon('sun',44)+'<p>Sunny</p></div></div>'+
+ '<h3>Temperature · °C</h3><svg viewBox="0 0 360 108" width="100%" role="img" aria-label="Warming to 21 degrees at noon"><defs><linearGradient id="chart" x2="0" y2="1"><stop stop-color="#ffcb76" stop-opacity=".35"/><stop offset="1" stop-color="#ffcb76" stop-opacity="0"/></linearGradient></defs>'+
+ '<path d="M2 76Q64 68 104 44T176 20Q226 10 272 45T358 69V90H2" fill="url(#chart)"/><path d="M2 76Q64 68 104 44T176 20Q226 10 272 45T358 69" stroke="#ffcb76" stroke-width="3" fill="none"/><circle cx="176" cy="20" r="5" fill="#ffcb76"/>'+
+ '<g font-family="system-ui" fill="#c1d1e1" font-size="12"><text x="1" y="103">6 am</text><text x="84" y="103">9 am</text><text x="161" y="103">Noon</text><text x="254" y="103">3 pm</text><text x="327" y="103">6 pm</text></g></svg>'+
+ '<div style="margin-top:22px">'+['Saturday','Sunday','Monday'].map((day,i)=>'<div class="flex week"><span>'+day+'</span>'+icon(i===1?'cloud':'sun')+'<span class="muted">'+[11,9,12][i]+'°</span><b>'+[21,17,22][i]+'°</b></div>').join('')+'</div></article>'
+}
+function pageBody(p){return '<div style="display:contents" data-page="'+p.id+'">'+content(p)+'</div>'}
+function content(p){
+ if(p.id===3)return weather()
+ const samples=[['North Ridge Loop','Pine Creek · Moderate','8.4 km','420 m','3 h 10'],['Trail permits','Pick up the permit at Pine Creek before 9 AM. Bring a photo ID and the reservation number.'],['Pine Creek Camp','Cedar grove · Site 12','1.8 km','72 m','35 min'],[],['Trailhead shuttle','Pine Creek departures','7:15','8:30','9:45'],['Packing list','Rain jacket, sunscreen, trail map, headlamp, lunch and water.'],['Wildflowers','Subalpine meadow · Field notes','Aster','Lupine','Phlox'],['Alpine lakes','Wolf Peak · Loop','5.6 km','170 m','2 h 05']]
+ const [title,desc,...numbers]=samples[p.id]
+ return '<article class="paper"><div class="eyebrow flex" style="color:'+p.color+'">'+icon(p.ico,21)+p.name+'</div><h2>'+title+'</h2><p class="muted">'+desc+'</p>'+
+ (p.note?'':(p.id===4?'':mapArt())+'<div class="routefoot">'+numbers.map((n,i)=>'<div class="metric"><small>'+(p.id===4?'Departure':p.id===6?'Species':['Distance','Elevation','Duration'][i])+'</small><b>'+n+'</b></div>').join('')+'</div>')+'</article>'
+}
+function tab(p){
+ return '<button data-a="open:'+p.id+'" style="'+theme(p)+'" class="panehead '+(p.id===s.id?'chosen':'')+'">'+label(p)+(p.id===s.id?icon('check',16):'')+'</button>'
+}
+function body(p){
+ if(!p)return '<div class="grow flex" style="justify-content:center">'+act('cards','Open cards','primary')+'</div>'
+ if(!paired(p))return '<div class="panes"><div class="pane grow">'+content(p)+'</div></div>'
+ if(narrow())return '<div class="switch">'+s.pair.map(id=>tab(get(id))).join('')+'</div><div class="panes"><div class="pane grow">'+content(p)+'</div></div>'
+ return '<div class="panes">'+s.pair.map((id,i)=>'<div style="flex:'+(i?1-s.ratio:s.ratio)+'" class="pane">'+tab(get(id))+pageBody(get(id))+'</div>').join('<div role="separator" aria-orientation="vertical" aria-label="Pane width" tabindex="0" class="divider"></div>')+'</div>'
+}
+function dialog(){
+ const d=s.dialog
+ if(!d)return ''
+ const p=get(d.id)
+ if(!p)return ''
+ let title=p.name,html=''
+ if(d.type==='pick'){
+  title='Split with another card'
+  html='<p>'+p.name+' stays in '+flows[p.f][0]+' / '+flows[p.f][2]+'. Each page keeps its own location and sign-in.</p>'
+  const items=openPages().filter(t=>!t.note&&t!==p&&!paired(t))
+  html+=items.map(t=>act('pair:'+t.id,fav(t)+'<span class="grow crop">'+t.name+'<br><small style="color:'+flows[t.f][1]+'">'+flows[t.f][0]+' / '+flows[t.f][2]+'</small></span>'+icon('split'))).join('')||'<p>No other unpaired pages.</p>'
+ }else if(d.type==='manage'){
+  title='Split view'
+  html='<p>Choose a page to make it active.</p>'+link(p.id).ids.map(id=>{
+   const t=get(id)
+   return act('open:'+id,fav(t)+'<span class="grow crop">'+t.name+'<br><small style="color:'+flows[t.f][1]+'">'+flows[t.f][0]+' / '+flows[t.f][2]+'</small></span>'+(s.id===id?icon('check'):''))
+  }).join('')+act('swap:'+p.id,icon('split')+'Swap sides')+act('separate:'+p.id,'Separate pages','primary')
+ }else{
+  html=act('open:'+p.id,icon('cards')+'Open '+(p.note?'note':'page'))
+  if(!p.note){
+   html+=paired(p)?act('manage:'+p.id,icon('split')+'Manage split'):act('pick:'+p.id,icon('split')+'Split with another card')
+   html+=act('close:'+p.id,icon('x')+'Close page','danger')
+  }
+ }
+ return '<div class="backdrop"><div class="dialog" role="dialog" aria-modal="true" aria-label="'+title+'"><header><h2 class="grow">'+title+'</h2>'+act('dismiss',icon('x'),'','Dismiss')+'</header>'+html+'</div></div>'
+}
+Object.assign(paths,{
+ sidebar:'M3 4h18v16H3zM10 4v16',down:'M6 9l6 6 6-6',next:'M5 12h14m-6-6 6 6-6 6',refresh:'M20 11a8 8 0 1 0-1 5M20 4v7h-7',
+ pin:'M8 3h8l-1 7 4 4H5l4-4-1-7M12 14v7',plus:'M12 4v16M4 12h16',menu:'M4 6h16M4 12h16M4 18h16',
+ float:'M5 7h16v13H5zM3 16H2V3h15v1M11 14l6-4m-4 0h4v4',gear:'M12 3a9 9 0 1 1-.1 0M12 8a4 4 0 1 1-.1 0',
+ person:'M12 3a4 4 0 1 1-.1 0M4 21a8 7 0 0 1 16 0',shield:'M12 2L3 6v6q1 6 9 10 8-4 9-10V6zM8 12l3 3 5-6',
+ puzzle:'M4 4h6a2.5 2.5 0 1 1 5 0h5v6a2.5 2.5 0 1 1 0 5v5h-6a2.5 2.5 0 1 0-5 0H4v-6a2.5 2.5 0 1 0 0-5z',
+ min:'M4 12h16',max:'M5 5h14v14H5z',books:'M4 4v16M9 4v16M14 4l5 16'
+})
+function desktopWindow(p,canvas){
+ const btn=(k,t,id='hint:'+t,cls='')=>act(id,icon(k,17),cls,t)
+ const flow=s.flow??-1
+ const pick=flow<0?'All Flows':flows[flow][0]
+ const pop=(name,rows)=>s.pop===name?'<div class="popover">'+rows.map(([k,title,id])=>act(id||'hint:'+title,icon(k,16)+title)).join('')+'</div>':''
+ const menus=pop('tools',[['float','Kivo Float'],['pin','Manage pinned cards'],['cloud','Sync now','sync'],['gear','Settings']])+
+ pop('home',[['check','Home','home'],['plus','New workspace'],['gear','Manage workspaces']])+
+ pop('flows',['All Flows',...flows.map(f=>f[0])].map((name,i)=>[flow===i-1?'check':'star',name,'flow:'+(i-1)]))+
+ pop('new',[['plus','Web card'],['note','Note'],['folder','File']])
+ const side='<aside '+(s.hidden?'hidden':'')+'><div class="top flex">'+act('pop:home','<img src="../branding/kivo.svg" width="21" alt=""> Home '+icon('down',14),'grow','Workspace')+btn('dots','Workspace tools','pop:tools')+btn('plus','New card','pop:new','accent')+'</div>'+
+ '<div class="tabs flex">'+act('tree','Cards',s.lib?'':'accent')+act('library','Library',s.lib?'accent':'')+'</div>'+
+ (s.lib?'<div class="library">'+['Bookmarks','Read later','Received','Downloads','Media','History','Saved Flows','Routing','Collections','Notes','Files','Trash'].map(t=>act('hint:'+t,t)).join('')+'</div>':
+ '<div class="tree"><div class="flex pinrow">'+[0,3,2,6].filter(get).map(i=>act('open:'+i,fav(get(i)),'',get(i).name)).join('')+'</div>'+
+ act('pop:flows',icon('star',15)+pick+icon('down',14),'accent','Filter Flows')+list()+'</div>')+
+ (s.notice?'<div class="status flex accent">'+icon('check',16)+'<span class="grow crop">'+s.notice+'</span>'+btn('x','Dismiss','clearNotice')+'</div>':'')+
+ '<div class="tools flex">'+btn('shield','Kivo Blocker',undefined,'accent')+btn('sun','Dark Reader')+btn('puzzle','Extensions')+'<span class="grow"></span>'+btn('person','Firefox profile')+btn('menu','Browser menu')+'</div></aside>'
+ const address=p&&!canvas?'<div class="omni grow flex" style="'+theme(p)+'">'+icon('lock',14)+'<span class="grow crop">'+p.url+'</span>'+btn('pin','Pin card','pin',s.pin===p.id?'accent':'muted')+btn('dots','Page actions','menu:'+p.id)+'</div>':'<div class="grow"></div>'
+ const nav='<nav>'+btn('sidebar','Toggle Kivo sidebar','side','accent')+(s.hidden?btn('menu','Show browser controls','side'):'')+
+ (canvas?'':btn('back','Back')+btn('next','Forward')+btn(s.loading?'x':'refresh',s.loading?'Stop':'Reload','reload'))+
+ address+(p&&!canvas&&!p.note?btn('split','Split view',(paired(p)?'manage:':'pick:')+p.id,paired(p)?'accent':''):'')+
+ '<div class="segment">'+act('page',icon('cards',15)+'Page',canvas?'':'active')+act('canvas',icon('canvas',15)+'Canvas',canvas?'active':'')+'</div>'+
+ ['min','max','x'].map(k=>'<span class="frame-btn flex" style="justify-content:center">'+icon(k,16)+'</span>').join('')+'</nav>'
+ return '<div class="window">'+nav+'<div class="rail">'+side+'<div class="work">'+(canvas?'<div class="canvas grow">'+list(false,true)+'</div>':body(p))+'</div></div>'+menus+'</div>'+dialog()
+}
+function render(){
+ const top=$('.sheet')?.scrollTop||0
+ const offsets=new Map([...app.querySelectorAll('[data-page]')].map(el=>[el.dataset.page,el.firstChild.scrollTop]))
+ const sideTop=$('.tree')?.scrollTop||$('aside')?.scrollTop||0
+ dev.className=mode
+ const p=get(s.id),phone=narrow(),canvas=s.view==='canvas',sheet=s.view==='cards'
+ $('#modes').innerHTML=['desktop','duo','phone'].map((m,i)=>act('mode:'+m,icon(m)+['Desktop','Duo / iPad','Phone'][i],mode===m?'active':'')).join('')
+ const sidebar='<aside><div class="top flex"><img width="21" src="../branding/kivo.svg" alt="">Home</div><h3 style="padding-left:9px">Cards</h3>'+list()+'</aside>'
+ const address=p?'<div class="omni grow flex" style="'+theme(p)+'">'+(p.note?icon('note',15):icon('lock',15))+'<span class="crop">'+p.url+'</span></div>':'<div class="grow"></div>'
+ const toolbar='<nav>'+(canvas?'<h2 class="grow" style="padding-left:10px">All Flows</h2>':address)+
+ (!canvas&&p&&!p.note?act((paired(p)?'manage:':'pick:')+p.id,icon('split')+(phone?'':paired(p)?'Split view':'Split'),'accent',paired(p)?'Manage split':'Split with another card'):'')+
+ (!phone?act(canvas?'page':'canvas',icon(canvas?'cards':'canvas')+(canvas?'Page':'Canvas')):'')+
+ (p&&!canvas?act('menu:'+p.id,icon('dots'),'','Page actions'):'')+'</nav>'
+ const bar=phone?'<div class="bar">'+act('page',icon('back',20)+'Page',!canvas?'accent':'')+act('canvas',icon('canvas',20)+'Canvas',canvas?'accent':'')+act('cards',icon('cards',20)+'Cards')+'</div>':''
+ const drawer=sheet?'<div class="sheet"><header><h2 class="grow">Cards</h2><small>Home</small>'+act('done','Done','accent')+'</header><input type="search" aria-label="Search cards" placeholder="Search cards, Flows and groups"><div class="segment">'+act('filter:all','All cards',s.filter==='all'?'active':'')+act('filter:web','Web only',s.filter==='web'?'active':'')+'</div><div id="rows">'+list(true)+'</div></div>':''
+ const toast=s.undo?'<div class="flex toast" role="status"><span class="grow crop">Closed '+pages[s.undo.id].name+'</span>'+act('undo','Undo','accent')+act('clear',icon('x',16),'','Dismiss undo')+'</div>':''
+ app.innerHTML=sidebar+'<div class="work">'+toolbar+(canvas?'<div class="canvas grow">'+list(false,true)+'</div>':body(p))+bar+'</div>'+drawer+toast+dialog()
+ if(mode==='desktop'&&!phone){
+  app.innerHTML=desktopWindow(p,canvas)
+  const tree=$('.tree')
+  if(tree){
+   tree.scrollTop=sideTop
+   tree.querySelectorAll('section').forEach(section=>{
+    const title=section.querySelector('.section')
+    const i=flows.findIndex(f=>title.textContent.startsWith(f[0]))
+    section.hidden=s.flow>=0&&s.flow!==i
+    title.insertAdjacentHTML('beforeend',act('new:'+i,icon('plus',15),'','Add to '+flows[i][0]))
+   })
+  }
+ }
+ if(sheet){$('input').value=s.query;$('.sheet').scrollTop=top}
+ if(!$('aside').hidden)$('aside').scrollTop=sideTop
+ for(const el of app.querySelectorAll('[data-page]'))el.firstChild.scrollTop=offsets.get(el.dataset.page)||0
+ if(s.dialog)app.querySelectorAll('aside,.sheet,.work,.toast').forEach(el=>el.inert=true)
+ if(s.dialog)$('.dialog button').focus({preventScroll:true})
+ $('#hint').innerHTML=sheet?'Swipe a web page left to reveal <b>Close</b>. Notes stay put.':canvas?'Both cards keep their original groups. Open either one to return to the split.':paired(p)?(phone?'Switch panes above the page. Tap <b>Cards</b> to try swipe-to-close.':'Choose either highlighted page or drag the divider. Use <b>Split view</b> to separate them.'):'Choose <b>Split</b> on a web page to pair it with a card from another Flow.'
+}
+function action(key){
+ const [a,val]=key.split(':'),id=Number(val),d=s.dialog
+ s.dialog=null
+ const prior=s.pop
+ s.pop=null
+ switch(a){
+ case 'pop':s.pop=prior===val?null:val;break
+ case 'side':s.hidden=!s.hidden;break
+ case 'flow':s.flow=id;break
+ case 'library':s.lib=true;break
+ case 'tree':s.lib=false;break
+ case 'pin':s.pin=s.pin===s.id?null:s.id;s.notice=s.pin==null?'Unpinned':'Pinned '+get(s.id).name;break
+ case 'new':s.pop='new';s.notice='Add to '+flows[id][0];break
+ case 'reload':s.loading=!s.loading;if(s.loading)setTimeout(()=>{s.loading=false;render()},1600);break
+ case 'sync':s.notice='Up to date';break
+ case 'clearNotice':s.notice=null;break
+ case 'hint':s.notice=val+' · Preview';break
+ case 'mode':mode=val;if(mode!=='phone'&&s.view==='cards')s.view=s.back;break
+ case 'cards':s.back=s.view;s.view='cards';break
+ case 'done':s.view=s.back;break
+ case 'page':case 'canvas':s.view=a;break
+ case 'open':s.id=id;s.view='page';break
+ case 'filter':s.filter=val;break
+ case 'manage':case 'menu':case 'pick':s.dialog={type:a,id};break
+ case 'pair':s.links.push({ids:[d.id,id],ratio:.5});s.id=d.id;s.view='page';s.undo=null;break
+ case 'swap':{const pair=link(id);pair.ids.reverse();pair.ratio=1-pair.ratio;s.id=id;s.view='page';break}
+ case 'separate':s.links=s.links.filter(pair=>!pair.ids.includes(id));s.id=id;s.view='page';break
+ case 'close':{
+  const p=get(id)
+  if(!p||p.note)return
+  const was=paired(p)
+  s.undo={id,active:s.id,pair:link(id)}
+  s.closed.push(id)
+  if(s.id===id)s.id=(was?s.pair.find(x=>x!==id):null)??openPages().find(t=>!t.note)?.id??openPages()[0]?.id
+  if(was)s.links=s.links.filter(pair=>!pair.ids.includes(id))
+  break
+ }
+ case 'clear':s.undo=null;break
+ case 'undo':
+  s.closed=s.closed.filter(x=>x!==s.undo.id)
+  if(s.undo.pair)s.links.push(s.undo.pair)
+  s.id=s.undo.active;s.undo=null;break
+ }
+ render()
+}
+const reveal=(row,left)=>{row.style.transform='translateX('+left+'px)';row.dataset.left=left}
+let drag=null,block=false
+document.addEventListener('click',e=>{
+ if(block){block=false;return}
+ const btn=e.target.closest('[data-a]')
+ if(btn)action(btn.dataset.a)
+ else if(e.target.closest('[data-page]'))action('open:'+e.target.closest('[data-page]').dataset.page)
+ else if(e.target.classList.contains('backdrop')||s.pop)action('dismiss')
+})
+$('#reset').onclick=reset
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'){if(s.dialog||s.pop)action('dismiss');else if(s.view==='cards')action('done')}
+ if(e.target.matches('.divider')&&['ArrowLeft','ArrowRight'].includes(e.key)){
+  e.preventDefault();resize(s.ratio+(e.key==='ArrowLeft'?-.04:.04))
+ }
+ if(e.key==='Tab'&&s.dialog){
+  const items=[...document.querySelectorAll('.dialog button')]
+  if(e.shiftKey&&e.target===items[0]){e.preventDefault();items.at(-1).focus()}
+  else if(!e.shiftKey&&e.target===items.at(-1)){e.preventDefault();items[0].focus()}
+ }
+})
+app.addEventListener('input',e=>{if(e.target.matches('input')){s.query=e.target.value;$('#rows').innerHTML=list(true)}})
+function resize(r){
+ s.ratio=Math.max(.28,Math.min(.72,r))
+ const panes=document.querySelectorAll('.pane')
+ panes[0].style.flex=s.ratio;panes[1].style.flex=1-s.ratio
+}
+app.addEventListener('pointerdown',e=>{
+ block=false
+ const divider=e.target.closest('.divider'),row=e.target.closest('.swipe .item')
+ for(const el of app.querySelectorAll('.swipe .item'))if(el!==row&&!e.target.closest('.close'))reveal(el,0)
+ if(!row&&!divider)return
+ drag={row,divider,x:e.clientX,y:e.clientY,id:e.pointerId,dx:0,start:Number(row?.dataset.left||0)}
+ if(divider)divider.setPointerCapture(e.pointerId)
+})
+app.addEventListener('pointermove',e=>{
+ if(!drag||drag.id!==e.pointerId)return
+ if(drag.divider){
+  const box=drag.divider.parentNode.getBoundingClientRect()
+  resize((e.clientX-box.x-6.5)/(box.width-13));return
+ }
+ const dx=e.clientX-drag.x
+ if(!drag.dx&&(Math.abs(dx)<7||Math.abs(dx)<Math.abs(e.clientY-drag.y)))return
+ drag.dx=dx
+ drag.row.classList.add('drag')
+ drag.row.setPointerCapture(e.pointerId)
+ drag.row.style.transition='none'
+ reveal(drag.row,Math.max(-80,Math.min(0,drag.start+dx)))
+})
+for(const type of ['pointercancel','pointerup'])document.addEventListener(type,e=>{
+ if(!drag||e.pointerId!==drag.id)return
+ if(drag.row&&drag.dx){
+  drag.row.classList.remove('drag')
+  drag.row.style.transition=''
+  reveal(drag.row,type==='pointercancel'?drag.start:drag.start+drag.dx < -31?-80:0)
+  block=true;setTimeout(()=>block=false,80)
+ }
+ drag=null
+})
+window.addEventListener('resize',render)
+reset()
+</script>
+</html>

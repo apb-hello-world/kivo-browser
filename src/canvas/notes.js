@@ -116,10 +116,10 @@
     dialog.onclose=()=>dialog.remove();
     dialog.showModal();
   }
-  function groupHeading(parent,f,count){
+  function groupHeading(parent,f,count,owner=null){
     const group=el(parent,"div",null,"item-group");
     if(f) m.styleFlow(group,f); else m.styleWorkspace(group,m.activeSpace());
-    const header=el(group,"strong",(f?.name??"Unassigned")+" · "+count);
+    const header=el(group,"strong",(owner?owner.name+" / ":"")+(f?.name??"Unassigned")+" · "+count);
     header.className="item-group-heading";
     return group;
   }
@@ -162,7 +162,7 @@
     m.refreshSidebar();
     m.redrawBoard();
   }
-  m.canvasItems={all,local,cards,change,links,pointing,reference,trash,glyph,itemFlow,styleItem,assign,chooseFlow,groupHeading,
+  m.canvasItems={all,local,space,cards,change,links,pointing,reference,trash,glyph,itemFlow,styleItem,assign,chooseFlow,groupHeading,
     savePositions:persist,
     editing:n=>editors.has(n),
     bodyChanged(n){index.delete(n);captions.delete(n);change();},
@@ -993,8 +993,8 @@
     records=all().filter(n=>!remove.has(n));
     change();
   }
-  m.canvasItems.bulk=(items,operation)=>{
-    const current=new Set(local());
+  m.canvasItems.bulk=(items,operation,owners=[m.activeSpace()])=>{
+    const current=new Set(all().filter(n=>owners.includes(space(n))));
     const valid=items.filter(n=>current.has(n) && !editors.has(n));
     if(operation==="purge")return purge(valid);
     for(const n of valid){
@@ -1029,18 +1029,15 @@
       clearInterval(timer);Services.prefs.removeObserver(retentionKey,refresh);
     },{once:true});
   }
-  function showTrash(sidebar){
-    const list=local().filter(n=>n.archived).sort((a,b)=>b.removedAt-a.removedAt);
+  function showTrash(sidebar,owners){
+    const list=all().filter(n=>n.archived && owners.includes(space(n))).sort((a,b)=>b.removedAt-a.removedAt);
     const keep=protectedItems(),days=retention();
     const panel=el(sidebar,"div",null,"trash-list");
     const head=el(panel,"div",null,"trash-head");
     el(head,"strong","Trash · "+list.length);
     const discard=entries=>{
       const eligible=entries.filter(n=>!keep.has(n));
-      const what=entries===list?eligible.length+" unprotected item"+(eligible.length===1?"":"s"):'"'+title(entries[0])+'"';
-      if(eligible.length && Services.prompt.confirm(window,"Delete permanently?",
-        "Permanently delete "+what+" from this workspace? This cannot be undone. Existing backups are kept."))
-        purge(eligible);
+      if(eligible.length)m.library.confirmPurge(eligible);
     };
     action(head,"Empty Trash",()=>discard(list)).disabled=!list.some(n=>!keep.has(n));
     el(panel,"p",days?"Unlinked items are deleted after "+days+" days.":"Automatic deletion is off.","note-empty");
@@ -1053,7 +1050,7 @@
       const left=Math.ceil((n.removedAt-Date.now())/day+days);
       const status=keep.has(n)?"Protected by a link":!days?"Kept indefinitely":
         left>0?left+" day"+(left===1?"":"s")+" left":"Pending cleanup";
-      el(row,"small",(n.asset?"File":"Note")+" · "+status).title=new Date(n.removedAt).toLocaleString();
+      el(row,"small",(owners.length>1?space(n).name+" · ":"")+(n.asset?"File":"Note")+" · "+status).title=new Date(n.removedAt).toLocaleString();
       const actions=el(row,"div",null,"trash-actions");
       action(actions,"Restore",()=>{
         delete n.archived;delete n.removedAt;
@@ -1065,7 +1062,7 @@
       del.title=del.disabled?"Remove links to this item before deleting it":"Delete permanently";
     }
   }
-  m.noteSidebar=(sidebar,section)=>{
+  m.noteSidebar=(sidebar,section,owners=[m.activeSpace()])=>{
     if(section) notesTab=section;
     else {
     const nav=el(sidebar,"div",null,"note-tabs");
@@ -1079,10 +1076,10 @@
     }
     }
     if(!notesTab) return true;
-    if(notesTab==="files"){m.files.sidebar(sidebar);return false;}
-    if(notesTab==="trash"){showTrash(sidebar);return false;}
-    const visible=local().filter(n=>!n.asset && !n.archived);
-    const create=action(sidebar,"",()=>m.newNote(),"new-note");
+    if(notesTab==="files"){m.files.sidebar(sidebar,owners);return false;}
+    if(notesTab==="trash"){showTrash(sidebar,owners);return false;}
+    const visible=all().filter(n=>owners.includes(space(n)) && !n.asset && !n.archived);
+    const create=action(sidebar,"",()=>{if(owners.length===1)m.switchSpace(owners[0]);m.newNote();},"new-note");
     glyph(create,"plus");
     el(create,"span","New note");
     if(!visible.length) el(sidebar,"p","Create a note and type @ to link a note or card.","note-empty");
@@ -1099,10 +1096,10 @@
     }
     for(const t of cards()) targets.set("card:"+m.identity(t),t);
     const count=(n,word)=>n+" "+word+(n===1?"":"s");
-    for(const flow of m.flows){
+    for(const owner of owners)for(const flow of owner.flows){
       const members=visible.filter(n=>itemFlow(n)===flow);
       if(!members.length) continue;
-      const group=groupHeading(sidebar,flow,members.length);
+      const group=groupHeading(sidebar,flow,members.length,owners.length>1?owner:null);
       for(const n of members){
       // Keep archived references in the Markdown so restoring a note revives its links.
       const refs=[...links(n)].filter(key=>!targets.get(key)?.archived);

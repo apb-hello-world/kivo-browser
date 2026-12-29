@@ -43,6 +43,14 @@
 .cg-frame[data-full] .cg-member {height:54px;}
 .cg-title,.cg-row,.cg-choices,.cg-editor footer {display:flex;align-items:center;gap:6px;}
 .cg-plane {position:absolute;inset:0;}
+.cg-found {
+  position:absolute;pointer-events:none;z-index:20;border-radius:12px;
+  outline:3px solid var(--card-text);outline-offset:5px;box-shadow:0 0 20px var(--card-accent);
+}
+@media (prefers-reduced-motion:no-preference) {
+  .cg-found {animation:cg-reveal 1.45s ease-out forwards;}
+  @keyframes cg-reveal {0%,50% {opacity:1;}100% {opacity:0;}}
+}
 .cg-title {height:44px;box-sizing:border-box;padding:0 12px 0 17px;gap:8px;pointer-events:auto;cursor:grab;flex:none;
   zoom:var(--cg-scale);font-size:16px;border-radius:inherit;}
 .cg-title small {font-size:12px;background:color-mix(in srgb,var(--cg) 14%,transparent);padding:2px 7px;border-radius:7px;}

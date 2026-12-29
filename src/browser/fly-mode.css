@@ -19,6 +19,9 @@
 #flow-dock #flow-picker::before {width:12px;height:12px;vertical-align:-1px;margin-right:8px;}
 #fly .count {margin-inline-start:auto; font-variant-numeric:tabular-nums;}
 :root[card-flows]:not([customizing]) #TabsToolbar-customization-target {display:none!important;}
+/* The dock can become a popover before the workspace finishes loading.
+   Keep a closed menu out of layout even during the startup cover. */
+#flow-dock[popover]:not(:popover-open) {display:none!important;}
 #flow-dock {display:flex;align-items:center;gap:5px;padding:4px 9px;-moz-window-dragging:no-drag;}
 #flow-dock button,#fly button:not(.tile),#fly input {
   font: 500 13px system-ui; color:inherit; background:#849ac521;
@@ -42,8 +45,8 @@
 }
 #card-options,#pinned-cards,#card-destinations,#card-group-menu {
   position:fixed;inset:auto;margin:0;padding:15px;color-scheme:dark;
-  border:1px solid #4a5873;border-radius:14px;background:#182033;color:#eef3ff;
-  font:13px system-ui;box-shadow:0 12px 40px #0007;-moz-window-dragging:no-drag;
+  border:1px solid #3c4962;border-radius:14px;background:#151e30;color:#eef3ff;
+  font:13px system-ui;box-shadow:0 15px 42px #050a1688;-moz-window-dragging:no-drag;
 }
 #card-options:popover-open {display:grid;gap:5px;}
 #card-options strong {padding:4px 8px 8px;font-size:15px;}
@@ -170,7 +173,16 @@
 #fly .bar {padding:0 10px;font-size:12px;font-weight:500;}
 #fly .title {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 #fly .dot {border-radius:100%;background:var(--card-accent);width:7px;height:7px;flex:none;}
-#fly footer {justify-content:center;font-size:12px;gap:22px;}
+#fly footer {justify-content:center;font-size:12px;gap:22px;white-space:nowrap;}
+#fly {container-type:inline-size;}
+#fly .count {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+@container (width < 680px) {
+  #fly footer span:nth-child(-n+2) {display:none;}
+  #fly footer {gap:10px;}
+}
+@container (width < 430px) {
+  #fly footer span:nth-child(3), #fly .count {display:none;}
+}
 #fly kbd {font:600 12px system-ui;background:#ffffff15;border:1px solid #ffffff22;border-radius:5px;padding:2px 6px;color:#fff;margin-right:5px;}
 @media (prefers-reduced-motion: reduce) {#fly .tile {transition:none;}}
 
@@ -340,10 +352,17 @@
     & #navigator-toolbox.fullscreen-floating-toolbox {
       margin-bottom:var(--fullscreen-menubar-shift,0px)!important;
     }
+    /* Translating the toolbox clips native fixed buttons at the toolbar
+       edge. Reserve the same space above it when the sidebar hosts tools. */
+    &[kivo-unified][kivo-browser-tools] #navigator-toolbox.fullscreen-floating-toolbox {
+      translate:none!important;
+      margin-top:var(--fullscreen-menubar-shift,0px)!important;
+      margin-bottom:0!important;
+    }
     & #nav-bar-customization-target > toolbarspring {order:-1;}
   }
-  & #nav-bar :is(#back-button,#forward-button,#stop-reload-button) {display:none!important;}
-  & #urlbar-container {
+  &:is(:not([kivo-unified]),[kivo-context]) #nav-bar :is(#back-button,#forward-button,#stop-reload-button) {display:none!important;}
+  &:is(:not([kivo-unified]),[kivo-context]) #urlbar-container, & #urlbar-container:is([data-start],[data-new-card]):focus-within {
     position:fixed!important;
     margin:0!important;padding:0!important;
     top:var(--card-editor-y,48px);left:var(--card-editor-x,12px);
@@ -353,7 +372,7 @@
     box-shadow:0 3px 16px #0005;
     -moz-window-dragging:no-drag;
   }
-  & #urlbar-container:not(:focus-within) {
+  &:is(:not([kivo-unified]),[kivo-context]) #urlbar-container:not(:focus-within) {
     opacity:0;pointer-events:none;
   }
   & #urlbar-container[data-new-card]:not([data-start]):focus-within {
@@ -366,6 +385,8 @@
     font:600 14px system-ui;cursor:pointer;border:0;
   }
   & #card-destination:hover {background:#244059;}
+}
+:root[card-flows]:not([customizing],[kivo-unified],[inDOMFullscreen],[popup-window]):has(#tabbrowser-tabpanels[data-cards], #fly) {
   @media (min-width: 850px) {
     & #TabsToolbar {min-height:44px!important;padding-top:0!important;}
     & #TabsToolbar > .toolbar-items {align-items:center!important;padding-block:0!important;}
@@ -504,6 +525,11 @@
 #fly .flow-body {min-width:0;}
 #fly .web-strip {position:relative;}
 #fly .flow.folded .flow-body,#fly .flow-items[hidden],#fly .web-strip[hidden] {display:none;}
+#fly .scene[data-filtered] {
+  & [data-excluded], & :is(.fold-flow,.flow-grip), & .section-head .section-add {display:none!important;}
+  & .section-head button:disabled {cursor:default;}
+  & .no-results {text-align:center;margin:12vh auto;color:#bfcbdf;}
+}
 #fly .has-items .label {border-bottom:1px solid #ffffff14;}
 #fly .has-items.folded .label {border-bottom:0;}
 #fly .has-items .flow-body {padding:8px 0 2px;}
@@ -546,9 +572,10 @@
   mask:url("chrome://global/skin/icons/security.svg") center/contain no-repeat;
 }
 #canvas-menu.card-popup {width:245px;display:none;}
-#canvas-menu.card-popup:popover-open {display:grid;gap:5px;}
-#canvas-menu strong {color:var(--card-text);margin:0 5px 7px;}
-#canvas-menu button {text-align:left;}
+#canvas-menu.card-popup:popover-open {display:block;padding:7px;max-height:calc(100vh - 16px);}
+#canvas-menu strong {display:block;color:var(--card-text);margin:6px 10px 8px;}
+:is(#canvas-menu,#side-flow-menu) button {text-align:left;display:block;width:100%;background:transparent;border:0;}
+:is(#canvas-menu,#side-flow-menu) button:enabled:is(:hover,:focus-visible) {background:#30415c;outline:none;}
 
 
 /* Canvas connections and workspace tree */
@@ -797,6 +824,7 @@
 #pins-sidebar .side-heading {gap:8px;padding-inline:4px;min-height:32px;flex:none;}
 #pins-sidebar .kl-tabs {flex:none;}
 #pins-sidebar .side-heading strong {flex:1;min-width:0;}
+#pins-sidebar .side-close {order:1;}
 #pins-sidebar .side-filter {
   max-width:58%;min-width:0;overflow:hidden;text-overflow:ellipsis;
   border:1px solid #ffffff20;border-radius:8px;background:#ffffff0a;color:#e4ebff;
@@ -806,7 +834,8 @@
 #pins-sidebar .side-filter::after {transform:rotate(90deg)}
 #side-flow-menu.card-popup {width:min(235px,90vw);max-height:65vh;padding:7px;overflow:auto;}
 #side-flow-menu button {display:block;width:100%;text-align:start;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--card-text,#fff);}
-#side-flow-menu button[aria-pressed=true] {background:#ffffff20;}
+#side-flow-menu button::before {content:"";display:inline-block;width:8px;height:8px;background:var(--card-accent);border-radius:50%;margin-right:10px;box-shadow:0 0 0 1px #ffffff38;}
+#side-flow-menu button[aria-pressed=true] {background:color-mix(in srgb,var(--card-accent) 14%,#151e30);font-weight:600;}
 #pins-sidebar .side-pins-heading {
   width:100%;height:27px;padding:0 6px;margin-bottom:5px;
   font:650 11px system-ui;letter-spacing:1px;text-transform:uppercase;color:#bac7de;
@@ -887,6 +916,8 @@
 .card-strip .site-icon img {display:block;}
 .card-strip .site-address,.card-strip .site-flow {white-space:nowrap;text-overflow:ellipsis;overflow:hidden;}
 .card-strip .site-flow {margin-inline:6px;color:var(--card-text);font:500 12px system-ui;max-width:16%;pointer-events:none;}
+.view-switch button > span {display:none;}
+#kivo-view .view-switch button > span {display:block;}
 .view-switch:not([hidden]) {
   display:flex;align-items:center;flex:none;gap:2px;background:#0a111e;
   border:1px solid #ffffff1c;border-radius:9px;padding:3px;color:#b9c6db;
@@ -964,6 +995,333 @@
 #canvas-selection #delete-selection:disabled {opacity:.55;}
 #tabbrowser-tabpanels:not([data-page-view]) .live-card[data-picked] > .browserContainer {pointer-events:none!important;}
 #tabbrowser-tabpanels:not([data-page-view]) .live-card[data-picked],#canvas-notes .canvas-note[data-picked] .note-markdown {cursor:move;}
+
+/* The native nav bar is the title bar in the single-row layout. Leave
+   Firefox's customize mode and popup windows alone. */
+#kivo-lead, #kivo-view, #kivo-page-actions {display:none;}
+#kivo-context {
+  display:flex;flex:1 1 0;min-width:0;align-items:center;justify-content:center;
+  container-type:inline-size;color:#e1ebfa;font:500 12px system-ui;
+  & [hidden] {display:none!important;}
+  & :is(#kivo-canvas-tools,#kivo-flows-tools) {
+    display:flex;gap:4px;align-items:center;justify-content:center;min-width:0;
+  }
+  & #kivo-flows-tools {width:min(100%,720px);gap:8px;padding-inline:4px;}
+  & :is(button,label,input) {-moz-window-dragging:no-drag;}
+  & button {
+    display:flex;align-items:center;justify-content:center;gap:6px;height:30px;
+    padding-inline:9px;border:none;border-radius:7px;color:inherit;cursor:pointer;
+    background:transparent;font:inherit;white-space:nowrap;
+    &:enabled:hover {background-color:#849ac532;}
+    &[aria-pressed=true] {background-color:#849ac540;color:var(--card-text);}
+    &:disabled {opacity:.45;cursor:default;}
+  }
+  & svg {width:16px;height:16px;pointer-events:none;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;flex:none;}
+  & #kivo-scale {width:52px;font-variant-numeric:tabular-nums;}
+  & .tool-divider {width:1px;height:18px;background:#ffffff2b;margin:0 7px;flex:none;}
+  & button[aria-expanded=true] {background:#849ac540;color:var(--card-text);}
+  & label {
+    display:flex;align-items:center;gap:8px;min-width:0;flex:1;
+    background:#0b1322;border-radius:9px;border:1px solid #ffffff26;padding:0 10px;
+    &:focus-within {border-color:var(--card-text);}
+  }
+  & input {background:none;outline:none;border:none;color:inherit;min-width:0;flex:1;height:32px;font:400 13px system-ui;}
+  & #kivo-flows-tools button[aria-pressed] {background-color:#ffffff0a;}
+  &:has(#canvas-selection:not([hidden])) #kivo-canvas-tools {display:none;}
+  & #canvas-selection:not([hidden]) {
+    position:static;transform:none;flex-wrap:nowrap;background:none;max-width:100%;min-width:0;
+    border:0;box-shadow:none;padding:0;overflow-x:auto;justify-content:safe center;
+    scrollbar-width:thin;white-space:nowrap;font:inherit;
+    & button {padding:0 7px;}
+  }
+}
+@container (width < 930px) {
+  #kivo-context .canvas-extra span {display:none;}
+  #kivo-context .tool-divider {margin:0 3px;}
+}
+@container (width < 645px) {
+  #kivo-context #kivo-canvas-tools button span {display:none;}
+  #kivo-context #kivo-canvas-tools button {padding-inline:5px;}
+}
+@container (width < 435px) {
+  #kivo-context :is(.canvas-extra,.tool-divider) {display:none;}
+  #kivo-context #kivo-flows-tools button span {display:none;}
+  #kivo-context #kivo-flows-tools {gap:3px;}
+}
+@container (width < 265px) {
+  #kivo-context #kivo-canvas-tools {gap:0;}
+  #kivo-context #kivo-canvas-tools button[aria-pressed] {margin:0;}
+  #kivo-context #kivo-scale {width:40px;}
+  #kivo-context #kivo-flows-tools :is(button,label) {padding-inline:5px;}
+  #kivo-context label svg {display:none;}
+}
+@container (width < 205px) {
+  #kivo-context #kivo-canvas-find {display:none;}
+}
+@container (width < 175px) {
+  #kivo-context #kivo-flows-tools button {padding-inline:3px;}
+  #kivo-context #kivo-canvas-tools button[aria-pressed] {display:none;}
+}
+:root[card-flows][kivo-unified]:not([customizing],[popup-window]) {
+  & #TabsToolbar {display:none!important;}
+  & #nav-bar {
+    min-height:52px;box-shadow:none!important;border:0!important;
+    background:var(--frame-fill,#111a2a)!important;color:#e1ebfa;
+    --toolbarbutton-icon-fill:currentColor;
+    --toolbarbutton-hover-background:#849ac532;
+    --toolbarbutton-active-background:#849ac54a;
+    --toolbarbutton-border-radius:8px;
+    -moz-window-dragging:drag;
+  }
+  & #nav-bar-customization-target > toolbarspring {display:none!important;}
+  & #sidebar-button {order:-2;}
+  & #sidebar-button[aria-pressed=true] {
+    color:var(--card-text)!important;--toolbarbutton-icon-fill:currentColor;
+    &:not(:hover,:active) > :is(.toolbarbutton-icon,.toolbarbutton-badge-stack) {background:transparent!important;}
+  }
+  & #nav-bar :is(button,toolbarbutton,#urlbar-container,.titlebar-buttonbox-container) {-moz-window-dragging:no-drag;}
+  &:is([customtitlebar],[inFullscreen]) #toolbar-menubar:is([autohide],[collapsed]) ~ #nav-bar > .titlebar-buttonbox-container {
+    display:flex!important;
+  }
+  &[customtitlebar]:not([inFullscreen]) #nav-bar > .titlebar-spacer[type=post-tabs] {
+    display:flex!important;width:10px;-moz-window-dragging:drag;
+  }
+  & :is(#kivo-lead,#kivo-view,#kivo-page-actions):not([hidden]) {
+    display:flex;align-items:center;gap:2px;flex:none;
+  }
+  & #kivo-lead {margin-inline:7px 3px;}
+  & #kivo-view {margin-inline:5px;}
+  &:has(#card-settings[data-sync-review],#sync-indicator[data-state=warning]:not([hidden])) #kivo-menu-button {
+    box-shadow:inset 0 0 0 1.5px #ffca89;
+  }
+  & #kivo-view .view-switch {
+    position:static;z-index:auto;box-shadow:none;
+    & button {display:flex;align-items:center;gap:7px;height:26px;}
+    & button[aria-pressed=true] {color:var(--card-text);}
+    & .flows-icon {width:14px;height:14px;background:currentColor;mask:url("chrome://browser/content/kivo-star.svg") center / contain no-repeat;}
+    & svg {display:block;width:14px;height:14px;stroke:currentColor;fill:none;stroke-linecap:round;stroke-linejoin:round;}
+  }
+  & #kivo-lead #new-card::before {width:14px;height:14px;}
+  & :is(#kivo-lead,#kivo-page-actions) button {
+    color:inherit;background:transparent;cursor:pointer;
+    display:flex;align-items:center;justify-content:center;
+    border:none;border-radius:7px;padding:0 6px;margin:0;min-width:30px;height:30px;
+    font:500 12px system-ui;
+    &:hover {background-color:#849ac532;}
+    &[aria-pressed=true] {background-color:#849ac540;color:var(--card-text,#7af2db);}
+    & svg {width:16px;height:16px;pointer-events:none;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;}
+  }
+  & #kivo-lead #kivo-menu-button {background-image:url("chrome://browser/content/kivo-mark.svg");background-position:center;background-size:20px;background-repeat:no-repeat;}
+  & #urlbar {
+    --urlbar-height:34px;--urlbar-border-radius:10px;--urlbar-background-border-radius:10px;
+    --urlbar-background-color:#0b1322;
+    /* Only the resting field uses our dark fill. Firefox themes own the
+       expanded field and its suggestion panel. */
+    &:not([focused],[open]) {--toolbar-field-text-color:#eef4ff;color-scheme:dark;}
+  }
+  & #urlbar-container:not([data-start]) {margin-inline:6px;min-width:0;--urlbar-container-min-width:260px;}
+  &:not([kivo-browser-tools]) #urlbar-container:not([data-start]) {min-width:150px;}
+  /* Shift the window drag space to the short side of the address field. */
+  @media (-moz-platform: windows) and (min-width: 1100px) {
+    & #sidebar-button {margin-inline:6px 12px;}
+    &[kivo-browser-tools] #urlbar-container:not([data-start]) {margin-inline-start:clamp(6px,calc(5vw - 49px),40px);}
+  }
+  & #kivo-page-actions {margin-inline-start:5px;color:var(--card-text);}
+  & :is(#kivo-page-actions,#kivo-lead) [hidden],
+  & #urlbar-container:is([data-start],[data-new-card]):focus-within #kivo-page-actions {display:none!important;}
+  & #nav-bar-customization-target:has(#urlbar-container[data-start]) #stop-reload-button {margin-inline-end:auto;}
+  & #kivo-start {top:0;}
+  & #tabbrowser-tabpanels[data-page-view] > .live-card:is([data-current],[data-pane]) {
+    --strip-inset:0px;padding-top:0!important;
+    & .card-strip {display:none;}
+  }
+  & #tabbrowser-tabpanels[data-aligned-canvas] > .live-card[data-current]:not([data-pane]) .card-strip {inset-inline-end:0;}
+  & #flow-dock:popover-open {
+    position:fixed;inset:8px auto auto 8px;box-sizing:border-box;
+    margin:0;padding:7px;display:grid;grid-template-columns:minmax(0,1fr);gap:2px;
+    width:min(240px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;scrollbar-width:thin;
+    color:#edf2ff;background:#151e30;border:1px solid #3c4962;border-radius:14px;
+    box-shadow:0 15px 42px #050a1688;
+    & > :is(#flow-picker,#quick-flows,#workspace-switch,#card-settings,#kivo-float,#pins-button,#sync-indicator) {
+      width:100%;max-width:100%;min-width:0;height:35px;padding-inline:10px;gap:9px;
+      justify-content:start;font:500 13px system-ui;white-space:nowrap;border-radius:7px;
+      background:transparent;border:0;
+      &:is(:hover,:focus-visible) {background:#30415c;outline:none;}
+    }
+    & #workspace-switch {grid-column:1/-1;padding-inline-end:24px;}
+    & #flow-picker {display:flex;}
+    & #flow-picker::before {width:16px;height:16px;margin:0;}
+    & #quick-flows {margin:0;}
+    & #quick-flows::before {content:"Switch Flow";padding-left:25px;background:url("chrome://global/skin/icons/search-glass.svg") left center / 16px 16px no-repeat;-moz-context-properties:fill;fill:currentColor;}
+    & #quick-flows::after {margin-inline-start:auto;margin-inline-end:4px;}
+    & :is(#card-settings,#pins-button)::after {content:attr(aria-label);}
+    & #kivo-float::after {content:"Kivo Float";position:static;transform:none;width:auto;height:auto;background:none;}
+    & #sync-indicator::after {content:"Sync";}
+    & #card-shortcuts {grid-column:1/-1;flex-wrap:wrap;padding:8px 4px 2px;border-top:1px solid #ffffff20;margin-top:4px;}
+    & #card-shortcuts:empty {display:none;}
+  }
+  @media (max-width: 970px) {
+    & #kivo-view .view-switch button {font-size:0;gap:0;padding-inline:7px;}
+    & #kivo-lead, & #kivo-view {margin-inline:2px;}
+    & #urlbar-container:not([data-start]) {--urlbar-container-min-width:205px;}
+  }
+  @media (max-width: 840px) {
+    & #kivo-page-actions > :is(.card-pin,#kivo-split) {display:none;}
+    & #urlbar-container:not([data-start]) {--urlbar-container-min-width:175px;}
+  }
+  @media (max-width: 720px) {
+    & #kivo-lead #new-card, & #forward-button[disabled], & #kivo-page-actions > :not(#kivo-more) {display:none!important;}
+    & #urlbar-container:not([data-start]) {--urlbar-container-min-width:150px;margin-inline:2px;}
+    & #kivo-lead #mcp-indicator:not([hidden]) {padding-inline:3px;}
+    & #kivo-view .view-switch button {padding-inline:5px;}
+    & #nav-bar-customization-target > #fxa-toolbar-menu-button:not([data-kivo-tool]) {display:none;}
+    & #urlbar:not([searchmode]) .searchmode-switcher {display:none;}
+    & #urlbar-container:not([data-start]) {width:auto;flex:1 1 150px;}
+  }
+  @media (max-width: 620px) {
+    & #nav-bar > .titlebar-spacer[type=post-tabs] {width:6px!important;}
+    & #back-button[disabled] {display:none!important;}
+    & #kivo-lead {gap:0;}
+    & #nav-bar {--toolbarbutton-inner-padding:4px;}
+    & #kivo-view {margin:0;}
+    & #kivo-view .view-switch button {padding-inline:3px;}
+    /* Keep the identity icon and the URL readable when the sidebar tools
+       move back into a compact window's title bar. */
+    & #identity-box.chromeUI #identity-icon-label {display:none;}
+    & #urlbar-container:not([data-start]) {margin-inline:1px;}
+    & #urlbar:not([focused]) .urlbar-page-action {padding-inline:4px;}
+    & #urlbar:not([focused]) #userContext-label {display:none;}
+    &:not([kivo-context]) #urlbar-container:not([data-start],[data-new-card]):focus-within {
+      position:fixed;inset:0 8px auto 8px;width:auto!important;z-index:20;
+      height:52px;background:#111a2a;box-shadow:0 0 0 12px #111a2a;
+    }
+  }
+  @media (max-width: 560px) {
+    /* The full field and its secondary actions return together on focus. */
+    &:not([kivo-browser-tools]) #urlbar:not([focused],[open]) :is(#star-button-box,#taskbar-tabs-button) {display:none;}
+  }
+}
+/* Render native toolbar widgets over the reserved sidebar row. Preserve
+   Firefox's own icon, hover, badge, open state and popup anchoring. */
+#pins-sidebar .side-browser-tools {display:none;}
+:root[kivo-browser-tools][kivo-unified]:not([customizing],[popup-window],[inDOMFullscreen]) {
+  & #navigator-toolbox {z-index:113!important;}
+  & #nav-bar [data-kivo-tool] {
+    position:fixed!important;left:var(--tool-x);top:var(--tool-y);
+    width:36px!important;height:36px!important;margin:0!important;
+    padding:0!important;justify-content:center;align-items:center;
+    -moz-window-dragging:no-drag;
+    --toolbarbutton-inner-padding:7px;
+    &[data-kivo-tool=offscreen] {visibility:hidden;}
+  }
+  & #fxa-toolbar-menu-button[data-kivo-tool] #fxa-avatar-label {display:none;}
+  & #PanelUI-button[data-kivo-tool] #PanelUI-menu-button {margin:0;padding:0;}
+}
+/* The unified layout shares one workspace switch and one New Card command
+   with the toolbar. Keep the tree's indentation and drag targets intact. */
+:root[kivo-unified] #pins-sidebar {
+  padding:10px 10px 6px;
+  & .side-heading {min-height:36px;margin-bottom:5px;gap:3px;padding:0;}
+  & .side-heading > button {
+    padding:0;flex:none;width:33px;height:33px;justify-content:center;border-radius:8px;
+    &[hidden] {display:none;}
+    &:is(:hover,[aria-expanded=true]) {background:#ffffff12;}
+  }
+  & #workspace-switch {
+    position:relative;width:auto;min-width:0;max-width:100%;flex:0 1 auto;
+    justify-content:start;gap:8px;padding-inline:7px;margin-inline-end:auto;
+    &::before {content:"";flex:none;width:21px;height:21px;background:url("chrome://browser/content/kivo-mark.svg") center/contain no-repeat;}
+    & strong {font:650 15px/20px system-ui;color:#f1f6ff;}
+    &::after {position:static;width:14px;height:14px;transform:rotate(90deg);}
+    &[aria-expanded=true]::after {transform:rotate(-90deg);}
+  }
+  & #kivo-menu-button::before {
+    content:"";width:3px;height:3px;background:currentColor;border-radius:50%;
+    box-shadow:6px 0,-6px 0;
+  }
+  & #new-card {color:var(--card-text);}
+  & #new-card::before {width:15px;height:15px;}
+  & .side-dismiss::before {
+    content:"";width:13px;height:13px;transform:rotate(45deg);
+    background:linear-gradient(currentColor 0 0) center/100% 1.5px no-repeat,
+               linear-gradient(currentColor 0 0) center/1.5px 100% no-repeat;
+  }
+  & .side-browser-tools {
+    position:relative;display:block;order:1;flex:none;height:41px;
+    margin-top:5px;border-top:1px solid #ffffff20;
+    & #card-settings {
+      position:absolute;bottom:0;width:36px;height:36px;padding:0;justify-content:center;
+      color:#e1ebfa;border-radius:8px;
+      &:hover {background:#849ac532;}
+    }
+    & .side-next-tools {
+      position:absolute;bottom:0;width:36px;height:36px;justify-content:center;
+      &::before {content:"";width:7px;height:7px;border:solid currentColor;border-width:1.5px 1.5px 0 0;transform:rotate(45deg);}
+      &[hidden] {display:none;}
+    }
+  }
+  & .note-tabs {
+    flex:none;gap:2px;margin:1px 0 8px;padding:3px;border-radius:9px;
+    background:#0a111e;border:1px solid #ffffff1c;
+    & button {gap:7px;min-height:28px;padding:4px;border-radius:6px;font-weight:500;color:#b9c6db;}
+    & button:hover {background:#ffffff12;}
+    & button[aria-pressed=true] {background:#2c384c;color:var(--card-text);}
+    & svg {width:14px;height:14px;}
+  }
+  & .pins-grid {
+    grid-template-columns:repeat(auto-fill,34px);gap:4px;padding:6px 4px 12px;
+    max-height:29%;min-height:0;flex:0 1 auto;
+    & .nav-card {height:33px;width:34px;border-radius:8px;background:#ffffff06;border-color:var(--pin-group,transparent);}
+    & .nav-card[aria-current=true] {border-color:var(--card-text);background:color-mix(in srgb,var(--card-accent) 14%,transparent);}
+    & .nav-card:hover {background:#ffffff1c;}
+  }
+  & .side-controls {display:flex;align-items:center;gap:2px;padding:0 2px 4px;border-bottom:1px solid #ffffff18;}
+  & .side-filter {
+    max-width:none;flex:0 1 auto;margin-inline-end:auto;padding:5px;gap:7px;
+    background:none;border:none;color:var(--card-text);height:32px;
+    &:hover {background:#ffffff10;}
+    &::before {content:"";flex:none;width:14px;height:14px;background:currentColor;mask:url("chrome://browser/content/kivo-star.svg") center/contain no-repeat;}
+    &::after {width:14px;height:14px;}
+    &[aria-expanded=true]::after {transform:rotate(-90deg);}
+  }
+  & .qa-heading {display:flex;align-items:center;gap:0;padding-inline-end:4px;margin-inline-end:3px;border-inline-end:1px solid #ffffff21;}
+  & .side-controls :is(.side-toggle,.qa-manage,.side-pins-heading) {
+    position:static;width:27px;height:28px;padding:0;gap:4px;margin:0;color:#b2c1d6;justify-content:center;
+    &:hover {color:var(--card-text);background:#ffffff10;}
+  }
+  & .qa-manage {
+    order:-1;font-size:0;
+    &::before {content:"";width:15px;height:15px;background:currentColor;mask:url("chrome://browser/skin/pin.svg") center/contain no-repeat;}
+  }
+  & .side-pins-heading {
+    & span,& small {display:none;}
+    &::after {margin:0;}
+    &[aria-expanded=true]::after {transform:rotate(-90deg);}
+    &[aria-expanded=false]::after {transform:rotate(90deg);}
+    &[aria-expanded=false] {color:var(--card-text);width:auto;min-width:30px;gap:0;padding-inline:3px;}
+    &[aria-expanded=false] small {display:block;}
+  }
+  & .side-list {border-top:0;padding:0 2px 10px;scrollbar-gutter:stable;}
+  & .side-flow-heading {margin-top:7px;}
+  & .side-flow {
+    padding:7px 5px;gap:8px;
+    &::before {width:14px;height:14px;}
+    &[aria-expanded=true]:not(:hover)::before {transform:none;mask-image:url("chrome://browser/content/kivo-star.svg");}
+    & small {color:inherit;opacity:.88;}
+  }
+  & .side-flow-add::before {background-size:100% 1px,1px 100%;}
+  & .tree-row:not(.pin-origin):has(> .side-link[aria-current=true]) {
+    background:color-mix(in srgb,var(--card-accent) 11%,transparent);
+    box-shadow:inset 0 0 0 1px var(--card-text);
+    & > .side-link {box-shadow:none;background:none;font-weight:600;}
+  }
+  & .cg-folder {margin-inline-start:15px;}
+  & .cg-row small {margin-right:5px;}
+  & .cg-children {margin-inline-start:15px;padding-inline-start:0;}
+  & .tree-options {padding-inline:7px;}
+  & > .kl-notices:not(:empty) {padding-bottom:4px;}
+}
+
 #selection-flow {max-height:60vh;overflow:auto;}
 #canvas-notes .canvas-note[data-picked],#tabbrowser-tabbox :is(.live-card,.sleep-card)[data-picked] {
   outline:calc(2px / var(--canvas-scale,1)) dashed var(--card-accent);outline-offset:calc(-4px / var(--canvas-scale,1));}
@@ -977,3 +1335,8 @@
 #canvas-hand svg {width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linejoin:round;}
 #canvas-hand:hover {border-color:var(--card-text);}
 #canvas-hand[aria-pressed=true] {background:var(--card-accent);color:var(--card-ink);}
+
+.tree-row[data-received-preview] {outline:1px dashed var(--card-accent);outline-offset:-1px;border-radius:8px;}
+#tabbrowser-tabbox :is(.live-card,.sleep-card)[data-received-preview] {
+  outline:calc(2px / var(--canvas-scale,1)) dashed var(--card-accent)!important;outline-offset:calc(-4px / var(--canvas-scale,1));}
+.card-strip button.card-keep-received {width:auto;padding-inline:8px;color:var(--card-accent);font-weight:600;}

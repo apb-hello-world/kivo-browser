@@ -6,7 +6,8 @@ import demo
 demo.SITES = ["https://example.invalid/one","https://example.invalid/one","https://example.invalid/three"]
 demo.PREFS += 'user_pref("network.dns.localDomains", "example.invalid");\n'
 @contextmanager
-def browser(profile, legacy=False, failed=False, *, purge=True, urls=None, on_launch=None):
+def browser(profile, legacy=False, failed=False, *, purge=True, urls=None, on_launch=None,
+            clean_exit_timeout=None):
     port=profile/"MarionetteActivePort"
     port.unlink(missing_ok=True)
     process=demo.launch(profile,True,purge=purge,**({"urls":urls} if urls is not None else {}))
@@ -48,6 +49,12 @@ def browser(profile, legacy=False, failed=False, *, purge=True, urls=None, on_la
             js.call=call
             yield js
             call("Marionette:Quit",flags=["eForceQuit"])
+        if clean_exit_timeout is not None:
+            started = time.monotonic()
+            code = process.wait(timeout=clean_exit_timeout)
+            if code != 0:
+                raise RuntimeError(f"Browser exited with code {code}")
+            print(f"PASS clean browser exit in {time.monotonic() - started:.2f}s", flush=True)
     finally:
         try: process.wait(timeout=5)
         except Exception:

@@ -46,6 +46,18 @@
     return portableURL(address)?{url:address,title:title||address}:null;
   }
   m.cardHome=t=>latest.get(t)?.home||destination(url(t),t.label);
+  m.keepReceived=t=>{
+    if(!t?.kivoReceived||t.closing||!m.find(t))return;
+    const browser=t.linkedBrowser;
+    delete t.kivoReceived;
+    delete browser.kivoReceived;
+    if(!m.context(t)){
+      browser.removeAttribute("disableglobalhistory");
+      if(browser.browsingContext)browser.browsingContext.useGlobalHistory=true;
+    }
+    recordLocation(t,browser.currentURI);
+    m.save();m.refreshSidebar();m.redrawBoard();m.storageChanged();
+  };
   m.setCardHome=t=>{
     const home=destination(url(t),t.label);
     if(!home || !connected || !m.find(t)) return;
@@ -135,11 +147,16 @@
     savedNotes=raw;
     m.storageChanged();
   };
+  function workspaceDefault(w) {
+    const id=prefs.getStringPref("cardbrowser.defaultFlow."+w.id,"");
+    return w.flows.some(f=>f.id===id)?id:undefined;
+  }
   function captureCore() {
     const spaces=m.spaces.map(w=>({
-      id:w.id,name:w.name,context:w.context,free:w.free,canvasBasis:w.canvasBasis,accent:w.accent,surface:w.surface,quickAccess:w.quickAccess,localOnly:w.localOnly,
+      id:w.id,name:w.name,defaultFlow:workspaceDefault(w),context:w.context,free:w.free,canvasBasis:w.canvasBasis,accent:w.accent,surface:w.surface,quickAccess:w.quickAccess,localOnly:w.localOnly,
+      splitViews:m.splitRecords(w),
       flows:w.flows.map(f=>({id:f.id,name:f.name,unassigned:f.unassigned,context:f.context,accent:f.accent,layout:f.layout,cardGroups:f.cardGroups,
-        pages:f.tabs.filter(t=>!t.closing && !t.kivoTemporary && t!==placeholder).map(page)}))
+        pages:f.tabs.filter(t=>!t.closing && !t.kivoTemporary && !t.kivoReceived && t!==placeholder).map(page)}))
     }));
     const state={version:1,spaces,settings:settings()};
     for(const [k,key] of Object.entries(keys)){
@@ -192,7 +209,9 @@
   function apply(state,first,remote) {
     const oldSpaces=new Map(m.spaces.map(w=>[w.id,w]));
     const oldFlows=new Map(m.spaces.flatMap(w=>w.flows.map(f=>[f.id,f])));
-    const tabs=new Map(allTabs().map(t=>[m.identity(t),t]));
+    // Keep session-only Received tabs alive when another device updates the model.
+    const ephemeral=allTabs().filter(t=>t.kivoReceived&&!t.closing).map(t=>[t,m.find(t)]);
+    const tabs=new Map(allTabs().filter(t=>!t.kivoReceived).map(t=>[m.identity(t),t]));
     const pinned=[], prior=m.activeSpace();
     let replacement;
     const next=state.spaces.map(w=>{
@@ -257,11 +276,25 @@
       });
       delete space.context;
       delete space.accent;
+      // Existing profiles can have a local default predating the workspace field.
+      // Only accept a target that belongs to this workspace.
+      const defaultKey="cardbrowser.defaultFlow."+w.id;
+      if (flows.some(f=>f.id===w.defaultFlow)) {
+        if(prefs.getStringPref(defaultKey,"")!==w.defaultFlow) prefs.setStringPref(defaultKey,w.defaultFlow);
+      } else if (!first && prefs.prefHasUserValue(defaultKey)) {
+        prefs.clearUserPref(defaultKey);
+      }
+      delete space.defaultFlow;
       delete space.surface;
       delete space.canvasBasis;
       delete space.quickAccess;
+      delete space.splitViews;
       return Object.assign(space,w,{flows});
     });
+    for(const [t,previous] of ephemeral){
+      const target=next.flatMap(w=>w.flows).find(f=>f.id===previous.id)??next[0]?.flows[0];
+      if(target)target.tabs.push(t);
+    }
     m.spaces.splice(0,m.spaces.length,...next);
     h.setPinOrder(pinned.sort((a,b)=>a[0]-b[0]).map(x=>x[1]));
     if(replacement)gBrowser.selectedTab=replacement;
@@ -326,7 +359,7 @@
   const progress={onLocationChange(browser,web,request,uri) {
     if(!connected || m.applyingStorage || !web?.isTopLevel || !uri?.spec) return;
     const t=gBrowser.getTabForBrowser(browser);
-    if(!t || t.kivoTemporary || t.hasAttribute("pending")) return;
+    if(!t || t.kivoTemporary || t.kivoReceived || t.hasAttribute("pending")) return;
     if(m.floatBrowser?.(t))return;
     if(t===placeholder && !blank(uri.spec)) {
       placeholder=null;

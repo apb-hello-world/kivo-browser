@@ -154,7 +154,13 @@ def check_private_window(js):
             raise AssertionError(f"Unexpected private or regular window services: {result}")
         print("PASS private window omits persistent workspace services")
     finally:
-        js("window.privateTest.close(); delete window.privateTest")
+        # Wait for the new private window to unload before quitting the
+        # application. On macOS the close request itself is asynchronous.
+        js("""window.privateUnloaded=false;
+              window.privateTest.addEventListener('unload',()=>{window.privateUnloaded=true},{once:true});
+              window.privateTest.close()""")
+        wait(js, "window.privateUnloaded && window.privateTest.closed")
+        js("delete window.privateTest;delete window.privateUnloaded")
 
 
 @contextmanager
@@ -172,7 +178,10 @@ def packaged_browser(page=Page):
         worker.start()
         try:
             with tempfile.TemporaryDirectory(dir=demo.ROOT, ignore_cleanup_errors=True) as tmp:
-                with browser(Path(tmp) / "profile") as js:
+                # With normal network services enabled, closing TLS sockets on
+                # macOS can outlast the harness's five-second cleanup window.
+                # Require a successful exit before any forced cleanup.
+                with browser(Path(tmp) / "profile", clean_exit_timeout=35) as js:
                     yield js, url
         finally:
             server.shutdown()

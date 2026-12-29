@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "services": [
+    {"name":"Reddit","domains":["reddit.com","www.reddit.com","old.reddit.com","new.reddit.com","m.reddit.com","sh.reddit.com","redd.it","reddit.app.link"],"apps":["Apollo"]},
+    {"name":"YouTube","domains":["youtube.com","www.youtube.com","m.youtube.com","music.youtube.com","youtu.be"],"apps":["YouTube","YouTube Music"]},
+    {"name":"Instagram","domains":["instagram.com","www.instagram.com","instagr.am"]},
+    {"name":"Facebook","domains":["facebook.com","www.facebook.com","m.facebook.com","fb.watch"]},
+    {"name":"X / Twitter","domains":["x.com","www.x.com","mobile.x.com","twitter.com","www.twitter.com","mobile.twitter.com"],"apps":["X"]},
+    {"name":"TikTok","domains":["tiktok.com","www.tiktok.com","m.tiktok.com","vm.tiktok.com","vt.tiktok.com"]},
+    {"name":"Spotify","domains":["open.spotify.com","spotify.com","www.spotify.com","spotify.link"]},
+    {"name":"Amazon","domains":["amazon.com","www.amazon.com","a.co","amzn.to"]},
+    {"name":"Google Maps","domains":["maps.google.com","maps.app.goo.gl"]},
+    {"name":"Google Search","domains":["google.com","www.google.com"]},
+    {"name":"Google Drive","domains":["drive.google.com"]},
+    {"name":"Google Photos","domains":["photos.google.com","photos.app.goo.gl"]},
+    {"name":"Gmail","domains":["mail.google.com","gmail.com"]},
+    {"name":"Discord","domains":["discord.com","discord.gg","discordapp.com"]},
+    {"name":"Twitch","domains":["twitch.tv","www.twitch.tv","m.twitch.tv","clips.twitch.tv"]},
+    {"name":"GitHub","domains":["github.com","www.github.com","gist.github.com"]},
+    {"name":"LinkedIn","domains":["linkedin.com","www.linkedin.com"]},
+    {"name":"Pinterest","domains":["pinterest.com","www.pinterest.com","pin.it"]},
+    {"name":"Threads","domains":["threads.com","www.threads.com","threads.net","www.threads.net"]},
+    {"name":"WhatsApp","domains":["whatsapp.com","www.whatsapp.com","wa.me","chat.whatsapp.com"]},
+    {"name":"Telegram","domains":["t.me","telegram.me","telegram.org"]},
+    {"name":"Bluesky","domains":["bsky.app","bsky.social"]},
+    {"name":"Snapchat","domains":["snapchat.com","www.snapchat.com","t.snapchat.com"]},
+    {"name":"SoundCloud","domains":["soundcloud.com","www.soundcloud.com","on.soundcloud.com","m.soundcloud.com"]},
+    {"name":"Apple Music","domains":["music.apple.com"]},
+    {"name":"Apple Podcasts","domains":["podcasts.apple.com"]}
+  ]
+}

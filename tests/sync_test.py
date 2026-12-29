@@ -4,7 +4,7 @@ from pathlib import Path
 import json, tempfile, time
 
 def check(js, expression="m.folderSync.sync()"):
-    assert run(js,"return await "+expression),js("return m.folderSync.status")
+    assert run(js,"return await "+expression),js("return [m.folderSync.status,m.storageError,Services.console.getMessageArray().filter(x=>/Kivo Sync/.test(x.message)).slice(-3).map(x=>x.message.slice(0,200))]")
 
 def notes(js):
     return sorted(js("return m.canvasItems.all().map(n=>n.title+' '+n.body)"))
@@ -136,6 +136,40 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         check(a)
         check(b)
         assert b("return m.canvasItems.all().some(n=>n.asset && n.archived)")
+        # Restore the exact attachment from the other writer, without
+        # creating a new card or replacing its contents.
+        identity=a("return m.canvasItems.all().find(n=>n.asset).id")
+        b("m.switchSpace(m.spaces.find(w=>w.name==='Desktop test'))")
+        b("m.canvasItems.bulk(m.canvasItems.all().filter(n=>n.asset),'restore')")
+        assert b("return m.canvasItems.all().some(n=>n.asset && !n.archived)")
+        check(b)
+        check(a)
+        assert a("return m.canvasItems.all().find(n=>n.asset&&!n.archived)?.id")==identity
+        assert run(a,"return new TextDecoder().decode(await m.files.read(m.canvasItems.all().find(n=>n.asset).asset))")=="private-content-123"
+        a("m.canvasItems.trash(m.canvasItems.all().find(n=>n.asset))")
+        check(a)
+        check(b)
+        print("PASS cross-device file Trash and restore with original identity and bytes")
+        run(a,"""const items=m.canvasItems;
+          items.all().push({id:'purge-check',space:m.activeSpace().id,title:'Disposable',
+            body:'new text',x:0,y:0,w:300,h:200});
+          items.save();
+          await m.database.rememberNote('purge-check','Disposable','before edit')""")
+        check(a)
+        check(b)
+        versions="return (await m.database.noteVersions('purge-check')).map(v=>v.body)"
+        assert run(b,versions)==['before edit']
+        a("m.canvasItems.trash(m.canvasItems.all().find(n=>n.id==='purge-check'))")
+        check(a)
+        check(b)
+        assert run(b,versions)==['before edit']
+        b("m.canvasItems.bulk(m.canvasItems.all().filter(n=>n.id==='purge-check'),'purge')")
+        check(b)
+        check(a)
+        assert not a("return m.canvasItems.all().some(n=>n.id==='purge-check')")
+        assert run(a,versions)==[] and run(b,versions)==[]
+        assert run(a,revisions)
+        print("PASS remote permanent deletion removes only the purged note's versions")
         b("m.spaces.find(w=>w.name==='Desktop test').flows[0].name='Auto sync';m.save()")
         for _ in range(60):
             if a("return m.spaces.find(w=>w.name==='Desktop test').flows[0].name==='Auto sync'"):break
@@ -143,22 +177,30 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         else: raise AssertionError([js('return m.folderSync.status') for js in (a,b)])
         print("Automatic sync, offline edits and Trash OK")
         selected=a("return m.identity(window.gBrowser.selectedTab)")
+        a("m.folderSync.pause();window.selectedWork=gBrowser.selectedTab;m.protectRemoteClose=t=>t===window.selectedWork")
         b("window.gBrowser.removeTab(m.spaces.flatMap(w=>w.flows[0].tabs).find(t=>m.identity(t)==="+json.dumps(selected)+"),{animate:false})")
         time.sleep(.4)
         check(b)
-        assert not run(a,"return await m.folderSync.sync()"),a("return m.folderSync.status")
-        assert a("return !!m.folderSync.review && m.identity(window.gBrowser.selectedTab)==="+json.dumps(selected))
-        a("""document.getElementById('sync-indicator').click();
-          [...document.querySelectorAll('.sync-controls button')].find(b=>b.textContent==='Review changes').click()""")
-        wait(a,"document.querySelector('.sync-compare[open]')")
-        assert a("return document.querySelector('.versions section:last-child strong').textContent==='Closed'")
-        a("""document.querySelector('.decisions button').click();
-          document.querySelector('.sync-compare .primary').click()""")
+        # A closure on the very first pass after unlocking used to hide every
+        # device and leave the only way to resolve the closure in Settings.
+        check(a,connect())
+        assert a("return !m.folderSync.review && gBrowser.selectedTab===window.selectedWork")
+        wait(a,"document.querySelector('#pins-sidebar #sync-close-notice')")
+        assert a("return m.folderSync.devices().length===1")
+        a("m.activeSpace().name='Renamed while pending';m.save()")
+        check(a)
+        check(b)
+        assert b("return m.spaces.some(w=>w.name==='Renamed while pending')")
+        assert not b("return m.spaces.flatMap(w=>w.flows[0].tabs).some(t=>m.identity(t)==="+json.dumps(selected)+")")
+        print("PASS workspace edits during a pending remote close on unlock")
+        a("""[...document.querySelectorAll('#sync-close-notice button')].find(x=>x.textContent==='Keep everywhere').click()""")
+        wait(a,"!document.querySelector('#sync-close-notice')")
         wait(a,"document.querySelector('.sync-state').textContent==='Review conflicts' && !m.folderSync.review")
+        assert not a("return !!document.querySelector('#sync-close-notice')")
         assert not a("return m.folderSync.status")
         check(b)
         assert b("return m.spaces.flatMap(w=>w.flows[0].tabs).some(t=>m.identity(t)==="+json.dumps(selected)+")")
-        print("Remote close of live tab paused and Keep restored everywhere")
+        print("PASS Keep everywhere restored the protected card")
         a("m.folderSync.pause()")
         b("m.folderSync.pause()")
     with browser(root/'laptop') as b:

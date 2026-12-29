@@ -1,10 +1,46 @@
-# Kivo Canvas and sidebar before iOS sync
+# Kivo Canvas, sidebar and iOS sync parity
+
+## Phase 8 · Development builds
+
+Long-press a web card in the sidebar or on the Canvas and choose **Split card**. Choose another open web page in the same Flow and group. You can also select multiple pages on the Canvas. New splits require unlocked, unpinned pages with a URL. Temporary previews must be kept first.
+
+A split is one Canvas tile. Each page keeps its own address, history and container. Wide layouts show live pages side by side when they fit. Drag a divider to adjust the widths. On compact screens, use the page strip to switch pages. **Edit split card** lets you rename the split, reorder pages, equalize widths or separate them. Closing one of two panes leaves the other as a regular web card.
+
+**Card details** sets a web page's custom name and edits dimensions in desktop Canvas pixels. Select multiple cards for **Align left** or **Align top**. **Search group** matches page titles, addresses, split names and note text.
+
+### Groups on iOS
+
+Tap the group title or zoomed-out stack to read the list in focus. Use **Exit group focus** to return to your previous view. A long press on a list row opens that card’s Canvas menu. Expanding a stack with its chevron checks for nearby cards, other groups and Pinned. If there is no room, Kivo opens the expanded group in focus and leaves the shared stack compact.
+
+### Next design decision for both platforms
+
+[Try the cross-Flow split and phone Cards prototype](cross-flow-splits.html) or read the [interaction and sync design](cross-flow-splits.md).
+
+Treat a split spanning Flows or groups as a shared view over existing pages. Keep each page’s original Canvas position, Flow color, sidebar row and container. Indicate the split on both sidebar rows and open the same view from either one. Before enabling this, define how older clients read the association and how closing or moving a page affects the view. Desktop currently moves the starting page into the chosen partner’s Flow. The iOS picker still limits partners to the same Flow and group.
+
+### Cross-device check
+
+Run [the encrypted desktop test](../tests/split_sync_test.py), then the iOS sync recovery check and `testSplitCard`. For a device check, use a disposable workspace. Create a named 1∶3 split on desktop, change an unrelated card on the phone, and verify the split stays intact. Reorder the pages, adjust the divider and rename one page on iOS. Check desktop after sync. Separate the pages, then check both devices after relaunch.
+
+## After Phase 7 · Earlier assessment
+
+The [sync guide](sync.md#what-travels-between-devices) lists the everyday data already shared through Kivo Cloud. This follow-up compares the Windows and iOS working trees. The earlier assessment below records the starting point, including several gaps already closed.
+
+### Suggested next checks
+
+1. **Split cards.** Desktop stores a split identifier, name, dimensions and pane weight on each [page](../src/platform/kivo-storage.js). On iOS, `WorkspaceImport.swift` opens each pane as a separate card. `MobilePublication.swift` can require review when a pane moves, resizes or closes. Test a two-pane split with unequal widths in a disposable vault. Change an unrelated note on the phone and verify the split survives intact on desktop. Then move the split and check that unrelated edits still sync. Decide the compact phone presentation separately.
+2. **Custom web card names.** `VaultSnapshot.swift` reads the desktop alias as a title. `WebCard.swift` updates the title as pages load and `WorkspaceUpdate.swift` tracks no independent alias. Test renaming and clearing an alias on both devices, navigating, restarting and checking that the shared name stays independent of the page title.
+3. **Recovery and device management.** Desktop offers [device approval and key management](../src/sync/kivo-sync.js), [account and device controls](../src/sync/cloud-devices.js) and [vault backups](../src/sync/vault-backups.js). iOS supports sign-in, two-factor challenges, recovery-key unlock and Files previews. Prioritize viewing and revoking devices, then backup and recovery drills. Keep any future MCP approval pairing separate from sync access.
+
+For Canvas controls, compare [exact dimensions](../src/browser/card-tools.js), [edge alignment](../src/canvas/canvas-layout.js) and [group search](../src/canvas/card-groups.js) with the mobile menus. Mobile already has drag resizing and row and column arrangement. Float and Peek can wait.
+
+## Original pre-sync assessment and follow-ups
 
 Source review, 25 December 2026. Compared desktop Beta 1.3 (`d5a7593`) with the native iOS working tree including the Flow color changes. iOS paths below are relative to `kivo-ios/Native/App`. This is a feature and data review. No live vault was used.
 
 **Card tree follow-up.** Desktop and iOS now reserve branches for parent-child relationships. A manual web-card connection adds a link count to both original rows. Open the count to visit a related page or remove the connection. Folding a branch leaves the count available. The count and the popup are derived from the graph and need no sync fields.
 
-**Workspace follow-up.** A workspace owns its Flows, default destination, cards, notes, pins, groups and Canvas. Two workspaces can explicitly use the same browsing container. Each container has its own sign-ins, site data, browsing history, bookmarks and reading list. Desktop uses Firefox Places for No container, including existing records with unknown origins. Named containers use local Kivo records keyed by Firefox identity. Their bookmarks, collections and visits stay out of the existing sync adapter. Verify scoped searches, deletion and restarts with `tests/container_library_test.py`. Desktop downloads and saved Flows remain profile-wide. On iOS a container also owns its site settings and downloads. Private browsing has no workspace switcher or persistent store. App settings and extensions apply across regular workspaces.
+**Workspace follow-up.** A workspace owns its Flows, default destination, cards, notes, pins, groups and Canvas. Two workspaces can explicitly use the same browsing container. Each container has its own sign-ins, site data, browsing history, bookmarks and reading list. Desktop uses Firefox Places for No container, including existing records with unknown origins. Named containers use local Kivo records keyed by Firefox identity. Sync links these stores by portable container ID. Bookmark and history sync are independent device choices. Test encrypted transfers and deletions with `tests/scoped_library_test.py`. Verify scoped searches, deletion and restarts with `tests/container_library_test.py`. Desktop downloads and saved Flows remain profile-wide. On iOS a container also owns its site settings and downloads. Private browsing has no workspace switcher or persistent store. App settings and extensions apply across regular workspaces.
 
 **Container overrides.** Both platforms resolve the card’s explicit container first, then the Flow’s explicit container, then the workspace default. Keep explicit choices even when they match the current default. For example, a Personal workspace can have two cards for the same site, one following Personal and the other using Advertising. A change to the workspace default should reopen only the first card. Keep both cards in place and leave the old container’s data intact. Reopen a changed card at its current URL without restoring its previous navigation session. Test with `tests/container_test.py` on desktop and `testContainerManagement` and `testWorkspaces` on iOS.
 
@@ -22,7 +58,7 @@ In a regular workspace, open **Settings → Kivo Sync → Connect to server**. E
 
 **Merge from desktop** is available for an active server snapshot with portable container IDs. Select one workspace by name, counts and ID. **Add to this device** requires confirmation. It appends a workspace in the regular iOS session, leaves the current workspace selected and never publishes changes. **Undo merge** is available on the receipt until leaving that screen. Opening the workspace starts in All Flows. A second import of the same identity is disabled, including after relaunch. Identical names on separate workspaces receive a numeric suffix on iOS.
 
-The import reuses matching container identities, creates missing containers with empty stores and shows any explicit mapping to an existing store before confirmation. The server keeps the original records. Mobile converts positions to centers, adapts unsupported sizes, reroutes lines and separates split panes. File cards, unsafe URLs, archived notes, navigation history, Library and recovery records are excluded. No subsequent edits or deletions are reconciled yet. Files previews remain read-only.
+The import reuses matching container identities, creates missing containers with empty stores and shows any explicit mapping to an existing store before confirmation. The server keeps the original records. Mobile converts positions to centers, adapts unsupported sizes, reroutes lines and separates split panes. File contents, unsafe URLs, archived notes, navigation history, Library and recovery records are excluded. No subsequent edits or deletions are reconciled yet. Files previews remain read-only.
 
 For an offline preview select the entire sync folder in Files or a downloaded `.kivovault` file from **Sync vault backups**. Use the passphrase or K43 recovery key for that copy. A directory of backups and portable `.kivo` exports are different formats. The preview lists each profile separately and opens the latest active snapshot. Tentative container links are scoped to the current preview.
 
@@ -48,8 +84,11 @@ Run `tests/container_sync_test.py` with two disposable profiles. To exercise mig
 ## What already carries over
 
 - The freeform Canvas shows multiple Flows together. Choosing a Flow frames its contents. Groups enclose cards. Flows supply accents. Pinned has its own shortcuts.
+- In the iOS Cards sidebar, the Flow name and chevron both toggle its contents. Use the Flow picker or long-press and choose **Fit Flow on Canvas** to change the view. The layout button shows the current zoom during a pinch.
+- After importing or refreshing a shared workspace, new iOS web cards and **Reset size** use the desktop workspace dimensions. Existing sizes survive a refresh. Note cards and independent mobile workspaces keep their original defaults.
 - Cards and notes support moving, resizing, locking, alignment guides, grid snapping, multi-selection, layout undo and redo, and zoom to fit. Groups support compact lists, expanded frames, colors, icons, and connections.
-- Cards has Flow and group folding, drag and drop, pins and favorites. Notes has Markdown, commands, mentions, and backlinks. The Library has bookmarks, Read later, downloads, history, and notes.
+- Cards has Flow and group folding, drag and drop, pins and favorites. Notes has Markdown, commands, mentions, and backlinks. The Library lists Bookmarks, Read later, Received (when connected), Downloads, Media, History, Saved flows, Routing, Notes, Files, Collections and Trash. Saved flows and external link rules use the Library sync setting.
+- Notes, Files, Media and Trash default to All Workspaces. Pick a workspace to filter results. Media shows image, audio and video file cards without fetching their contents. Collections are grouped by container and appear when they contain bookmarks. Private sessions stay separate.
 - Keep tap-to-open page previews, touch targets, Pencil input, and compact note reading. Desktop live pages and hover controls are poor tests of whether a mobile workspace can be saved correctly.
 
 ## Where the actions differ
@@ -67,6 +106,14 @@ Run `tests/container_sync_test.py` with two disposable profiles. To exercise mig
 | [Flows view](../src/settings/fly-settings.js) | Desktop has a separate Rows, Grid, or Compact overview. The iOS Flow picker and All Flows camera do not provide that overview. Keep it distinct from freeform Canvas. | Later |
 | [Device controls](../src/browser/navigation.js) | Sidebar edge and visibility preferences, sleep and wake controls, site sleep exceptions, Float, Peek, and desktop keyboard or mouse shortcuts. | Later, where useful on the device |
 
+## File cards on mobile
+
+Desktop and Kivo Dev share the same note record with attachment metadata and an encrypted asset reference. Kivo Cloud enforces a 128 MiB plaintext limit per file plus 28 bytes of encryption overhead. The account quota applies separately.
+
+Mobile sync reads the card metadata, group, placement and connections. Opening a file in a connected workspace downloads its contents to temporary storage after authentication, size and digest checks. Uploads from Files verify the encrypted object before publishing the card. See [file cards in Kivo Dev](sync.md#file-cards-in-kivo-dev).
+
+Run `node Checks/FileCardServer.cjs <simulator-uuid>` in the native iOS project with the Debug build installed to test against a disposable loopback server. Pass 134217728 as the second argument for the boundary case. Desktop tests use `tests/sync_test.py` and `tests/cloud_perf.py`.
+
 ## What must survive a round trip
 
 Use a small, disposable desktop workspace and compare the decoded records before and after an iOS edit. Design for the following cases before letting a phone publish changes.
@@ -75,7 +122,7 @@ Use a small, disposable desktop workspace and compare the decoded records before
 2. **Geometry.** [Desktop](../src/canvas/live-cards.js) stores a canvas basis, automatic or explicit sizes, and top-left positions. Its snap grid is 32 units. iOS uses center offsets, a 22-point grid and a 2,048-point size ceiling in `CanvasLayout.swift`. Desktop widths can exceed that ceiling. Preserve original coordinates, group geometry, locks and bend points without snapping again on import. Opening a phone-sized view must not resize the desktop layout.
 3. **Relationships and order.** Preserve page parent and related links, drawn note links, Markdown references, group endpoints, and bends separately. Preserve ordered membership and pane weights. iOS `CanvasGroups.swift` uses a member set and drops empty groups on restore. `CanvasNodes.swift` identifies connections by an unordered pair. Neither representation alone captures the desktop records.
 4. **Visibility and continuity.** Map desktop hidden pin IDs to iOS `CardPin.onCanvas` with the correct polarity. Preserve pin order, favorites and group membership. [Desktop sync](../src/sync/kivo-sync.js) distinguishes a page's shared destination from device visits. Do not replace another device's page with a phone's latest URL or WebKit navigation data.
-5. **Recovery and unsupported items.** Preserve file records and attachment references, aliases, container metadata, split panes, note versions, Trash, and [Card History](../src/browser/card-history.js). iOS currently deletes notes directly and keeps up to ten closed cards in memory. Do not open a container-bound page in a different identity without a choice. Leave unsupported records untouched and restrict edits that would invalidate them.
+5. **Recovery and unsupported items.** Preserve file records and attachment references, aliases, container metadata, split panes, note versions, Trash, and [Card History](../src/browser/card-history.js). Kivo Dev syncs note revisions, shared closed pages and note and file Trash. Library → Trash includes closed pages and activity. The Card History shortcut opens the same page. Organizational events are read-only on mobile. The local reopen stack remains independent. Do not open a container-bound page in a different identity without a choice. Leave unsupported records untouched and restrict edits that would invalidate them.
 6. **Library.** [Library sync](../src/sync/LibrarySync.sys.mjs) has its own IDs and handles folders, collections, metadata and saved sets of pages. `Browser.swift` currently stores simple bookmark and Read later arrays. Keep Library writes disabled until metadata and duplicates survive the conversion.
 
 ## First acceptance test

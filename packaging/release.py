@@ -11,7 +11,7 @@ import sys
 import time
 import uuid
 
-from mac_suite import BROWSER_TESTS
+from mac_suite import BROWSER_TESTS, SYNC_DELETION_TESTS
 from check_gecko_inputs import REVISION
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -56,7 +56,10 @@ def windows(opts):
         stage = Path((ROOT / "dist/stage.txt").read_text().strip()).resolve()
         if stage.parent != ROOT / "dist" or not stage.name.startswith("Kivo-"):
             raise ValueError("Unexpected Windows test stage")
-        for test in ("gecko_baseline_test.py", "beta_gate_test.py"):
+        # Both installer scopes use the same browser. Check sync once per
+        # release, leaving the fast local restart-to-update path alone.
+        sync_checks = SYNC_DELETION_TESTS if not assets and opts.channel != "local" else ()
+        for test in ("gecko_baseline_test.py", "beta_gate_test.py", *sync_checks):
             subprocess.run(
                 [sys.executable, "tests/" + test], cwd=ROOT, check=True,
                 env={**os.environ, "KIVO_TEST_STAGE": str(stage)},

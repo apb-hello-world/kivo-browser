@@ -50,6 +50,8 @@ def check_playback(js):
             playerTab.linkedBrowser.browsingContext?.mediaController?.isPlaying;
     """)
     wait(js, "playing() && editorTab.linkedBrowser.hasBeforeUnload")
+    assert js("return m.protectRemoteClose(playerTab) && !m.protectRemoteClose(gBrowser.selectedTab)")
+    assert js("return m.protectRemoteClose(editorTab) && !m.protectRemoteClose(editorTab,true)")
     assert js("""return !m.keepPinnedAwake() && [playerTab, editorTab].every(t =>
         !m.mounted(t) && t !== gBrowser.selectedTab)""")
     assert run(js, "return await m.sleepInactive(true)") > 0

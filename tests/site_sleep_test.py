@@ -37,6 +37,18 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT, ignore_cleanup_errors=True) as t
         assert run(js, "return await m.sleepInactive(false, Date.now()+360000)") == 1
         wait(js, "other.hasAttribute('pending')")
         assert run(js, "return await m.sleepInactive(true)") == 0
+        js("window.originalTab=gBrowser.selectedTab;window.previousCamera=m.camera();m.fitCanvas()")
+        wait(js,"document.querySelector('#kivo-canvas-find')?.clientWidth")
+        js("""document.querySelector('#kivo-canvas-find').click();
+            const input=document.querySelector('#palette-query');
+            input.value='localhost';input.dispatchEvent(new Event('input'))""")
+        wait(js,"document.querySelectorAll('.palette-result').length===1 && document.querySelector('.palette-result[data-kind=Card]')")
+        js("document.querySelector('.palette-result').click()")
+        wait(js,"document.querySelector('.cg-found') && !document.querySelector('#card-palette:popover-open')")
+        assert js("return other.hasAttribute('pending') && originalTab===gBrowser.selectedTab")
+        js("m.restoreCamera(previousCamera)")
+        wait(js,"!m.moving()")
+        print("PASS Find on Canvas locates a sleeping site by URL without waking it")
         run(js, "await m.sleepBulkPage(subject)")
         assert js("return targets().every(t=>!t.hasAttribute('pending'))")
         run(js, "await m.togglePageSleep(subject)")
@@ -52,7 +64,10 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT, ignore_cleanup_errors=True) as t
         # During restore Gecko can clear pending before replacing about:blank.
         wait(js, """m.sleepHost(other)==='localhost' && !other.hasAttribute('pending')
             && !other.hasAttribute('busy')""")
-        js("m.join(other,subject,'Split')")
+        # A cross-Flow split keeps separate cards and sleep policies. Test
+        # the shared tile menu by pairing two pages in the same Flow.
+        js("m.insert(other,m.find(subject));m.join(other,subject,'Split')")
+        assert js("return m.group(subject)?.pages.includes(other)")
         wait(js, """[...document.querySelectorAll('.nav-card')].some(b=>b.cardTab===subject)""")
         js("showChoice().click()")
         assert js("""return [...document.querySelectorAll('#card-menu [data-action=sleep-site]')]

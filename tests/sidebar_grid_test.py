@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 from storage_test import browser, demo, wait
 
+demo.use_staged_runtime()
 demo.PREFS+='user_pref("cardbrowser.navigation.behavior","Always open");\n'
 demo.SITES=["https://example.invalid/"+str(n) for n in range(16)]
 with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tmp:
@@ -24,7 +25,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
             for (const t of cards.slice(0,12)) m.togglePin(t);
             m.insert(cards[12],m.find(first));m.connect(first,cards[12],true);
             m.jumpCard(first)""")
-        wait(js,"m.isFitted(first) && q('.live-card[data-current] .view-switch')")
+        wait(js,"m.isFitted(first) && q('#kivo-view .view-switch')")
         shot("page")
         js("window.switchRect=()=>{const {left,top,width,height}=q('.view-switch').getBoundingClientRect();return [left,top,width,height]}")
         page_rect=js("return switchRect()")
@@ -38,14 +39,14 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         rect=js("""const d=gBrowser.tabpanels.getBoundingClientRect(),r=first.linkedBrowser.getBoundingClientRect();
             return [r.left-d.left,r.right-d.right,r.bottom-d.bottom,r.top-d.top]""")
         print("page insets",rect)
-        assert max(map(abs,rect[:3]))<=1 and 32<=rect[3]<=50
+        assert max(map(abs,rect))<=1
         js("q('.view-switch button:last-child').click()")
         wait(js,"m.camera().zoom<1 && !m.isFitted(first)")
         assert js("return m.cardGroups.hidden(first) && m.cardGroups.hidden(cards[1])")
         shot("canvas")
         canvas_rect=js("return switchRect()")
         assert page_rect==canvas_rect,(page_rect,canvas_rect)
-        js("q('.view-switch button').click()")
+        js("q('.view-switch button[aria-label=\"Fit selected page\"]').click()")
         wait(js,"m.isFitted(first)")
         js("""m.cardGroups.setPinVisible(cards[1],true);
               m.sizeCard(cards[1],540,360);
@@ -77,14 +78,26 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         js("q('.view-switch button:last-child').click()")
         wait(js,"m.camera().zoom===.25")
         print("PASS Shift-select, drag, click to edge-to-edge Page, return to canvas")
+        js("q('.side-pins-heading').click()")
+        wait(js,"!q('#pins-sidebar .pins-grid') && q('.side-pins-heading').ariaExpanded==='false'")
+        js("q('.side-pins-heading').click()")
+        wait(js,"all('#pins-sidebar .pins-grid button').length===12")
+        assert js("""const r=s=>q('#pins-sidebar '+s).getBoundingClientRect();
+            return r('.side-heading').bottom<=r('.kl-tabs').top &&
+                r('.kl-tabs').bottom+12<=r('.pins-grid button').top &&
+                r('.pins-grid button:last-child').bottom+10<=r('.side-filter').top &&
+                r('.side-filter').bottom<=r('.side-list').top &&
+                r('.side-list').bottom<=r('.side-browser-tools').top""")
         js("q('.side-toggle').click();q('#pins-sidebar .pins-grid button:nth-child(2)').click()")
         wait(js,"m.isFitted(cards[1])")
         assert js("return all('.side-flow').every(h=>h.getAttribute('aria-expanded')==='false')")
         js("""q('.side-toggle').click();const s=q('.side-filter');
-              s.click();q('#side-flow-menu button:last-child').click();
+              s.click();s.click()""")
+        wait(js,"!q('#side-flow-menu') && q('.side-filter').ariaExpanded==='false'")
+        js("""q('.side-filter').click();q('#side-flow-menu button:last-child').click();
               q('#pins-sidebar .pins-grid button').click()""")
         wait(js,"m.isFitted(first)")
         assert js("return all('.side-flow').length===1 && q('.side-flow').flow===m.flows.at(-1) && all('.pins-grid button').length===12")
-        js("q('.side-footer button').click()")
+        js("q('#pins-sidebar .side-heading #new-card').click()")
         wait(js,"m.current()===m.flows.at(-1)")
         print("PASS pinned shelf, child branch, filter, folding, new card and page switch")

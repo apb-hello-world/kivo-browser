@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as te
           plus().click()""")
         wait(js,"m.current()===chosen && !m.activeSpace().folded.includes(chosen.id)")
         wait(js,"m.isFitted(gBrowser.selectedTab)")
-        js("q('.side-footer button').click()")
+        js("q('#pins-sidebar .side-heading #new-card').click()")
         wait(js,"m.activeSpace()===original && m.current()===homeDefault")
         js("m.switchSpace(work)")
         wait(js,"m.activeSpace()===work && m.current()===inbox && m.context(gBrowser.selectedTab)===work.context")

@@ -9,6 +9,7 @@ function identify(state){
   const known=new Map(state.collectionIds);
   state.collectionIds=state.collections.map(name=>[name,known.get(name)||id()]);
   for(const flow of state.saved||[]) flow.id??=id();
+  for(const rule of state.rules||[]) rule.id??=id();
 }
 export const libraryReady=file.load().then(()=>{
   const state=file.data;
@@ -16,7 +17,7 @@ export const libraryReady=file.load().then(()=>{
   state.meta??={};
   state.saved??=[];
   state.rules??=[];
-  if(!state.collectionIds || state.saved.some(s=>!s.id)){
+  if(!state.collectionIds || state.saved.some(s=>!s.id) || state.rules.some(r=>!r.id)){
     identify(state);
     file.saveSoon();
   }
@@ -78,6 +79,7 @@ async function openHistory(){
 const historyDB=()=>opening??=openHistory();
 const changed=()=>Services.obs.notifyObservers(null,"kivo-container-history-changed");
 export async function recordVisit(browser,uri,titleOnly=false){
+  if(browser.kivoReceived)return;
   const context=Number(browser.getAttribute("usercontextid"));
   if(!context || !uri || !["https","http"].includes(uri.scheme) || uri.userPass ||
      PrivateBrowsingUtils.isBrowserPrivate(browser) ||
@@ -103,6 +105,28 @@ export async function containerHistory(context,q="",limit=500){
       guid:row.getResultByIndex(0),url:row.getResultByIndex(0),
       title:row.getResultByIndex(1),stamp:row.getResultByIndex(2)
     }));
+}
+// The sync checkpoint uses milliseconds. Preserve local microseconds on an
+// equal visit and never clear a newer visit that arrived during a sync.
+export async function applyContainerVisits(context,changes,allowed){
+  if(!Number.isSafeInteger(context)||context<1)throw Error("Missing container");
+  const db=await historyDB();
+  await db.executeTransaction(async()=>{
+    for(const {before,after} of changes){
+      if(!allowed())throw Error("Sync interrupted");
+      if(after){
+        await db.executeCached(`INSERT INTO visits(context,url,title,stamp)
+          VALUES(:context,:url,:title,:stamp) ON CONFLICT(context,url) DO UPDATE
+          SET title=excluded.title,stamp=max(visits.stamp,excluded.stamp)
+          WHERE visits.stamp/1000<=excluded.stamp/1000`,
+          {context,url:after.url,title:after.title,stamp:after.stamp*1000});
+      }else{
+        await db.executeCached("DELETE FROM visits WHERE context=:context AND url=:url AND stamp/1000<=:stamp",
+          {context,url:before.url,stamp:before.stamp});
+      }
+    }
+  });
+  changed();
 }
 export async function removeVisits(context,urls=null){
   const db=await historyDB();

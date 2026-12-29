@@ -22,18 +22,61 @@
     b.type="button"; b.onclick=fn;
     return b;
   }
-  function popup(id,anchor,mode="auto") {
+  // Remember the anchor before a parent popover closes. Observe only while
+  // open, since search results and submenus can change the size in place.
+  function placePopup(box,anchor,{point,end=false,gap=6,fitSide=false}={}) {
+    let last=anchor.getBoundingClientRect();
+    if(!last.width && anchor.closest("#flow-dock"))
+      last=document.getElementById("kivo-menu-button")?.getBoundingClientRect() ?? last;
+    function place() {
+      if (!box.matches(":popover-open")) return;
+      const r=anchor.getBoundingClientRect();
+      if (r.width && r.height) last=r;
+      const edge=8;
+      if(fitSide) {
+        const room=Math.max(last.top,innerHeight-last.bottom)-edge-gap;
+        box.style.setProperty("--popup-room",Math.max(100,Math.floor(room))+"px");
+      }
+      const w=box.offsetWidth, h=box.offsetHeight;
+      const below=last.bottom+gap, above=last.top-gap-h;
+      const x=point?.x ?? (end?last.right-w:last.left);
+      const y=point?.y ?? (below+h>innerHeight-edge && last.top>innerHeight-last.bottom?above:below);
+      const clamp=(n,max)=>Math.round(Math.max(edge,Math.min(n,max-edge)))+"px";
+      box.style.left=clamp(x,innerWidth-w);
+      box.style.top=clamp(y,innerHeight-h);
+    }
+    const observer=new ResizeObserver(place);
+    observer.observe(box);
+    observer.observe(anchor);
+    window.addEventListener("resize",place);
+    box.addEventListener("beforetoggle",()=>{
+      observer.disconnect();
+      window.removeEventListener("resize",place);
+      box.style.removeProperty("left");
+      box.style.removeProperty("top");
+      if(fitSide)box.style.removeProperty("--popup-room");
+    },{once:true});
+    // A beforetoggle listener can run before the box has a layout.
+    queueMicrotask(place);
+  }
+  function popupStep(rows,active,key) {
+    if(key==="Home")return rows[0];
+    if(key==="End")return rows.at(-1);
+    const i=rows.indexOf(active);
+    if(key==="ArrowDown")return rows[i+1]??rows[0];
+    if(key==="ArrowUp")return rows[i-1]??rows.at(-1);
+    return null;
+  }
+  function popup(id,anchor,mode="auto",position) {
     document.querySelector(".card-popup:popover-open")?.hidePopover();
     const box=el(document.documentElement,"div",null,"card-popup");
     box.id=id;
     box.setAttribute("popover",mode);
     box.setAttribute("role","dialog");
-    const r=anchor.getBoundingClientRect();
     box.setAttribute("aria-label",id==="workspace-menu"?"Workspaces":"Card options");
-    box.style.left=Math.max(8,Math.min(r.left,innerWidth-384))+"px";
-    box.style.top=Math.max(8,Math.min(r.bottom+6,innerHeight-520))+"px";
     box.addEventListener("toggle",()=>{if (!box.matches(":popover-open")) box.remove();});
     box.showPopover();
+    if (position!==false) placePopup(box,anchor,position);
     return box;
   }
   // Keep the choices in the owning popover. Native select popups can
@@ -226,15 +269,22 @@
     return field;
   }
   const dock=document.getElementById("flow-dock");
-  const toggle=action(dock,"Home",openSpaces);
+  const toggle=action(dock,"",toggleSpaces);
+  const workspaceLabel=el(toggle,"strong","Home");
   toggle.id="workspace-switch";
   dock.prepend(toggle);
   toggle.title="Workspaces and containers";
   toggle.setAttribute("aria-haspopup","dialog");
+  toggle.setAttribute("aria-expanded","false");
+  // Auto popovers can light-dismiss between the press and the click.
+  let openAtPress=false;
+  toggle.addEventListener("pointerdown",event=>{
+    if (event.button===0) openAtPress=!!document.querySelector("#workspace-menu:popover-open");
+  });
   m.updateSpace=()=>{
     const {name}=m.activeSpace();
     m.styleWorkspace(toggle,m.activeSpace());
-    toggle.textContent=name;
+    if(workspaceLabel.textContent!==name)workspaceLabel.textContent=name;
     toggle.title=name+" · Workspaces and containers";
   };
   m.cardCount=f=>{
@@ -385,8 +435,19 @@
     deleteButton(box,w);
     back.focus();
   }
-  function openSpaces() {
+  function toggleSpaces(event) {
+    const open=document.querySelector("#workspace-menu:popover-open");
+    const closing=open || (event.detail && openAtPress);
+    openAtPress=false;
+    if (closing) {
+      open?.hidePopover();
+      return;
+    }
     const box=popup("workspace-menu",toggle);
+    toggle.setAttribute("aria-expanded","true");
+    box.addEventListener("beforetoggle",event=>{
+      if (event.newState==="closed") toggle.setAttribute("aria-expanded","false");
+    });
     box.onkeydown=e=>{
       if (e.defaultPrevented || e.isComposing) return;
       if (e.key==="Escape" && box.querySelector(".back-spaces")) {
@@ -449,5 +510,5 @@
     };
     box.querySelector(".space-link[aria-pressed=true]").focus();
   }
-  Object.assign(m,{confirmDelete,deleteButton,el,action,popup,choice:picker,chooser,context,contextName,validContext,identities,containersEnabled});
+  Object.assign(m,{confirmDelete,deleteButton,el,action,popup,placePopup,popupStep,choice:picker,chooser,context,contextName,validContext,identities,containersEnabled});
 })();

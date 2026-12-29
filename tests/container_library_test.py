@@ -6,6 +6,8 @@ import tempfile
 from threading import Thread
 from storage_test import browser, wait, run, demo
 
+demo.use_staged_runtime()
+
 
 class Pages(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -20,6 +22,7 @@ class Pages(BaseHTTPRequestHandler):
 
 def setup(js):
     js("""window.L=ChromeUtils.importESModule('chrome://browser/content/LibraryStore.sys.mjs');
+          window.filterLibrary=id=>{const picker=document.querySelector('.kl-identity');picker.value=id;picker.onchange()};
           window.P=ChromeUtils.importESModule('resource://gre/modules/PlacesUtils.sys.mjs').PlacesUtils;
           window.q=s=>document.querySelector(s);
           window.all=s=>Array.from(document.querySelectorAll(s));
@@ -37,9 +40,10 @@ def suggest(js, query):
             gURLBar.value='{query}';
             gURLBar.startQuery({{searchString:'{query}'}});
             result=await gURLBar.lastQueryContextPromise;
-            if(result?.results.length)break;
+            if(result?.results?.length && result.searchString==='{query}' &&
+               result.userContextId===gBrowser.selectedTab.userContextId)break;
         }}
-        if(!result?.results.length||result.searchString!=='{query}'||result.userContextId!==gBrowser.selectedTab.userContextId)
+        if(!result?.results?.length||result.searchString!=='{query}'||result.userContextId!==gBrowser.selectedTab.userContextId)
             throw Error("Missing or stale address bar query");
         const items=result.results.map(r=>[r.providerName,r.payload.url,r.payload.title]);
         gURLBar.view.close();gURLBar.inputField.blur();return items;""")
@@ -70,6 +74,9 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Pages) as server, ExitStack() as clea
         assert not js("return work.linkedBrowser.browsingContext.useGlobalHistory")
         assert not run(js,"return await P.history.hasVisits(base+'workonly')")
         assert run(js,"return (await L.containerHistory(2))[0]?.title")=="Visit /workonly"
+        assert run(js,"""const tree=await P.promiseBookmarksTree(P.bookmarks.rootGuid);
+            return tree.children.every(root=>!root.children?.length);""")
+        print("PASS fresh profile has no Firefox starter bookmarks or folders")
         js("window.home=visit('shared',0)")
         wait(js,"home.linkedBrowser.contentTitle==='Visit /shared'")
         save(js,"Personalbook")
@@ -84,10 +91,29 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Pages) as server, ExitStack() as clea
         print("PASS independent same-URL bookmarks and new card links")
         js("m.library.open('Bookmarks')")
         wait(js,"q('.kl-tile')?.textContent.includes('Campaignbook')")
-        assert js("return all('.kl-tile').length===1&&!q('.kl-nav').textContent.includes('Personalbook')")
+        assert js("""return q('.kl-identity').value==='all'&&
+           q('[data-container="0"]').textContent.includes('Personalbook')&&
+           q('[data-container="2"]').textContent.includes('Campaignbook')""")
+        js("""q('[data-container="2"] .kl-container-heading').click();
+            window.searchLibrary=value=>{const field=q('.kl-search');field.value=value;field.oninput()};""")
+        assert js("""return !q('[data-container="2"] .kl-tile')&&q('[data-container="0"]').textContent.includes('Personalbook')""")
+        js("searchLibrary('Campaignbook')")
+        assert js("return all('.kl-tile').length===1&&q('.kl-tile').textContent.includes('Campaignbook')")
+        js("searchLibrary('')")
+        assert js("""return !q('[data-container="2"] .kl-tile')&&q('[data-container="0"]').textContent.includes('Personalbook')""")
+        js("""q('[data-container="2"] .kl-container-heading').click();
+            q('[data-container="2"] [aria-label="Mark read"]').click()""")
+        wait(js,"q('[data-container=\"2\"] [aria-label=\"Mark unread\"]')")
+        js("q('.kl-tools [aria-label=Unread]').click()")
+        assert js("""return !q('[data-container="2"] .kl-tile')&&q('[data-container="0"]').textContent.includes('Personalbook')""")
+        js("q('.kl-tools [aria-label=All]').click()")
+        assert js("""return q('[data-container="2"]').textContent.includes('Campaignbook')""")
+        print("PASS grouped Library search, collapse and independent read status")
+        js("filterLibrary(2)")
+        wait(js,"all('.kl-tile').length===1&&q('.kl-tile').textContent.includes('Campaignbook')")
         js("m.library.open('History')")
         wait(js,"all('.kl-history').length===2")
-        js("gBrowser.selectedTab=home;m.library.open('Bookmarks')")
+        js("gBrowser.selectedTab=home;m.library.open('Bookmarks');filterLibrary(0)")
         wait(js,"all('.kl-tile').some(b=>b.textContent.includes('Personalbook'))")
         assert not js("return q('.kl-nav').textContent.includes('Campaignbook')")
         js("m.library.close();gBrowser.selectedTab=campaign")
@@ -117,17 +143,18 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Pages) as server, ExitStack() as clea
         assert js("return gBrowser.selectedTab.userContextId===2&&m.explicitContext(gBrowser.selectedTab)")
         print("PASS Library palette search and opening in the originating account")
         js("window.fromPalette=gBrowser.selectedTab;m.library.open('Bookmarks')")
-        wait(js,"q('.kl-tile')?.textContent.includes('Campaignbook')")
-        js("""q('.kl-cover').click();q('#library-form [aria-label="Edit bookmark"]').click();
+        wait(js,"q('[data-container=\"2\"] .kl-tile')?.textContent.includes('Campaignbook')")
+        js("""q('[data-container="2"] .kl-cover').click();q('#library-form [aria-label="Edit bookmark"]').click();
             q('#library-form input').value='Edited campaign';q('#library-form .kl-primary').click()""")
-        wait(js,"!q('#library-form')&&q('.kl-tile')?.textContent.includes('Edited campaign')")
-        js("""q('.kl-cover').click();q('#library-form [aria-label="Open page"]').click()""")
+        wait(js,"!q('#library-form')&&q('[data-container=\"2\"] .kl-tile')?.textContent.includes('Edited campaign')")
+        js("""q('[data-container="2"] .kl-cover').click();q('#library-form [aria-label="Open page"]').click()""")
         wait(js,"gBrowser.selectedTab!==fromPalette&&gBrowser.selectedBrowser.contentTitle==='Visit /shared'")
         assert js("return gBrowser.selectedTab.userContextId===2&&m.explicitContext(gBrowser.selectedTab)")
         js("m.save()")
     with browser(profile) as js:
         setup(js)
         js(f"window.base='{base}';gBrowser.selectedTab=gBrowser.tabs.find(t=>t.userContextId===2);m.library.open('Bookmarks')")
+        js("filterLibrary(2)")
         wait(js,"q('.kl-tile')?.textContent.includes('Edited campaign')")
         assert run(js,"return (await L.containerHistory(2)).some(r=>r.url===base+'workonly')")
         js("""q('.kl-cover').click();q('#library-form [aria-label="Remove bookmark"]').click();

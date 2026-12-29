@@ -6,6 +6,7 @@ from storage_test import browser, demo, wait
 demo.PREFS+='user_pref("cardbrowser.firstFlight.v1",true);\nuser_pref("cardbrowser.navigation.behavior","Always open");\n'
 demo.PREFS+='user_pref("ui.prefersReducedMotion",0);\n'
 demo.SITES=["about:blank"]
+demo.use_staged_runtime()
 with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as t,browser(Path(t)/"profile") as js:
     js("""m.closeOverview();
       window.q=s=>document.querySelector('#pins-sidebar '+s);
@@ -20,10 +21,13 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as t,
       window.visible=()=>{
         const r=restart.getBoundingClientRect();
         const footer=q('.kl-primary')||q('.side-footer');
-        return restart.isConnected&&r.width>0&&r.bottom<=footer.getBoundingClientRect().top&&
+        const limit=footer?footer.getBoundingClientRect().top:document.getElementById("pins-sidebar").getBoundingClientRect().bottom;
+        return restart.isConnected&&r.width>0&&r.bottom<=limit&&
           document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===restart;
       };""")
     wait(js,"q('.side-filter')&&visible()")
+    assert js("""return !!q('.side-heading #workspace-switch') && !!q('.side-heading #kivo-menu-button')
+      && !!q('.side-heading #new-card') && !q('.side-footer') && !!q('.side-controls .side-filter')""")
     js("""window.alerts=[notice];
       for(const cls of ['kl-installed','kl-timed','mc-pending','kl-download']){
         const row=document.createElement('div');
@@ -97,7 +101,14 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as t,
         fullscreen(False)
         wait(js, "!side.hidden && !dock.hidden && dock.contains(side) && visible()")
 
-    js("m.navigationActions.sidebar()")
+    js("""window.toggleX=()=>document.getElementById('sidebar-button').getBoundingClientRect().left;
+       window.originalX=toggleX();
+       m.navigationActions.sidebar()""")
+    wait(js,"side.hidden && toggleX()===originalX && document.querySelector('#kivo-lead #kivo-menu-button').clientWidth")
+    js("document.getElementById('kivo-menu-button').click()")
+    wait(js,"document.querySelector('#flow-dock:popover-open #workspace-switch')?.clientWidth")
+    js("document.getElementById('kivo-menu-button').click()")
+    wait(js,"!document.querySelector('#flow-dock:popover-open')")
     fullscreen(True)
     fullscreen(False)
     wait(js, "side.hidden && dock.hidden && !edge.hidden && !edge.hasAttribute('data-auto')")

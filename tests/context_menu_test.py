@@ -3,6 +3,8 @@ import tempfile, json, time, base64, os
 from pathlib import Path
 from storage_test import browser, demo, wait, run
 
+demo.use_staged_runtime()
+
 demo.PREFS+='user_pref("cardbrowser.navigation.behavior","Always open");\n'
 
 def shot(js,name):
@@ -36,6 +38,11 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT,ignore_cleanup_errors=True) as tm
         for key in ["Bookmarks","Read later","Downloads","History","Media","Routing","Saved flows","Notes","Files","Trash"]:
             assert js("menu(entry("+json.dumps(key)+"));return !!q('#card-menu:popover-open .choice')")
             js("q('#card-menu').hidePopover()")
+        # All Containers offers filtering. Clearing a history is scoped to a container.
+        assert js("menu(entry('History'));return !!cmd('history') && !cmd('clear')")
+        js("""q('#card-menu').hidePopover();
+          const picker=q('.kl-identity');picker.value='0';picker.onchange()""")
+        wait(js,"q('.kl-identity').value==='0' && entry('History')")
         js("menu(entry('History'));cmd('clear').click()")
         wait(js,"q('#library-form')")
         js("""q('#library-form').close();menu(entry('Bookmarks'));cmd('new').click();

@@ -6,12 +6,26 @@ from pathlib import Path
 
 from storage_test import browser, demo, run, wait
 
+demo.use_staged_runtime()
 demo.SITES = ["https://example.invalid/source"]
 demo.PREFS += 'user_pref("cardbrowser.navigation.behavior","Always open");\n'
 
 
 def inbox(js):
     return run(js, "return await m.folderSync.received()")
+
+
+def card_menus(js):
+    for selector in (".live-card[data-current] .card-strip", "#pins-sidebar .nav-card"):
+        js("window.handoffTarget=()=>[...document.querySelectorAll("+json.dumps(selector)+")]"
+           ".find(node=>node.cardTab===gBrowser.selectedTab)")
+        wait(js, "handoffTarget()")
+        js("""handoffTarget().dispatchEvent(new window.MouseEvent('contextmenu',
+            {bubbles:true,cancelable:true,clientX:190,clientY:120}))""")
+        assert js("""return !!document.querySelector(
+            '#card-menu:popover-open [data-action=send]:enabled')"""), selector
+        js("document.getElementById('card-menu').hidePopover()")
+    print("PASS Send to device on Canvas and sidebar")
 
 
 with tempfile.TemporaryDirectory(dir=demo.ROOT, ignore_cleanup_errors=True) as tmp:
@@ -30,6 +44,17 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT, ignore_cleanup_errors=True) as t
 
     with browser(root / "desktop") as a:
         connect(a, "Desktop", True)
+        wait(a, "m.portableURL(gBrowser.selectedBrowser.currentURI.spec)")
+        card_menus(a)
+        a("""handoffTarget().dispatchEvent(new window.MouseEvent('contextmenu',
+            {bubbles:true,cancelable:true,clientX:190,clientY:120}))
+            document.querySelector('#card-menu [data-action=send]').click()""")
+        wait(a, "document.querySelector('#library-form .kl-delivery-help')")
+        assert a("return document.querySelector('.kl-delivery-help').textContent.includes('No other devices')")
+        a("""document.querySelector('#library-form [aria-label="Open Sync settings"]').click()""")
+        wait(a, "document.querySelector('#card-options:popover-open') && !document.getElementById('settings-sync').hidden")
+        a("document.getElementById('card-options').hidePopover()")
+        print("PASS empty recipient list explains how to connect and opens Sync settings")
         with browser(root / "laptop") as b:
             connect(b, "Laptop")
             wait(a, "m.folderSync.devices().length===1")
@@ -40,6 +65,7 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT, ignore_cleanup_errors=True) as t
         before = replica_state()
         assert not run(a,"return await m.folderSync.send('all','https://example.invalid/?access_token=secret','Sensitive')")
         wait(a, "document.querySelector('.live-card[data-current] .card-strip')")
+        card_menus(a)
         a("""document.querySelector('.live-card[data-current] .card-strip')
           .dispatchEvent(new window.MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:190,clientY:120}))
           document.querySelector('#card-menu [data-action=send]').click()""")
@@ -56,9 +82,37 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT, ignore_cleanup_errors=True) as t
             links = inbox(b)
             assert len(links)==1 and links[0]["name"]=="Desktop" and links[0]["url"].endswith("/source"), links
             wait(b, "document.querySelector('.kl-delivery')")
+            count = b("return m.spaces.flatMap(w=>w.flows.flatMap(f=>f.tabs)).length")
             b("document.querySelector('.kl-delivery .kl-link').click()")
+            wait(b, "document.querySelector('#library-form[open]')")
+            b("""document.querySelector('#library-form [aria-label="Open existing card"]').click()""")
             wait(b, "!document.querySelector('.kl-delivery') && gBrowser.selectedBrowser.currentURI.spec.endsWith('/source')")
+            assert b("return m.spaces.flatMap(w=>w.flows.flatMap(f=>f.tabs)).length")==count
+            assert b("return m.identity(gBrowser.selectedTab)")==links[0]["card"]
             assert len(inbox(b))==1
+            b("m.library.open('Received')")
+            wait(b, "document.querySelector('.kl-received')")
+            b("""document.querySelector('.kl-received [aria-label="Open"]').click()""")
+            wait(b, "document.querySelector('#library-form[open]')")
+            b("""document.querySelector('#library-form [aria-label="Preview on this device"]').click()""")
+            wait(b, "gBrowser.selectedTab.kivoReceived && gBrowser.selectedBrowser.currentURI.spec.endsWith('/source')")
+            b("""window.temp=gBrowser.selectedTab;window.tempID=m.identity(temp);
+                 window.hasTemp=()=>JSON.parse(m.database.data).spaces.some(w=>w.flows.some(f=>f.pages.some(p=>p.id===tempID)));
+                 m.storageChanged()""")
+            wait(b, "document.querySelector('.tree-row[data-received-preview]') && document.querySelector('.live-card[data-received-preview]')")
+            assert b("return !hasTemp() && !gBrowser.selectedBrowser.browsingContext.useGlobalHistory")
+            b("m.jumpCard(m.current().tabs.find(t=>t!==temp));m.jumpCard(temp)")
+            wait(b, "gBrowser.selectedTab===temp")
+            b("""document.querySelector('.live-card[data-received-preview] .card-keep-received').click()""")
+            wait(b, "!temp.kivoReceived && hasTemp()")
+            print("PASS temporary Received card stays out of storage until kept")
+            b("m.library.open('Received')")
+            wait(b, "document.querySelector('.kl-received')")
+            b("""document.querySelector('.kl-received [aria-label="Open"]').click()""")
+            wait(b, "document.querySelector('#library-form[open]')")
+            b("""document.querySelector('#library-form [aria-label="Open as new card"]').click()""")
+            wait(b, "m.spaces.flatMap(w=>w.flows.flatMap(f=>f.tabs)).length==="+str(count+2))
+            print("PASS opening the original synced card or a separate new card")
             b("m.library.open('Received')")
             wait(b, "document.querySelector('.kl-received')")
             b("document.querySelector('.kl-received [aria-label=\"Remove from Received\"]').click()")
@@ -79,6 +133,11 @@ with tempfile.TemporaryDirectory(dir=demo.ROOT, ignore_cleanup_errors=True) as t
             wait(b, "document.querySelector('#sync-review[open]')")
             b("document.querySelector('#sync-review footer button.primary').click()")
             wait(b, "m.folderSync.devices().length===0")
+            # The recipient disappears before the mailbox write and the
+            # resulting sync retry finish. Wait for the actionable state.
+            wait(b, """[...document.querySelectorAll('#settings-sync button:enabled')]
+                .some(x=>x.textContent.startsWith('Show forgotten')) && !m.folderSync.status""")
+            assert b("return m.folderSync.deliveryHelp().includes('Show forgotten devices')"), b("return m.folderSync.deliveryHelp()")
             b("""[...document.querySelectorAll('#settings-sync button')]
                 .find(x=>x.textContent.startsWith('Show forgotten')).click()""")
             wait(b, "m.folderSync.devices().length===1")

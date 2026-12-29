@@ -361,9 +361,6 @@
     });
     queueMicrotask(()=>{
       if(!p.matches(":popover-open"))return;
-      const r=anchor.getBoundingClientRect();
-      p.style.left=Math.max(8,Math.min(r.left,innerWidth-p.offsetWidth-8))+"px";
-      p.style.top=Math.max(8,Math.min(r.bottom+4,innerHeight-p.offsetHeight-8))+"px";
       p.querySelector("button:enabled")?.focus({preventScroll:true});
     });
     return p;
@@ -535,9 +532,6 @@
       e.preventDefault();e.stopPropagation();
     };
     input.oninput();
-    const r=anchor.getBoundingClientRect();
-    popup.style.left=Math.max(8,Math.min(r.left,innerWidth-popup.offsetWidth-8))+"px";
-    popup.style.top=Math.max(8,Math.min(r.bottom+5,innerHeight-popup.offsetHeight-8))+"px";
     input.focus();
   }
 
@@ -789,7 +783,7 @@
       tip.popover="auto";
       tip.setAttribute("aria-label","Pinned to the sidebar");
       el(tip,"strong","Pinned to the sidebar");
-      el(tip,"p","New pins stay in their flow but are hidden from the canvas. To show one there too, choose Manage next to Pinned and turn on Canvas.");
+      el(tip,"p","Pinned cards stay in their Flow. To show a pin on the canvas too, choose Manage pins and turn on Canvas.");
       const foot=el(tip,"footer");
       action(foot,"Got it",()=>tip.hidePopover());
       action(foot,"Manage pins",()=>{tip.hidePopover();managePins();});
@@ -893,7 +887,53 @@
       grip.onpointerdown=e=>resizeStart(e,g,side,grip);
     });
   }
+  let found=null;
+  // Finding something changes the camera only. In particular a saved stack
+  // stays folded, even when there is enough room to expand it permanently.
+  function locate(target){
+    const space=m.activeSpace(),source=all();
+    const pins=target===space || (target.localName && pinHidden(target));
+    let rect,inside;
+    if(pins){
+      if(!m.workspacePins().length)return false;
+      rect=pinnedFrame();
+    }else if(parent(target)){
+      const list=boxes(target,source);
+      if(!list.length)return false;
+      rect=folded(target)?frame(list,true,target.stack):expanded(target,list);
+    }else{
+      const member=target.localName?m.representative(target):target;
+      rect=source.find(b=>b.t===member);
+      if(!rect)return false;
+      inside=groupOf(member);
+    }
+    m.clearCardSelection();
+    m.library?.minimize();
+    if(focus && focus.g!==inside)leave(true);
+    if(!focus){
+      if(folded(inside)){
+        focus={g:inside,space,view:m.camera()};
+        m.refreshSidebar();
+      }else m.rememberView();
+    }
+    const view=m.fitBounds([rect],deck.clientWidth,deck.clientHeight);
+    m.restoreCamera(view);
+    found?.remove();
+    const ring=el(plane,"div",null,"cg-found");
+    found=ring;
+    ring.setAttribute("aria-hidden","true");
+    Object.assign(ring.style,{
+      left:(rect.x-view.x)*view.zoom+"px",top:(rect.y-view.y)*view.zoom+"px",
+      width:rect.w*view.zoom+"px",height:rect.h*view.zoom+"px"
+    });
+    ring.view=view;
+    setTimeout(()=>{if(found===ring){ring.remove();found=null;}},1500);
+    return true;
+  }
   function draw(view,full=null){
+    if(found && (!view || view.x!==found.view.x || view.y!==found.view.y || view.zoom!==found.view.zoom)){
+      found.remove();found=null;
+    }
     layer.toggleAttribute("data-full",!!full);
     layer.hidden=!view;back.hidden=!view||!focus;
     if(!focus)notice?.remove();
@@ -1140,7 +1180,7 @@
     m.restoreCamera(m.fitBounds(list,deck.clientWidth,deck.clientHeight));
   }
   m.cardGroups={parent,link,linked,linkOwner,linkMenu,groupEdges,placementBoxes,managePins,pinnedFrame,pinHidden,setPinVisible,explainPin,load,fit,boxes,reveal,fitFlow,toFlow,groupOf,create,editor,project,draw,projectLines,sidebar,membership,hover,drop,reorder,item,
-    dragSelection:(e,g,t)=>dragStart(e,g,nodes.get(g),t),
+    locate,dragSelection:(e,g,t)=>dragStart(e,g,nodes.get(g),t),
     exit:()=>leave(true),hidden:t=>hidden.has(t),pan:offset=>plane.style.translate=offset,
     get frames(){return frames;},get focused(){return focus?.g;},get dragging(){return !!drag;}};
 })();

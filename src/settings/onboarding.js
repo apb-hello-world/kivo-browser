@@ -36,16 +36,16 @@
       const d=el(document.documentElement,"dialog");
       d.id="kivo-beta";
       d.setAttribute("aria-label","Activate Kivo beta");
-      d.style.cssText="position:fixed;inset:0;margin:0;padding:0;border:0;width:100vw;height:100vh;max-width:none;max-height:none;background:#091220;color:#f6f8ff;font:16px system-ui;overflow:auto";
+      d.style.cssText="position:fixed;inset:0;margin:0;padding:0;border:0;width:100vw;height:100vh;max-width:none;max-height:none;background:radial-gradient(ellipse at 78% 18%,#18303c,transparent 60%),#0b1121;color:#f6f8ff;font:16px system-ui;overflow:auto";
       const form=el(d,"form");
-      form.style.cssText="width:min(410px,88vw);margin:clamp(20px,20vh,220px) auto;display:grid;gap:18px";
+      form.style.cssText="box-sizing:border-box;width:min(480px,92vw);margin:clamp(12px,calc(50vh - 260px),24vh) auto;display:grid;gap:16px;padding:clamp(20px,4vw,36px);background:#151e30;border:1px solid #3c4962;border-radius:22px;box-shadow:0 24px 72px #02081466";
       const logo=el(form,"img");
       logo.src="chrome://browser/content/kivo.svg";logo.width=50;logo.height=50;logo.alt="Kivo";
       el(form,"h1","Welcome to Kivo").style.cssText="margin:4px 0 0;font-size:34px;letter-spacing:-1px";
-      el(form,"p","Enter the beta code from your invitation email to activate this profile.").style.cssText="color:#bdcbe0;margin:0;line-height:1.5";
+      el(form,"p","Enter the beta code from your invitation email. Then take a short tour or go straight to browsing.").style.cssText="color:#bdcbe0;margin:0;line-height:1.5";
       const label=el(form,"label","Beta code");
       const input=el(label,"input");
-      input.style.cssText="display:block;box-sizing:border-box;width:100%;margin-top:9px;padding:14px;color:white;font:16px monospace;letter-spacing:1px;border:1px solid #738ba8;background:#152138;border-radius:10px;outline-color:#76f4cf";
+      input.style.cssText="display:block;box-sizing:border-box;width:100%;margin-top:9px;padding:14px;color:white;font:clamp(12px,3.2vw,16px) monospace;letter-spacing:.5px;border:1px solid #657c97;background:#0b1324;border-radius:10px;outline-color:#76f4cf";
       input.placeholder="XXXX-XXXX-XXXX-XXXX-XXXX";input.maxLength=40;
       input.autocomplete="off";input.spellcheck=false;input.required=true;
       const submit=el(form,"button","Activate Kivo");
@@ -112,7 +112,7 @@
   let active=null;
   // Register before the canvas keyboard shortcuts. Leave native focus traversal alone.
   window.addEventListener("keydown",e=>{
-    if (!active) return;
+    if (!active || document.querySelector("#start-picker[open]") || e.composedPath()[0]?.matches?.(".sample-find")) return;
     const binding=m.shortcut(e);
     if (["search","create","fly","alternate"].includes(binding)){
       e.preventDefault();
@@ -183,11 +183,60 @@
     const skipLesson=action(nav,"Skip lesson",()=>render(index+1),"skip-lesson");
     const scene=el(body,"div",null,"scene");
     const bar=el(scene,"div",null,"bar");
-    const flowButton=action(bar,"",switchView,"tour-flows");
+    const demo=el(scene,"div",null,"demo");
+    demo.setAttribute("role","group");
+    demo.setAttribute("aria-label","Interactive sample workspace");
+    const home=el(bar,"strong");
+    image(home,"kivo");
+    el(home,"span","Home");
+    const more=action(bar,"⋯",()=>toggleFlyout(flyout.hidden),"tour-more");
+    more.setAttribute("aria-label","Kivo menu");
+    const flyout=el(bar,"div",null,"flyout");
+    flyout.hidden=true;
+    const flowButton=action(flyout,"",switchView,"tour-flows");
     image(flowButton,"kivo-star");
-    const mode=el(flowButton,"b","Flows");
+    const mode=el(flowButton,"b","Flows overview");
+    function toggleFlyout(open){
+      flyout.hidden=!open;
+      more.setAttribute("aria-expanded",String(open));
+      if(open)flowButton.focus({preventScroll:true});
+    }
+    app.addEventListener("pointerdown",e=>{
+      if(!flyout.hidden && !flyout.contains(e.target) && e.target!==more)toggleFlyout(false);
+    },true);
+    bar.addEventListener("focusout",e=>{
+      if(e.relatedTarget && !bar.contains(e.relatedTarget))toggleFlyout(false);
+    });
     const wheelFlows=()=>prefs.getBoolPref("cardbrowser.zoomToFlows",false);
     const pinned=el(bar,"div",null,"pins");
+    const practiceZoom=el(bar,"div",null,"practice-zoom");
+    action(practiceZoom,"−",()=>zoomButton(false)).setAttribute("aria-label","Zoom out");
+    const percent=action(practiceZoom,"100%",()=>{if(scale!==1)zoomButton(scale<1,1/scale);});
+    percent.title="Zoom to 100%";
+    action(practiceZoom,"+",()=>zoomButton(true)).setAttribute("aria-label","Zoom in");
+    const practice=el(bar,"div",null,"sample-toggle practice-views");
+    const practiceSwitch=action(practice,"Flows",()=>{if(canvas)switchView();},"practice-switch");
+    const practicePage=action(practice,"Page",()=>{
+      if(!canvas || fitted)return;
+      if(index===3 && !aligned){
+        status.textContent="Try panning, zooming and aligning a card first.";
+        return;
+      }
+      if(!aligned)aligned=board.querySelector("article.selected") || board.querySelector("article");
+      if(aligned){scale=1;fitted=true;position(true);}
+    });
+    const practiceCanvas=action(practice,"Canvas",()=>{
+      if(!canvas)switchView();
+      else if(fitted){releaseAlign();position();}
+    });
+    function practiceState(){
+      practiceSwitch.setAttribute("aria-pressed",String(!canvas));
+      practicePage.setAttribute("aria-pressed",String(canvas && fitted));
+      practiceCanvas.setAttribute("aria-pressed",String(canvas && !fitted));
+      practicePage.disabled=!canvas;
+      practiceZoom.hidden=!canvas || fitted;
+      percent.textContent=Math.round(scale*100)+"%";
+    }
     const viewport=el(scene,"div",null,"viewport");
     const board=el(viewport,"div",null,"board");
     const foot=el(scene,"div",null,"foot");
@@ -195,11 +244,15 @@
     const artwork=m.createTourArt();
     const intro=el(app,"canvas",null,"intro");
     intro.setAttribute("aria-hidden","true");
+    const skipIntro=action(app,"Skip animation",stopIntro,"skip-intro");
     let introFrame=0;
     function stopIntro(){
       if (introFrame) cancelAnimationFrame(introFrame);
       introFrame=0;
-      intro.hidden=true;
+      const returnFocus=root.activeElement===skipIntro;
+      intro.hidden=skipIntro.hidden=true;
+      header.inert=body.inert=false;
+      if(returnFocus)title.focus({preventScroll:true});
       intro.width=intro.height=1;
       artwork.release();
     }
@@ -214,14 +267,14 @@
     const rows=[samples.slice(0,3),samples.slice(3)];
     const pins=new Set();
     const pages=[
-      ["Welcome to Kivo","See your pages side by side. Zoom out for the big picture, then move straight to the page you need."],
-      ["Make it yours","Choose your default colors and new tab page. You can change them anytime in Settings."],
-      ["Bring your browsing with you","Choose a browser and what to bring over in the import window. You can also continue with what you have."],
-      ["Meet the canvas","Hold "+altName+" while you drag or scroll over the practice cards. Pause after each checkmark."],
-      ["Organize with Flows","Each row is a flow of related cards. Move a card, then zoom back into the canvas."],
-      ["Explore your canvas","Try these shortcuts here. In Kivo, hover over a card and drag the link button to connect it to a note, page or group."]
+      ["Welcome to Kivo","Every page is a card. Choose Flows to find and organize cards, Page to browse, or Canvas to arrange them. Try all three in the toolbar."],
+      ["Make it yours","Preview colors on the sample Canvas and choose what opens when you create a card."],
+      ["Bring your browsing with you","Import bookmarks and other data from another browser, or start fresh. Your bookmarks, history and downloads live in Library."],
+      ["Meet the Canvas","The toolbar now controls the Canvas. In Kivo, click a web card’s address to edit it right on the card."],
+      ["Organize with Flows","A Flow keeps related cards together. Try moving a card between the two rows in Flows overview."],
+      ["Ready to browse","Try a shortcut on these samples. When you open Kivo, the + beside your workspace creates a real card."]
     ];
-    let index=0, moving=false, scale=.5, x=0, y=0, drag=null, panned=false, zoomed=false;
+    let index=0, moving=false, scale=.5, x=0, y=0, drag=null, panned=false;
     let canvas=false, aligned=null, fitted=false, anchor=null;
     let wheelDistance=0,lastWheel=-Infinity, moved=false, selected=null;
     let waitingForPause=false;
@@ -229,17 +282,52 @@
     const done=new Set();
     function progress(){
       const lessons=controls.querySelectorAll(".lesson");
-      let current=false;
+      let current=null;
       for (const row of lessons){
         const complete=done.has(row.dataset.step);
         row.classList.toggle("complete",complete);
         row.classList.toggle("current",!current && !complete);
         row.firstChild.textContent=complete?"✓":row.dataset.number;
-        if (!complete) current=true;
+        if (!complete && !current)current=row;
+      }
+      if(!current)return;
+      const key=current.dataset.step;
+      const helper=controls.querySelector(".show-me");
+      if(helper)helper.textContent={
+        pan:"Show me how",zoom:"Zoom to 100%",align:"Align card",fit:"Fit window",
+        flows:"Open Flows overview",move:"Move a sample card",return:"Return to Canvas"
+      }[key];
+      practiceSwitch.classList.toggle("suggest",key==="flows");
+      practiceCanvas.classList.toggle("suggest",key==="return");
+    }
+    function demonstrate(e){
+      if(e.detail>1)return;
+      const key=controls.querySelector(".lesson.current")?.dataset.step;
+      if(key==="pan"){
+        x+=viewport.clientWidth*.14;
+        y+=viewport.clientHeight*.12;
+        panned=true;
+        position(true);
+      }else if(key==="move"){
+        const from=rows[0].length?0:1;
+        move(rows[from][0],1-from);
+      }else if(key==="return")returnToCard(selected);
+      else if(key==="flows")enterFlows();
+      else if(key){
+        // Use the same camera transitions as the wheel. Recover if someone
+        // zoomed back out after finishing a previous part of the lesson.
+        if(scale<1)zoomButton(true,1/scale);
+        if(key!=="zoom" && !aligned)zoomButton(true);
+        if(key==="fit" && !fitted)zoomButton(true);
       }
     }
     function lesson(key,label,detail){
-      const row=el(controls,"div",null,"lesson");
+      let track=controls.querySelector(".lessons");
+      if(!track){
+        track=el(controls,"div",null,"lessons");
+        track.setAttribute("aria-live","polite");
+      }
+      const row=el(track,"div",null,"lesson");
       row.dataset.step=key;
       row.dataset.number=String(controls.querySelectorAll(".lesson").length);
       el(row,"i");
@@ -262,12 +350,13 @@
       render(5);
     }
     function switchView(){
+      toggleFlyout(false);
       if (index===3) {enterFlows();return true;}
       if (index===5) {
         showView(!canvas);
         return true;
       }
-      if (index===4) status.textContent=altName+"+scroll up on a card or focus it and press + to continue.";
+      if (index===4) returnToCard(selected);
       else return false;
       return true;
     }
@@ -279,6 +368,7 @@
     },escape(){
       if (!intro.hidden) stopIntro();
       else if (palette) closeSearch();
+      else if (!flyout.hidden) {toggleFlyout(false);more.focus();}
       else if (context) closeMenu(true);
       else if (pickup) endDrag();
       else if (index===5 && root.activeElement!==next) next.focus();
@@ -307,6 +397,7 @@
     }
     function command(key){
       if (moving) return;
+      if (key==="create" && index<3) {previewView("new");return;}
       if (key==="fly" || key==="alternate"){
         closeSearch();
         switchView();
@@ -386,7 +477,7 @@
       moving=true;
       if (ownsInitial()){
         m.sizeCard(initial,null,null);
-        m.toggleFit();
+        if (!m.isFitted(initial)) m.toggleFit();
         gURLBar.view.close();
       }
       if (!preview) prefs.setBoolPref(seen,true);
@@ -405,8 +496,151 @@
       else dialog.animate([{opacity:1},{opacity:0}],{duration:240,fill:"forwards"}).finished.then(close,close);
     }
     dialog.oncancel=e=>{e.preventDefault();exit();};
+    // Use only the six illustrations from the intro. Never open tabs, search
+    // the real Library or send a sample action through the browser's URL bar.
+    let example=0;
+    const flowNames=["Explore","Research"];
+    const shelves=[
+      ["Bookmarks","bookmark","Save a page to find it again.",[0,2]],
+      ["Read later","clock","Save an article to read when you have time.",[1]],
+      ["Received","send","Find links sent from your other devices.",[3]],
+      ["History","reset","Revisit pages you opened earlier.",[5,4]],
+      ["Notes","note","Write notes and link them to cards on your Canvas.",[]],
+      ["Files","folder","Add images and documents to your Canvas and open them here.",[]],
+      ["Trash","trash","Recover closed cards and deleted notes or files.",[]]
+    ];
+    function previewView(view,site=example){
+      example=site;
+      const library=view==="library", grid=view==="canvas", flows=view==="flows";
+      const previous=root.activeElement?.dataset.demo;
+      demo.replaceChildren();
+      demo.dataset.view=view;
+      function control(parent,id,label,icon,run){
+        const b=action(parent,"",run);
+        b.dataset.demo=id;
+        b.setAttribute("aria-label",label);
+        b.title=label;
+        if(id==="flows")image(b,"kivo-star");
+        else if(icon)m.library?.icon(b,icon);
+        if(id!=="add")el(b,"span",label);
+        return b;
+      }
+      const toolbar=el(demo,"div",null,"sample-toolbar");
+      if(grid){
+        const zoom=el(toolbar,"div",null,"sample-zoom");
+        let z=65;
+        const set=value=>{
+          z=Math.min(100,Math.max(35,value));
+          readout.textContent=z+"%";
+          content.style.setProperty("--sample-scale",z/65);
+        };
+        action(zoom,"−",()=>set(Math.round(z*.8))).title="Zoom out";
+        const readout=action(zoom,"65%",()=>set(100));
+        readout.title="Zoom to 100%";
+        action(zoom,"+",()=>set(Math.round(z*1.25))).title="Zoom in";
+        action(zoom,"Fit",()=>set(65));
+      }else{
+        const address=el(toolbar,"div",null,"sample-address");
+        m.library?.icon(address,"search");
+        if(flows){
+          const find=el(address,"input",null,"sample-find");
+          find.placeholder="Find cards";
+          find.setAttribute("aria-label","Find sample cards");
+          find.oninput=()=>{
+            const term=find.value.trim().toLowerCase();
+            for(const tile of content.querySelectorAll("button"))
+              tile.hidden=!tile.title.toLowerCase().includes(term);
+            for(const label of content.querySelectorAll("b")){
+              let next=label.nextElementSibling;
+              while(next?.hidden && next.localName==="button")next=next.nextElementSibling;
+              label.hidden=next?.localName!=="button";
+            }
+            foot.textContent=content.querySelector("button:not([hidden])")?"Select a result to open it in Page view.":"No matching cards.";
+          };
+          find.onkeydown=e=>{
+            if(e.isComposing)return;
+            if(e.key==="Escape"){find.value="";find.oninput();}
+            if(e.key==="Enter")content.querySelector("button:not([hidden])")?.click();
+          };
+        }else el(address,"span",library?"Library":view==="new"?"New Card":samples[site][1]);
+      }
+      function toggle(parent,buttons){
+        const row=el(parent,"div",null,"sample-toggle");
+        for(const [id,label,icon,pressed] of buttons)
+          control(row,id,label,icon,()=>previewView(id)).setAttribute("aria-pressed",String(pressed));
+      }
+      toggle(toolbar,[["flows","Flows","flow",flows],["page","Page","page",!flows&&!grid&&!library],["canvas","Canvas","grid",grid]]);
+      const side=el(demo,"div",null,"sample-side");
+      const heading=el(side,"div",null,"sample-home");
+      image(heading,"kivo");
+      el(heading,"strong","Home");
+      control(heading,"add","New card","plus",()=>previewView("new"));
+      toggle(side,[["cards","Cards",null,!library],["library","Library",null,library]]);
+      const list=el(side,"div",null,"sample-list");
+      const content=el(demo,"div",null,"sample-body");
+      function showArt(parent,i){
+        const art=el(parent,"div",null,"art");
+        art.append(artwork.page(i));
+      }
+      if(library){
+        function showShelf([name,icon,detail,items]){
+          content.replaceChildren();
+          for(const b of list.children)b.setAttribute("aria-pressed",String(b.title===name));
+          el(content,"strong",name);
+          for(const i of items){
+            const tile=control(content,"saved"+i,samples[i][1],null,()=>previewView("page",i));
+            showArt(tile,i);
+          }
+          if(!items.length)m.library?.icon(content,icon);
+          foot.textContent=detail;
+        }
+        for(const [i,shelf] of shelves.entries())
+          control(list,"shelf"+i,shelf[0],shelf[1],()=>showShelf(shelf));
+        showShelf(shelves[0]);
+      }else{
+        for(let i=0;i<samples.length;i++){
+          if(i%3===0)el(list,"b",flowNames[i/3]);
+          const open=()=>previewView("page",i);
+          const item=control(list,"link"+i,samples[i][1],"page",open);
+          item.classList.toggle("chosen",i===site&&view!=="new");
+          if(grid || flows){
+            if(flows && i%3===0)el(content,"b",flowNames[i/3]);
+            const tile=control(content,"tile"+i,samples[i][1],null,open);
+            showArt(tile,i);
+          }
+        }
+        if(view==="new"){
+          image(content,"kivo");
+          el(content,"strong","New Card");
+          const search=el(content,"div","Search or enter an address","sample-search");
+          let flow=Math.floor(site/3);
+          const pick=control(search,"flow",flowNames[flow],"down",()=>{
+            flow=1-flow;
+            pick.querySelector("span").textContent=flowNames[flow];
+            pick.title="New card in "+flowNames[flow];
+            pick.setAttribute("aria-label",pick.title);
+            foot.textContent="This sample card would open in "+flowNames[flow]+".";
+          });
+          control(content,"board","Canvas","grid",()=>previewView("canvas"));
+        }else if(!grid && !flows)showArt(content,site);
+      }
+      const hints={
+        page:"Try Flows or Canvas in the toolbar, or + in the sidebar.",
+        flows:"Find a card here. In Kivo, you can filter by type and change the Flows layout too.",
+        cards:"The sidebar groups your cards by Flow. Choose a page to open it.",
+        canvas:"Try Fit and the zoom buttons. In Kivo, Snap aligns cards to the grid and Layout offers more tools.",
+        library:"Explore the sample Library or select Cards to return.",
+        new:"Try changing the destination Flow beside the address field."
+      };
+      foot.textContent=hints[view];
+      if(previous){
+        const target=demo.querySelector('[data-demo="'+previous+'"]') || demo.querySelector('[data-demo="link'+site+'"]');
+        target?.focus({preventScroll:true});
+      }
+    }
     function paint(){
-      app.style.setProperty("--mint",colors.accent);
+      m.styleFlow(app,{accent:colors.accent});
+      app.style.setProperty("--mint","var(--card-text)");
       scene.style.setProperty("--paper",colors.surface);
     }
     function colorChoices(label,key,values){
@@ -584,7 +818,11 @@
           }
           const cover=el(card,"div",null,"art "+kind);
           const site=samples.indexOf(item);
-          if (site<0) el(cover,"span",art);
+          if (site<0){
+            image(cover,"kivo");
+            el(cover,"b","New Card");
+            el(cover,"div","Search or enter an address","sample-search");
+          }
           else cover.append(artwork.page(site));
           if (!canvas) el(el(card,"div",null,"caption"),"span",label);
           if (index===4) organize(card,r);
@@ -612,13 +850,13 @@
       if (scale===1) done.add("zoom");
       if (aligned) done.add("align");
       if (fitted) done.add("fit");
-      if (previous!==done.size) status.textContent=fitted?"Window fitted. Choose Flows at the top left.":
-        aligned?"Card aligned. Pause, then scroll up to fit.":
-        scale===1?"100% reached. Pause, then scroll up to align.":
-        "Canvas moved. Scroll up over a card.";
+      if (previous!==done.size) status.textContent=fitted?"✓ Card fitted to the window.":
+        aligned?"✓ Card aligned to the top left.":
+        scale===1?"✓ Zoomed to 100%.":
+        "✓ You moved the Canvas.";
       else if (done.has("zoom") && scale<1 || done.has("align") && !aligned || done.has("fit") && !fitted)
         status.textContent="";
-      progress();
+      if(previous!==done.size)progress();
     }
     function showView(live,item=null,open=false,focus=false){
       const transition=!reduced && (canvas!==live || focus) && index>=3;
@@ -630,13 +868,25 @@
       releaseAlign();
       drag=null;
       canvas=live;
-      mode.textContent=!live && index===5?"Canvas":"Flows";
-      flowButton.disabled=index<3 || index===4;
-      flowButton.title=flowButton.disabled?"":mode.textContent+" · "+m.keyLabel("fly");
+      toggleFlyout(false);
+      mode.textContent=!live?"Return to Canvas":"Flows overview";
+      more.disabled=index<3;
+      more.title="Kivo menu";
+      flowButton.title=mode.textContent+" · "+m.keyLabel("fly");
+      practiceSwitch.title="Flows overview · "+m.keyLabel("fly");
+      practiceState();
       board.classList.toggle("organize",index===4);
       viewport.classList.toggle("practice",live);
       viewport.classList.toggle("overview",index===5 && !live);
       board.style.transform="";
+      demo.hidden=index>=3;
+      bar.hidden=viewport.hidden=index<3;
+      if(index<3){
+        board.replaceChildren();
+        previewView(["page","canvas","library"][index]);
+        return;
+      }
+      demo.replaceChildren();
       draw();
       if (live){
         if (item){
@@ -667,6 +917,7 @@
     }
     function position(animate=false){
       if (!canvas) return;
+      practiceState();
       const from=board.style.transform;
       board.getAnimations().forEach(animation=>animation.cancel());
       if (aligned){
@@ -687,15 +938,15 @@
       else if (scale===1) hint("100%   ·   "+altName+"+scroll up to align","zoom");
       else if (scale===.05 && index===3 && !done.has("fit")) hint("5%   ·   Zoom in to fit a card first");
       else if (scale===.05) hint(wheelFlows()?"5%   ·   "+altName+"+scroll down again for Flows":
-        "5%   ·   Open Flows with the top-left button or "+m.keyLabel("fly"));
-      else hint((panned?"✓ ":"")+altName+" + drag     /     "+(zoomed?"✓ ":"")+altName+" + scroll     ·     "+Math.round(scale*100)+"%","zoom");
+        "5%   ·   Click Flows or press "+m.keyLabel("fly"));
+      else hint(Math.round(scale*100)+"%   ·   "+altName+" + drag to pan   ·   "+altName+" + scroll to zoom");
     }
     const resize=new ResizeObserver(position);
     resize.observe(viewport);
     function zoom(factor,cx,cy,card,step=true){
       const inward=factor>1;
       if (index===3 && !panned){
-        status.textContent="First, hold "+altName+" and drag a card, or press an arrow key.";
+        status.textContent="Try panning first. You can also choose Show me how.";
         return;
       }
       if (!canvas){
@@ -735,10 +986,9 @@
       x=cx-(cx-x)*z/scale;
       y=cy-(cy-y)*z/scale;
       scale=z;
-      zoomed=true;
       position();
     }
-    function zoomButton(inward){
+    function zoomButton(inward,factor=inward?1.25:.8){
       if (index===4){
         if (inward) returnToCard(root.activeElement?.closest("article")?.item || selected);
         return;
@@ -749,7 +999,7 @@
         return b.right>rect.left && b.left<rect.right && b.top<rect.bottom && b.bottom>rect.top;
       }) || board.querySelector("article");
       const b=card.getBoundingClientRect();
-      zoom(inward?1.25:.8,b.left+b.width/2-rect.left,b.top+b.height/2-rect.top,card);
+      zoom(factor,b.left+b.width/2-rect.left,b.top+b.height/2-rect.top,card);
     }
     viewport.onpointerdown=e=>{
       if (!canvas || fitted || !e.altKey || e.button!==0) return;
@@ -820,10 +1070,17 @@
       skipLesson.hidden=!next.hidden;
       if (n===3 || n<3){scale=.5;x=y=0;}
       wheelDistance=0;lastWheel=-Infinity;waitingForPause=false;
-      panned=zoomed=false;
+      panned=false;
+      practiceSwitch.classList.remove("suggest");
+      practiceCanvas.classList.remove("suggest");
       const landing=n===5 && previous===4 && selected;
+      if(n===5 && !landing){scale=.5;x=y=0;}
       showView(n===3 || n===5,landing || null,false,!!landing);
-      if (n===1){
+      if (n===0){
+        const tip=el(controls,"div",null,"tour-tip");
+        el(tip,"b","Try the sample workspace");
+        el(tip,"span","Explore the sidebar and toolbar here. These cards stay in the tour.");
+      } else if (n===1){
         colorChoices("Accent","accent",m.accentPalette);
         colorChoices("Canvas","surface",["#080e1a","#202741","#302335","#123333","#272b30"]);
         action(controls,"Apply colors",()=>{
@@ -831,8 +1088,8 @@
           status.textContent="Colors saved. Change them anytime in Settings.";
         });
         if (m.startPage?.enabled) {
-          const pick=action(controls,"New tab · "+m.startPage.label(),()=>m.startPage.choose(()=>{
-            pick.textContent="New tab · "+m.startPage.label();
+          const pick=action(controls,"New Card · "+m.startPage.label(),()=>m.startPage.choose(()=>{
+            pick.textContent="New Card · "+m.startPage.label();
           }));
         }
       } else if (n===2){
@@ -840,32 +1097,39 @@
           try {
             const {MigrationUtils}=ChromeUtils.importESModule("moz-src:///browser/components/migration/MigrationUtils.sys.mjs");
             await MigrationUtils.showMigrationWizard(null,{});
-            status.textContent="Finish or cancel in the import window, then continue here.";
-          } catch { status.textContent="Couldn’t open import. Try Import Data in browser preferences."; }
+            if(index===2)status.textContent="Finish or cancel in the import window, then continue here.";
+          } catch { if(index===2)status.textContent="Couldn’t open import. Try Import Data in browser preferences."; }
         });
+        const sync=el(controls,"div",null,"tour-tip");
+        el(sync,"b","Already using Kivo?");
+        el(sync,"span","Open Settings → Sync after the tour to connect your other devices.");
         next.textContent="Continue";
       } else if (n===3){
-        lesson("pan","Pan","Drag to move the whole canvas.");
-        lesson("zoom","Zoom in","Scroll up over a card until it stops at 100%.");
-        lesson("align","Align","Scroll up again to move the card to the top left.");
-        lesson("fit","Fit window","Scroll up once more to fill the view.");
-        lesson("flows","Open Flows","Click Flows at the top left or press "+m.keyLabel("fly")+".");
-        el(controls,"div","Or use arrow keys to pan and press + or − one step at a time.","shortcut");
-        action(controls,"−",()=>zoomButton(false)).setAttribute("aria-label","Zoom out");
-        action(controls,"+",()=>zoomButton(true)).setAttribute("aria-label","Zoom in");
-        action(controls,"Reset view",()=>render(3));
+        lesson("pan","Pan the Canvas","Hold "+altName+" and drag anywhere on the cards. You can also press an arrow key.");
+        lesson("zoom","Zoom in","Hold "+altName+" and scroll up over a card until you reach 100%. Then pause.");
+        lesson("align","Align the card","Hold "+altName+" and scroll up again over the card. It moves to the top left.");
+        lesson("fit","Fit the window","Choose Page, or pause and hold "+altName+" while scrolling up once more.");
+        lesson("flows","Open Flows overview","Click Flows in the toolbar or press "+m.keyLabel("fly")+".");
+        action(controls,"Show me how",demonstrate,"show-me");
+        const tools=el(controls,"div",null,"tour-tools");
+        action(tools,"Reset view",()=>render(3));
+        el(tools,"span","Use + or − in the toolbar to zoom.");
+        progress();
         position();
       } else if (n===4){
-        lesson("move","Move a card","Drag it to the other row. Right-click to pin it if you like.");
-        lesson("return","Return",altName+"+scroll up over any card to bring it into focus and finish the lesson.");
+        lesson("move","Move a card","Drag a card to the other row. You can also focus a card and press Enter for its menu.");
+        lesson("return","Return to Canvas","Choose Canvas in the toolbar or press + to focus the card you moved.");
+        action(controls,"Move a sample card",demonstrate,"show-me");
         if (moved) foot.textContent=altName+"+scroll up over a card to return to Canvas";
         progress();
-        el(controls,"div","Keyboard · Tab to a card, Enter for its menu. Choose Move card to flow, then press + on a card to return.","shortcut");
       } else if (n===5){
         for (const [key,label] of [["fly","Flows"],["search","Find a card or command"],["create","New card"]]){
           const line=action(controls,label,()=>command(key),"shortcut");
           el(line,"kbd",m.keyLabel(key));
         }
+        const tip=el(controls,"div",null,"tour-tip");
+        el(tip,"b","Keep related work together");
+        el(tip,"span","On Canvas, drag the link handle on a card to connect it to another page, note or group.");
         if (landing) status.textContent=selected[1]+" is in focus.";
         if (Services.appinfo.name==="Kivo" && Services.appinfo.OS==="WINNT" && !preview){
           action(controls,"Choose default browser…",async()=>{
@@ -878,12 +1142,14 @@
         }
       }
       title.focus({preventScroll:true});
-      if (n<3 || previous<3) dialog.scrollTop=0;
+      dialog.scrollTop=0;
       if (!reduced) info.animate([{opacity:.25,transform:"translateY(8px)"},{opacity:1,transform:"none"}],{duration:250});
     }
     function welcome(){
       if (moving || index!==0 || reduced) return;
-      intro.hidden=false;
+      intro.hidden=skipIntro.hidden=false;
+      header.inert=body.inert=true;
+      skipIntro.focus({preventScroll:true});
       const start=performance.now();
       function tick(now){
         if (moving || index!==0 || !dialog.open || intro.hidden) return;

@@ -143,7 +143,8 @@
   applyFrame();
 
   m.sidebarOptions=(anchor,event)=>{
-    const box=m.popup("sidebar-options",anchor,"manual");
+    const point=event && (event.clientX||event.clientY)?{x:event.clientX,y:event.clientY}:null;
+    const box=m.popup("sidebar-options",anchor,"manual",{point});
     box.setAttribute("aria-label","Sidebar and header");
     const close=()=>box.hidePopover();
     const outside=e=>{if (!box.contains(e.target)) close();};
@@ -231,9 +232,6 @@
       for(const b of swatches.children) b.setAttribute("aria-pressed",String(b.title===preset?.[0]));
     }
     refresh();
-    const r=anchor.getBoundingClientRect();
-    box.style.left=Math.max(8,Math.min(event?.clientX||r.left,innerWidth-box.offsetWidth-8))+"px";
-    box.style.top=Math.max(8,Math.min(event?.clientY||r.bottom,innerHeight-box.offsetHeight-8))+"px";
     done.focus({preventScroll:true});
   };
   function mark(node) {
@@ -376,16 +374,171 @@
     resize.style.right=get("side")==="Right"?sidebar.offsetWidth-4+"px":"auto";
   }
   new ResizeObserver(syncWidth).observe(sidebar);
+
+  // Keep the real command buttons mounted across tree redraws, including
+  // while an anchored menu is open. A folded sidebar returns them to chrome.
+  const heading=el(sidebar,"div",null,"side-heading");
+  const workspace=by("workspace-switch"),menu=by("kivo-menu-button"),add=by("new-card");
+  const commands=by("flow-dock"),lead=by("kivo-lead"),settings=by("card-settings");
+  const hideSide=()=>{manual=false;showSide(false);};
+  const dismiss=document.createElement("button");
+  dismiss.className="side-dismiss";
+  dismiss.title="Close sidebar";
+  dismiss.setAttribute("aria-label",dismiss.title);
+  dismiss.onclick=hideSide;
+  const unified=()=>document.documentElement.hasAttribute("kivo-unified");
+  // Keep Firefox's real widgets in their customization target. Moving them
+  // out of the toolbar breaks extension pinning, context menus and popups.
+  // Reserve space below notices and align the native hit targets to that row.
+  function installBrowserTools() {
+    const nav=by("nav-bar"),target=by("nav-bar-customization-target");
+    const shelf=el(sidebar,"div",null,"side-browser-tools");
+    const next=action(shelf,"",()=>{page++;layout();},"side-next-tools");
+    let page=0,frame=0;
+    const mounted=new Set();
+    const root=document.documentElement;
+    function reset(node) {
+      node.removeAttribute("data-kivo-tool");
+      node.style.removeProperty("--tool-x");
+      node.style.removeProperty("--tool-y");
+    }
+    function layout() {
+      const rect=shelf.getBoundingClientRect();
+      const menu=by("PanelUI-button");
+      const visible=rect.width>0&&rect.height>0&&menu?.parentNode===nav;
+      // Folding changes toolbar capacity without a window resize. Firefox
+      // remembers the old minimum width for each overflowed widget. Reset
+      // those measurements on the overflow controller alone, without
+      // entering Customize mode or changing the user's saved placements.
+      const changed=visible!==root.hasAttribute("kivo-browser-tools");
+      const overflow=changed&&unified()?nav.overflowable:null;
+      if(visible&&overflow&&document.querySelector("[overflowedItem][data-extensionid],#fxa-toolbar-menu-button[overflowedItem]")){
+        overflow.handleEvent({type:"customizationstarting"});
+        overflow.handleEvent({type:"aftercustomization"});
+      }
+      const tools=new Map();
+      if(visible){
+        const pins=[...target.querySelectorAll(":scope > .unified-extensions-item[data-extensionid]:not([hidden])")];
+        const extensions=target.querySelector(":scope > #unified-extensions-button:not([hidden])");
+        const profile=target.querySelector(":scope > #fxa-toolbar-menu-button:not([hidden])");
+        const size=36;
+        // At narrow widths keep the menu and account stationary. Page
+        // through any extra pins without shrinking their click targets.
+        const end=rect.width-size*(profile?2:1);
+        settings.style.left=(end-size)+"px";
+        const room=Math.max(1,Math.floor((end-size)/size)-(extensions?1:0));
+        const paging=pins.length>room;
+        const count=paging?Math.max(1,room-1):room;
+        const pages=Math.ceil(pins.length/count);
+        if(page>=pages||!paging)page=0;
+        let x=0;
+        for(const [i,pin] of pins.entries()){
+          const shown=Math.floor(i/count)===page;
+          tools.set(pin,shown?x:null);
+          if(shown)x+=size;
+        }
+        next.hidden=!paging;
+        if(paging){
+          next.style.left=x+"px";
+          next.title="More pinned extensions · "+(page+1)+" of "+pages;
+          next.setAttribute("aria-label",next.title);
+          x+=size;
+        }
+        if(extensions)tools.set(extensions,x);
+        if(profile)tools.set(profile,end);
+        tools.set(menu,rect.width-size);
+      }
+      for(const node of mounted)if(!tools.has(node))reset(node);
+      mounted.clear();
+      root.toggleAttribute("kivo-browser-tools",visible);
+      for(const [node,x] of tools){
+        mounted.add(node);
+        node.setAttribute("data-kivo-tool",x===null?"offscreen":"visible");
+        node.style.setProperty("--tool-x",Math.round(rect.left+(x??0))+"px");
+        node.style.setProperty("--tool-y",Math.round(rect.bottom-36)+"px");
+      }
+      if(overflow)overflow.handleEvent({type:"resize",target:window,currentTarget:window});
+    }
+    function schedule() {
+      if(!frame)frame=requestAnimationFrame(()=>{frame=0;layout();});
+    }
+    const changes=new MutationObserver(records=>{
+      if(records.some(r=>r.target===target||r.target===sidebar||r.target.parentNode===target))schedule();
+    });
+    changes.observe(target,{childList:true,subtree:true,attributes:true,attributeFilter:["hidden"]});
+    changes.observe(sidebar,{attributes:true,attributeFilter:["data-side","hidden"]});
+    const size=new ResizeObserver(layout);
+    size.observe(shelf);
+    size.observe(sidebar);
+    window.addEventListener("resize",schedule);
+    sidebar.addEventListener("animationend",e=>{if(e.target===sidebar)schedule();});
+    window.addEventListener("unload",()=>{changes.disconnect();size.disconnect();},{once:true});
+
+    // The pointer leaves the sidebar DOM as it crosses a Firefox widget.
+    const tool=node=>node?.closest?.("[data-kivo-tool]");
+    nav.addEventListener("pointerover",e=>{if(tool(e.target))clearTimeout(hideTimer);});
+    nav.addEventListener("pointerout",e=>{if(tool(e.target))sidebar.onpointerleave();});
+    const popups=new Set();
+    window.addEventListener("popupshowing",e=>{
+      if(tool(e.target.anchorNode)||tool(e.target.triggerNode))popups.add(e.target);
+    });
+    window.addEventListener("popuphidden",e=>{
+      if(popups.delete(e.target))sidebar.onpointerleave();
+    });
+    return {shelf,busy:()=>!!nav.querySelector("[data-kivo-tool]:is(:hover,:active,[open=true]),[data-kivo-tool] [open=true]")||
+      [...popups].some(p=>p.state==="showing"||p.state==="open")};
+  }
+  const browserTools=installBrowserTools();
+  function placeCommands() {
+    const inSide=unified()&&!sidebar.hidden;
+    if(inSide!==heading.contains(workspace)){
+      if(commands.matches(":popover-open"))commands.hidePopover();
+      if(inSide){
+        heading.replaceChildren(workspace,menu,add,dismiss);
+        browserTools.shelf.append(settings);
+      }else{
+        commands.prepend(workspace);
+        settings.style.removeProperty("left");
+        by("pins-button").before(settings);
+        if(unified())lead.prepend(menu,add);
+        else lead.prepend(menu);
+        heading.replaceChildren();
+      }
+    }
+    dismiss.hidden=permanent();
+  }
   // Filtering and folding the shelf belong to this window, not synced flow data.
   const filters=new Map(),foldedPins=new Set();
-  function renderCards(head) {
+  const selectedFilter=()=>m.flows.find(f=>f.id===filters.get(m.activeSpace().id));
+  const newCardFlow=()=>m.defaultFlow()||selectedFilter()||m.current();
+  // Preserve the old footer destination when the header replaces it.
+  add.onclick=()=>m.newCard(heading.contains(add)&&sidebar.hasAttribute("data-cards-view")?newCardFlow():undefined);
+  function renderCards() {
     const id=m.activeSpace().id;
-    const filter=m.flows.find(f=>f.id===filters.get(id));
-    const pick=action(head,"",()=>{
+    const filter=selectedFilter();
+    const modern=unified();
+    const controls=modern?el(sidebar,"div",null,"side-controls"):heading;
+    const allLabel=modern?"All Flows":"All flows";
+    let closing=false;
+    const pick=action(controls,"",event=>{
+      const open=document.querySelector("#side-flow-menu:popover-open");
+      if(open||event.detail&&closing){
+        closing=false;
+        open?.hidePopover();
+        return;
+      }
       const box=m.popup("side-flow-menu",pick);
+      pick.setAttribute("aria-expanded","true");
+      box.addEventListener("beforetoggle",()=>pick.setAttribute("aria-expanded","false"),{once:true});
       box.setAttribute("aria-label","Filter cards by flow");
+      box.onkeydown=e=>{
+        if(!["ArrowUp","ArrowDown","Home","End","Escape"].includes(e.key))return;
+        e.preventDefault();e.stopPropagation();
+        if(e.key==="Escape"){box.hidePopover();pick.focus();return;}
+        m.popupStep([...box.children],e.target,e.key)?.focus();
+      };
       for (const flow of [null,...m.flows]) {
-        const item=action(box,flow?.name??"All flows",()=>{
+        const item=action(box,flow?.name??allLabel,()=>{
           box.hidePopover();
           filters.set(id,flow?.id);
           if (flow) m.expandSideFlow(flow.id);
@@ -398,22 +551,32 @@
       }
       box.querySelector("[aria-pressed=true]").focus();
     },"side-filter");
+    // Firefox can light-dismiss the popup between pointerdown and click.
+    pick.onpointerdown=()=>{closing=!!document.querySelector("#side-flow-menu:popover-open");};
     pick.setAttribute("aria-haspopup","dialog");
-    el(pick,"span",filter?.name??"All flows");
+    pick.setAttribute("aria-expanded","false");
+    el(pick,"span",filter?.name??allLabel);
+    pick.title="Filter cards by Flow";
+    if(filter)m.styleFlow(pick,filter);
     const pins=m.workspacePins();
     if (pins.length) {
       const folded=foldedPins.has(id);
-      const header=el(sidebar,"div",null,"qa-heading");
+      const header=el(modern?controls:sidebar,"div",null,"qa-heading");
       const top=action(header,"",()=>{
         if (folded) foldedPins.delete(id);else foldedPins.add(id);
         renderSide();
       },"side-pins-heading");
-      action(header,"Manage",()=>m.cardGroups.managePins(),"qa-manage");
+      const manage=action(header,"Manage",()=>m.cardGroups.managePins(),"qa-manage");
+      manage.title="Manage pinned cards";
+      manage.setAttribute("aria-label",manage.title);
+      top.title=(folded?"Show":"Hide")+" pinned cards ("+pins.length+")";
+      top.setAttribute("aria-label",top.title);
       el(top,"span","Pinned");
       el(top,"small",pins.length);
       top.setAttribute("aria-expanded",String(!folded));
       if (!folded) {
         const tiles=el(sidebar,"div",null,"pins-grid");
+        if(modern)controls.before(tiles);
         m.wirePins(tiles);
         for (const t of pins) {
           const b=icon(t);
@@ -427,8 +590,8 @@
     const list=el(sidebar,"div",null,"side-list");
     m.renderTree(list,filter);
     m.library?.mountNotices(sidebar);
-    const footer=el(sidebar,"div",null,"side-footer");
-    action(footer,"＋  New card",()=>m.newCard(m.defaultFlow()||filter||m.current()));
+    const footer=modern?controls:el(sidebar,"div",null,"side-footer");
+    if(!modern)action(footer,"＋  New card",()=>m.newCard(newCardFlow()));
     const visible=filter?[filter]:m.flows;
     const expand=visible.every(f=>m.activeSpace().folded?.includes(f.id));
     const toggle=action(footer,"",()=>m.foldSideFlows(visible,expand),"side-toggle");
@@ -438,7 +601,13 @@
   }
   function renderSide() {
     syncWidth();
+    placeCommands();
     if (sidebar.hidden || m.draggingPin?.() || m.draggingSidebar?.() || m.waitingForStorage?.()) return;
+    if(!unified()){
+      heading.replaceChildren();
+      el(heading,"strong",m.activeSpace().name);
+      if(!permanent())action(heading,"Close",hideSide,"side-close");
+    }
     if(m.library?.reuse(sidebar)) return;
     const scroll=sidebar.scrollTop;
     const listScroll=sidebar.querySelector(".side-list")?.scrollTop||0;
@@ -446,23 +615,28 @@
     // Keep the activity region connected. Removing a focused notice resets
     // keyboard focus and restarts its countdown even if we reuse the node.
     for(const child of [...sidebar.childNodes]){
-      if(child!==m.library?.activityStack)child.remove();
+      if(child!==m.library?.activityStack&&child!==heading&&child!==browserTools.shelf)child.remove();
     }
-    const head=el(sidebar,"div",null,"side-heading");
-    el(head,"strong",m.activeSpace().name);
     const cards=m.library ? m.library.render(sidebar) : m.noteSidebar(sidebar);
     sidebar.toggleAttribute("data-cards-view",cards);
     if (cards && m.ready) {
-      renderCards(head);
+      renderCards();
       sidebar.querySelector(".side-list").scrollTop=listScroll;
       const tiles=sidebar.querySelector(".pins-grid");
       if (tiles) tiles.scrollTop=pinScroll;
     }
-    if (!permanent()) action(head,"Close",()=>{manual=false;showSide(false);});
     sidebar.scrollTop=scroll;
   }
   m.refreshSidebar=renderSide;
   m.showLibrarySidebar=()=>showSide(true);
+  function syncToggle(open) {
+    const toggle=document.getElementById("sidebar-button");
+    if(toggle){
+      toggle.setAttribute("aria-pressed",String(open));
+      toggle.toggleAttribute("checked",open);
+      toggle.setAttribute("tooltiptext",open?"Hide Kivo sidebar":"Show Kivo sidebar");
+    }
+  }
   function showSide(open) {
     if(!open)m.library?.close();
     clearTimeout(openTimer);
@@ -485,6 +659,7 @@
     updateHelp();
   });
   function syncEdge() {
+    syncToggle(!sidebar.hidden);
     edge.hidden=!sidebar.hidden || get("behavior")==="Shortcut";
     edge.toggleAttribute("data-auto",auto());
     edge.title="Open Cards sidebar · "+m.keyLabel("sidebar");
@@ -496,7 +671,8 @@
   sidebar.onpointerenter=()=>clearTimeout(hideTimer);
   sidebar.onpointerleave=()=>{
     if (auto() && !manual && !m.library?.active) hideTimer=setTimeout(()=>{
-      if (!m.draggingSidebar?.() && !sidebar.matches(":hover") && !by("card-menu") && !by("connections-menu") && !by("sidebar-options") && !by("side-flow-menu") && !resize.matches(":active")) showSide(false);
+      if (!m.draggingSidebar?.() && !sidebar.matches(":hover") && !browserTools.busy() && !commands.matches(":popover-open") &&
+          !by("workspace-menu") && !by("card-menu") && !by("connections-menu") && !by("sidebar-options") && !by("side-flow-menu") && !resize.matches(":active")) showSide(false);
     },350);
   };
   // Keep legacy favorite metadata intact for existing profiles and older clients.
@@ -580,6 +756,13 @@
     if (!list.childElementCount) el(box,"p","Visit another card to switch back to it here.");
     (list.firstChild||box).focus();
   }
+  // Firefox dispatches the same XUL command for pointer and keyboard use.
+  window.addEventListener("command",event=>{
+    if(!m.ready||event.target.id!=="sidebar-button")return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    m.navigationActions.sidebar();
+  },true);
   m.navigationActions={
     previous:()=>restore(recentTabs()[0]),recent,pins:togglePanel,
     sidebar:()=>{
